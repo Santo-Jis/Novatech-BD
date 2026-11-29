@@ -54,6 +54,8 @@ export default function AdminPurchaseOrders() {
   const [suppliers, setSuppliers] = useState([])
   const [products,  setProducts]  = useState([])
   const [warehouses, setWarehouses] = useState([]) // ✅ মাল্টি-ওয়্যারহাউজ ধাপ ৪
+  const [mapLoading, setMapLoading] = useState(false)       // সাপ্লায়ারের পণ্য-ম্যাপিং লোড হচ্ছে কিনা
+  const [showAllProducts, setShowAllProducts] = useState(false) // true হলে সাপ্লায়ার-ফিল্টার ছাড়াই সব পণ্য দেখাবে
   const [supplierProductMap, setSupplierProductMap] = useState({}) // { product_id: {unit_price, lead_time_days} } — বর্তমানে বাছাই করা সাপ্লায়ারের দাম-ম্যাপিং
 
   const [createOpen, setCreateOpen] = useState(false)
@@ -112,15 +114,21 @@ export default function AdminPurchaseOrders() {
 
   // সাপ্লায়ার বদলালে সেই সাপ্লায়ারের দাম-ম্যাপিং লোড — item row-এ পণ্য বাছাইয়ের সময় auto-suggest-এ ব্যবহৃত হবে
   useEffect(() => {
-    if (!form.supplier_id) { setSupplierProductMap({}); return }
-    (async () => {
+    setShowAllProducts(false)
+    if (!form.supplier_id) { setSupplierProductMap({}); setMapLoading(false); return }
+    let cancelled = false
+    setMapLoading(true)
+    ;(async () => {
       try {
         const res = await api.get(`/suppliers/${form.supplier_id}/products`)
+        if (cancelled) return
         const map = {}
         res.data.data.forEach(sp => { map[sp.product_id] = { unit_price: sp.unit_price, lead_time_days: sp.lead_time_days } })
         setSupplierProductMap(map)
-      } catch { setSupplierProductMap({}) /* ম্যাপিং না এলেও generic cost_price ফলব্যাক কাজ করবে */ }
+      } catch { if (!cancelled) setSupplierProductMap({}) /* ম্যাপিং না এলেও generic cost_price ফলব্যাক কাজ করবে */ }
+      finally { if (!cancelled) setMapLoading(false) }
     })()
+    return () => { cancelled = true }
   }, [form.supplier_id])
 
   const supplierOptions = suppliers.map(s => ({ value: s.id, label: s.name }))
@@ -135,6 +143,7 @@ export default function AdminPurchaseOrders() {
     setItems([])
     setPickerOpen(false); setPickerSearch(''); setPickerSel([])
     setSupplierProductMap({})
+    setShowAllProducts(false)
     setCreateOpen(true)
   }
 
@@ -177,7 +186,12 @@ export default function AdminPurchaseOrders() {
     setPickerSel([]); setPickerSearch(''); setPickerOpen(false)
   }
 
+  // সাপ্লায়ারের ম্যাপ করা পণ্য আছে কিনা; থাকলে ডিফল্টে শুধু সেগুলোই দেখানো হবে
+  const mappedCount = Object.keys(supplierProductMap).length
+  const hasMapping = mappedCount > 0
+  const filterBySupplier = hasMapping && !showAllProducts
   const pickerList = products.filter(p => {
+    if (filterBySupplier && supplierProductMap[p.id] === undefined) return false
     const q = pickerSearch.trim().toLowerCase()
     if (!q) return true
     return (p.name || '').toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q)
@@ -397,9 +411,28 @@ export default function AdminPurchaseOrders() {
                   <button type="button" onClick={() => { setPickerOpen(false); setPickerSel([]) }} className="p-1 text-gray-400"><FiX size={14} /></button>
                 </div>
 
+                {/* সাপ্লায়ার ফিল্টারের অবস্থা */}
+                {!mapLoading && (
+                  <div className="px-3 py-1.5 text-[11px] flex items-center justify-between bg-gray-50 dark:bg-slate-700/40 border-b border-gray-100 dark:border-slate-700">
+                    {hasMapping ? (
+                      <>
+                        <span className="text-gray-500">
+                          {showAllProducts ? `সব পণ্য দেখানো হচ্ছে (${products.length}টি)` : `এই সাপ্লায়ারের ${mappedCount}টি পণ্য দেখানো হচ্ছে`}
+                        </span>
+                        <button type="button" onClick={() => setShowAllProducts(v => !v)} className="text-primary font-semibold">
+                          {showAllProducts ? 'শুধু এই সাপ্লায়ারের' : 'সব পণ্য দেখান'}
+                        </button>
+                      </>
+                    ) : (
+                      <span className="text-amber-600">এই সাপ্লায়ারের কোনো পণ্য ম্যাপ করা নেই, তাই সব পণ্য দেখানো হচ্ছে।</span>
+                    )}
+                  </div>
+                )}
+
                 <div className="max-h-64 overflow-y-auto divide-y divide-gray-100 dark:divide-slate-700">
-                  {pickerList.length === 0 && <p className="text-xs text-gray-400 text-center py-6">কোনো পণ্য পাওয়া যায়নি।</p>}
-                  {pickerList.map(p => {
+                  {mapLoading && <p className="text-xs text-gray-400 text-center py-6">সাপ্লায়ারের পণ্য লোড হচ্ছে...</p>}
+                  {!mapLoading && pickerList.length === 0 && <p className="text-xs text-gray-400 text-center py-6">কোনো পণ্য পাওয়া যায়নি।</p>}
+                  {!mapLoading && pickerList.map(p => {
                     const already = items.some(it => it.product_id === p.id)
                     const checked = pickerSel.includes(p.id)
                     const stock   = stockOf(p)
