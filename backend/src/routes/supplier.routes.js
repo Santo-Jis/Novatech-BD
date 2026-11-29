@@ -6,7 +6,7 @@ const { allowRoles } = require('../middlewares/roleCheck');
 
 const { getSuppliers, getSupplier, createSupplier, updateSupplier, deleteSupplier } = require('../controllers/supplier.controller');
 const { paySupplier, getSupplierPayments, voidSupplierPayment, getSupplierLedger }                                        = require('../controllers/supplierPayment.controller');
-const { getSupplierProducts, upsertSupplierProduct, deleteSupplierProduct }          = require('../controllers/supplierProduct.controller');
+const { getSupplierProducts, getSupplierPurchaseHistory, upsertSupplierProduct, deleteSupplierProduct }          = require('../controllers/supplierProduct.controller');
 const { getSupplierPerformance }                                                     = require('../controllers/supplierPerformance.controller');
 const { downloadTemplate, previewImport, commitImport }                              = require('../controllers/supplierImport.controller');
 
@@ -37,6 +37,7 @@ router.get('/:id/ledger',   auth, allowRoles('admin', 'manager', 'accountant'), 
 router.get('/:id/payments', auth, allowRoles('admin', 'manager', 'accountant'), getSupplierPayments);
 
 router.get('/:id/products',               auth, allowRoles('admin', 'manager', 'accountant'), getSupplierProducts);
+router.get('/:id/purchase-history',        auth, allowRoles('admin', 'manager', 'accountant'), getSupplierPurchaseHistory);
 router.post('/:id/products',              auth, allowRoles('admin', 'manager'), upsertSupplierProduct);
 router.delete('/:id/products/:productId', auth, allowRoles('admin', 'manager'), deleteSupplierProduct);
 

@@ -152,4 +152,30 @@ const getProductSuppliers = async (req, res) => {
     }
 };
 
-module.exports = { getSupplierProducts, getProductSuppliers, upsertSupplierProduct, deleteSupplierProduct };
+// ============================================================
+// GET SUPPLIER PURCHASE HISTORY (কোন পণ্য কত পিছ, কবে, কত দামে কেনা হয়েছে)
+// GET /api/suppliers/:id/purchase-history
+// ড্রাফট ও বাতিল PO বাদ — শুধু অর্ডার/আংশিক/গৃহীত PO-র আইটেম
+// ============================================================
+const getSupplierPurchaseHistory = async (req, res) => {
+    try {
+        const result = await query(
+            `SELECT po.id AS po_id, po.po_number, po.order_date, po.status,
+                    poi.product_id, p.name AS product_name, p.sku AS product_sku, p.unit AS product_unit,
+                    poi.quantity_ordered, poi.quantity_received, poi.unit_cost
+               FROM purchase_order_items poi
+               JOIN purchase_orders po ON po.id = poi.purchase_order_id
+               JOIN products p ON p.id = poi.product_id
+              WHERE po.supplier_id = $1 AND po.tenant_id = $2
+                AND po.status IN ('ordered','partial','received')
+              ORDER BY p.name ASC, po.order_date DESC, po.created_at DESC`,
+            [req.params.id, req.tenantId]
+        );
+        return res.status(200).json({ success: true, data: result.rows });
+    } catch (error) {
+        logger.error('❌ Get Supplier Purchase History Error:', error.message);
+        return res.status(500).json({ success: false, message: 'ক্রয়ের ইতিহাস আনতে সমস্যা হয়েছে।' });
+    }
+};
+
+module.exports = { getSupplierPurchaseHistory, getSupplierProducts, getProductSuppliers, upsertSupplierProduct, deleteSupplierProduct };

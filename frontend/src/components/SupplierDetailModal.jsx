@@ -17,7 +17,7 @@ import { SUPPLIER_TYPE_CFG } from './SupplierFormModal'
 import { useAuthStore } from '../store/auth.store'
 import SupplierLedgerModal from './SupplierLedgerModal'
 import toast from 'react-hot-toast'
-import { FiEdit, FiPhone, FiMail, FiMapPin, FiTruck, FiDollarSign, FiX, FiPlus, FiCheck, FiSearch, FiMessageCircle } from 'react-icons/fi'
+import { FiChevronDown, FiChevronUp, FiEdit, FiPhone, FiMail, FiMapPin, FiTruck, FiDollarSign, FiX, FiPlus, FiCheck, FiSearch, FiMessageCircle } from 'react-icons/fi'
 
 const PO_STATUS_CFG = {
   draft:     { variant: 'gray',     label: 'ড্রাফট' },
@@ -74,6 +74,9 @@ export default function SupplierDetailModal({ supplierId, isOpen, onClose, onEdi
   const [editingSp,  setEditingSp]  = useState(null)   // যে ম্যাপিং-এর দাম এডিট হচ্ছে (product_id)
   const [editPrice,  setEditPrice]  = useState('')
   const [savingEdit, setSavingEdit] = useState(false)
+  const [history,    setHistory]    = useState([])   // এই সাপ্লায়ারের সব PO-আইটেম (পণ্য অনুযায়ী ইতিহাসের জন্য)
+  const [histOpen,   setHistOpen]   = useState(null) // যে পণ্যের ইতিহাস খোলা (product_id)
+  const [histSearch, setHistSearch] = useState('')
   const [poList,           setPoList]           = useState([])   // বকেয়ার সময়সীমা হিসাবের জন্য এই সাপ্লায়ারের PO
 
   const fetchSupplier = async () => {
@@ -128,6 +131,14 @@ export default function SupplierDetailModal({ supplierId, isOpen, onClose, onEdi
     } catch { /* silent fail — বাকি ডিটেইল ভিউ কাজ করবে */ }
   }
 
+  const fetchHistory = async () => {
+    if (!supplierId) return
+    try {
+      const res = await api.get(`/suppliers/${supplierId}/purchase-history`)
+      setHistory(res.data.data || [])
+    } catch { /* ইতিহাস সেকশন খালি থাকবে, বাকি সব ঠিক থাকবে */ }
+  }
+
   const fetchPoList = async () => {
     if (!supplierId) return
     try {
@@ -137,9 +148,9 @@ export default function SupplierDetailModal({ supplierId, isOpen, onClose, onEdi
   }
 
   useEffect(() => {
-    if (isOpen && supplierId) { fetchPoList(); fetchSupplier(); fetchPayments(); fetchProducts(); fetchSupplierProducts(); fetchPerformance() }
+    if (isOpen && supplierId) { fetchHistory(); fetchPoList(); fetchSupplier(); fetchPayments(); fetchProducts(); fetchSupplierProducts(); fetchPerformance() }
     if (!isOpen) { // মোডাল বন্ধ হলে পুরনো ডেটা মুছে দেওয়া — পরের সাপ্লায়ারের জন্য পুরনো তথ্য ঝলকে উঠবে না
-      setSupplier(null); setSpSearch(''); setEditingSp(null); setPoList([]); setPayments([]); setSupplierProducts([]); setPerformance(null)
+      setSupplier(null); setHistory([]); setHistOpen(null); setHistSearch(''); setSpSearch(''); setEditingSp(null); setPoList([]); setPayments([]); setSupplierProducts([]); setPerformance(null)
       setNewMapping({ product_id: '', unit_price: '', lead_time_days: '' })
     }
   }, [isOpen, supplierId])
@@ -191,6 +202,24 @@ export default function SupplierDetailModal({ supplierId, isOpen, onClose, onEdi
     } catch (err) { toast.error(err.response?.data?.message || 'আপডেটে সমস্যা হয়েছে।') }
     finally { setSavingEdit(false) }
   }
+
+  // পণ্য অনুযায়ী গ্রুপ: মোট গৃহীত পিছ, গড় দাম (গৃহীত পরিমাণ ধরে), সর্বনিম্ন/সর্বোচ্চ ও প্রতিটা ক্রয়
+  const historyGroups = (() => {
+    const map = new Map()
+    history.forEach(r => {
+      if (!map.has(r.product_id)) map.set(r.product_id, { product_id: r.product_id, name: r.product_name, sku: r.product_sku, unit: r.product_unit, rows: [] })
+      map.get(r.product_id).rows.push(r)
+    })
+    return [...map.values()].map(g => {
+      const received = g.rows.reduce((a, r) => a + (parseFloat(r.quantity_received) || 0), 0)
+      const value    = g.rows.reduce((a, r) => a + (parseFloat(r.quantity_received) || 0) * parseFloat(r.unit_cost), 0)
+      const costs    = g.rows.map(r => parseFloat(r.unit_cost))
+      return { ...g, received, value, avg: received > 0 ? value / received : null, min: Math.min(...costs), max: Math.max(...costs), last: costs[0] }
+    })
+  })().filter(g => {
+    const q = histSearch.trim().toLowerCase()
+    return !q || (g.name || '').toLowerCase().includes(q) || (g.sku || '').toLowerCase().includes(q)
+  })
 
   const spFiltered = supplierProducts.filter(sp => {
     const q = spSearch.trim().toLowerCase()
@@ -492,6 +521,87 @@ export default function SupplierDetailModal({ supplierId, isOpen, onClose, onEdi
               <Button size="sm" icon={<FiPlus />} onClick={handleAddMapping} loading={savingMapping}>যোগ</Button>
             </div>
           </section>
+
+          {/* ক্রয়ের ইতিহাস — কোন পণ্য কত পিছ, কবে, কত দামে */}
+          {history.length > 0 && (
+            <section className="pt-3 border-t border-gray-100 dark:border-slate-700 space-y-2">
+              <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">ক্রয়ের ইতিহাস (পণ্য অনুযায়ী)</p>
+
+              <div className="flex items-center gap-2 border border-gray-200 dark:border-slate-600 rounded-xl px-3 py-2 bg-white dark:bg-slate-800">
+                <FiSearch size={14} className="text-gray-400 flex-shrink-0" />
+                <input
+                  value={histSearch} onChange={e => setHistSearch(e.target.value)}
+                  placeholder="পণ্যের নাম বা SKU খুঁজুন..."
+                  className="flex-1 text-sm bg-transparent focus:outline-none dark:text-gray-100"
+                />
+                {histSearch && <button onClick={() => setHistSearch('')} className="text-gray-400"><FiX size={14} /></button>}
+              </div>
+
+              {historyGroups.length === 0 && <p className="text-xs text-gray-400 text-center py-3">কোনো পণ্য পাওয়া যায়নি।</p>}
+
+              {historyGroups.map(g => {
+                const open = histOpen === g.product_id
+                return (
+                  <div key={g.product_id} className="rounded-xl border border-gray-100 dark:border-slate-700 overflow-hidden">
+                    <button
+                      onClick={() => setHistOpen(open ? null : g.product_id)}
+                      className="w-full flex items-center justify-between gap-2 p-2.5 text-left hover:bg-gray-50 dark:hover:bg-slate-700/50"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-gray-700 dark:text-gray-200 truncate">{g.name}</p>
+                        <p className="text-xs text-gray-400">
+                          মোট আনা: <span className="font-semibold text-gray-600 dark:text-gray-300">{g.received.toLocaleString()} {g.unit || 'পিছ'}</span>
+                          {g.avg !== null && <> · গড় {fmtMoney(g.avg.toFixed(2))}</>}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        <span className="text-xs text-gray-500">{g.rows.length}বার</span>
+                        {open ? <FiChevronUp size={15} className="text-gray-400" /> : <FiChevronDown size={15} className="text-gray-400" />}
+                      </div>
+                    </button>
+
+                    {open && (
+                      <div className="border-t border-gray-100 dark:border-slate-700 bg-gray-50/60 dark:bg-slate-700/20 p-2.5 space-y-2">
+                        <div className="grid grid-cols-3 gap-1.5 text-center">
+                          <div className="bg-white dark:bg-slate-800 rounded-lg py-1.5"><p className="text-[10px] text-gray-400">সর্বনিম্ন দাম</p><p className="text-xs font-bold text-emerald-600">{fmtMoney(g.min)}</p></div>
+                          <div className="bg-white dark:bg-slate-800 rounded-lg py-1.5"><p className="text-[10px] text-gray-400">সর্বোচ্চ দাম</p><p className="text-xs font-bold text-red-500">{fmtMoney(g.max)}</p></div>
+                          <div className="bg-white dark:bg-slate-800 rounded-lg py-1.5"><p className="text-[10px] text-gray-400">মোট খরচ</p><p className="text-xs font-bold text-gray-700 dark:text-gray-200">{fmtMoney(g.value)}</p></div>
+                        </div>
+
+                        <div className="space-y-1">
+                          {g.rows.map((r, i) => {
+                            const cost = parseFloat(r.unit_cost)
+                            const prev = g.rows[i + 1] ? parseFloat(g.rows[i + 1].unit_cost) : null  // আগের (পুরনো) ক্রয়ের দাম
+                            const delta = prev !== null ? cost - prev : 0
+                            const rec = parseFloat(r.quantity_received) || 0
+                            const ord = parseFloat(r.quantity_ordered) || 0
+                            return (
+                              <div key={`${r.po_id}-${i}`} className="flex items-center justify-between gap-2 text-xs bg-white dark:bg-slate-800 rounded-lg px-2.5 py-2">
+                                <div className="min-w-0">
+                                  <p className="font-medium text-gray-700 dark:text-gray-200">{fmtDate(r.order_date)}</p>
+                                  <p className="text-[11px] text-gray-400 truncate">{r.po_number}</p>
+                                </div>
+                                <div className="text-right flex-shrink-0">
+                                  <p className="font-semibold text-gray-700 dark:text-gray-200">
+                                    {rec > 0 ? `${rec.toLocaleString()} পিছ` : `অর্ডার ${ord.toLocaleString()} (আসেনি)`}
+                                    {rec > 0 && rec < ord && <span className="text-amber-500 font-normal"> / {ord.toLocaleString()}</span>}
+                                  </p>
+                                  <p className="text-secondary font-semibold">
+                                    {fmtMoney(cost)}
+                                    {delta !== 0 && <span className={`ml-1 text-[10px] ${delta > 0 ? 'text-red-500' : 'text-emerald-600'}`}>{delta > 0 ? '▲' : '▼'}{fmtMoney(Math.abs(delta))}</span>}
+                                  </p>
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </section>
+          )}
 
           {/* পেমেন্ট হিস্ট্রি */}
           {payments.length > 0 && (
