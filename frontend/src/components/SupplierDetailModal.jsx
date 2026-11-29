@@ -17,7 +17,7 @@ import { SUPPLIER_TYPE_CFG } from './SupplierFormModal'
 import { useAuthStore } from '../store/auth.store'
 import SupplierLedgerModal from './SupplierLedgerModal'
 import toast from 'react-hot-toast'
-import { FiEdit, FiPhone, FiMail, FiMapPin, FiTruck, FiDollarSign, FiX, FiPlus } from 'react-icons/fi'
+import { FiEdit, FiPhone, FiMail, FiMapPin, FiTruck, FiDollarSign, FiX, FiPlus, FiCheck, FiSearch, FiMessageCircle } from 'react-icons/fi'
 
 const PO_STATUS_CFG = {
   draft:     { variant: 'gray',     label: 'ড্রাফট' },
@@ -32,6 +32,15 @@ const MFS_PROVIDER_LABELS  = { bkash: 'বিকাশ', nagad: 'নগদ', roc
 const PAYMENT_METHOD_LABELS = { cash: 'ক্যাশ', bank_transfer: 'ব্যাংক ট্রান্সফার', cheque: 'চেক', bkash: 'বিকাশ', nagad: 'নগদ', other: 'অন্যান্য' }
 
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString('bn-BD', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'
+const TERM_DAYS = { cod: 0, net_15: 15, net_30: 30, net_45: 45, net_60: 60 }
+// বাংলাদেশি নম্বর → আন্তর্জাতিক ফরম্যাট (WhatsApp লিংকের জন্য)
+const toIntlPhone = (raw) => {
+  const d = String(raw || '').replace(/\D/g, '')
+  if (!d) return ''
+  if (d.startsWith('880')) return d
+  if (d.startsWith('0')) return '88' + d
+  return '880' + d
+}
 const fmtMoney = (v) => `৳${parseFloat(v || 0).toLocaleString()}`
 
 const StatChip = ({ label, value }) => (
@@ -61,6 +70,11 @@ export default function SupplierDetailModal({ supplierId, isOpen, onClose, onEdi
   const [newMapping,       setNewMapping]       = useState({ product_id: '', unit_price: '', lead_time_days: '' })
   const [savingMapping,    setSavingMapping]    = useState(false)
   const [performance,      setPerformance]      = useState(null)
+  const [spSearch,   setSpSearch]   = useState('')
+  const [editingSp,  setEditingSp]  = useState(null)   // যে ম্যাপিং-এর দাম এডিট হচ্ছে (product_id)
+  const [editPrice,  setEditPrice]  = useState('')
+  const [savingEdit, setSavingEdit] = useState(false)
+  const [poList,           setPoList]           = useState([])   // বকেয়ার সময়সীমা হিসাবের জন্য এই সাপ্লায়ারের PO
 
   const fetchSupplier = async () => {
     if (!supplierId) return
@@ -114,10 +128,18 @@ export default function SupplierDetailModal({ supplierId, isOpen, onClose, onEdi
     } catch { /* silent fail — বাকি ডিটেইল ভিউ কাজ করবে */ }
   }
 
+  const fetchPoList = async () => {
+    if (!supplierId) return
+    try {
+      const res = await api.get(`/purchase-orders?supplier_id=${supplierId}&limit=100`)
+      setPoList(res.data.data || [])
+    } catch { /* সময়সীমা সেকশন দেখাবে না, বাকি সব ঠিক থাকবে */ }
+  }
+
   useEffect(() => {
-    if (isOpen && supplierId) { fetchSupplier(); fetchPayments(); fetchProducts(); fetchSupplierProducts(); fetchPerformance() }
+    if (isOpen && supplierId) { fetchPoList(); fetchSupplier(); fetchPayments(); fetchProducts(); fetchSupplierProducts(); fetchPerformance() }
     if (!isOpen) { // মোডাল বন্ধ হলে পুরনো ডেটা মুছে দেওয়া — পরের সাপ্লায়ারের জন্য পুরনো তথ্য ঝলকে উঠবে না
-      setSupplier(null); setPayments([]); setSupplierProducts([]); setPerformance(null)
+      setSupplier(null); setSpSearch(''); setEditingSp(null); setPoList([]); setPayments([]); setSupplierProducts([]); setPerformance(null)
       setNewMapping({ product_id: '', unit_price: '', lead_time_days: '' })
     }
   }, [isOpen, supplierId])
@@ -150,6 +172,31 @@ export default function SupplierDetailModal({ supplierId, isOpen, onClose, onEdi
     finally { setSavingMapping(false) }
   }
 
+  // ইনলাইন দাম এডিট — একই POST (upsert) ব্যবহার, লিড টাইম ও নোট আগেরটাই থাকে
+  const startEditPrice = (sp) => { setEditingSp(sp.product_id); setEditPrice(String(sp.unit_price)) }
+  const handleSavePrice = async (sp) => {
+    const price = parseFloat(editPrice)
+    if (editPrice === '' || isNaN(price) || price < 0) { toast.error('সঠিক দাম দিন।'); return }
+    setSavingEdit(true)
+    try {
+      await api.post(`/suppliers/${supplierId}/products`, {
+        product_id: sp.product_id,
+        unit_price: price,
+        lead_time_days: sp.lead_time_days ?? null,
+        notes: sp.notes ?? null,
+      })
+      toast.success('দাম আপডেট হয়েছে।')
+      setEditingSp(null)
+      fetchSupplierProducts()
+    } catch (err) { toast.error(err.response?.data?.message || 'আপডেটে সমস্যা হয়েছে।') }
+    finally { setSavingEdit(false) }
+  }
+
+  const spFiltered = supplierProducts.filter(sp => {
+    const q = spSearch.trim().toLowerCase()
+    return !q || (sp.product_name || '').toLowerCase().includes(q) || (sp.product_sku || '').toLowerCase().includes(q)
+  })
+
   const handleDeleteMapping = async (productId) => {
     try {
       await api.delete(`/suppliers/${supplierId}/products/${productId}`)
@@ -164,6 +211,22 @@ export default function SupplierDetailModal({ supplierId, isOpen, onClose, onEdi
   const avgOrderValue  = completedCount > 0 ? totalPurchased / completedCount : 0
   const totalPayable   = Math.max(0, parseFloat(supplier?.total_payable || 0))
   const payCap         = Math.max(0, parseFloat(supplier?.payment_cap || 0))
+
+  // বকেয়া PO ও সময়সীমা: সময়সীমা = PO-র অর্ডার তারিখ + পেমেন্ট শর্তের দিন
+  const termDays = TERM_DAYS[supplier?.payment_terms] ?? 30
+  const todayMs  = new Date().setHours(0, 0, 0, 0)
+  const duePOs = poList
+    .filter(po => ['ordered', 'partial', 'received'].includes(po.status))
+    .map(po => {
+      const due = Math.max(0, parseFloat(po.received_value || 0) - parseFloat(po.paid_amount || 0))
+      const dueDate = po.order_date ? new Date(new Date(po.order_date).setHours(0, 0, 0, 0) + termDays * 86400000) : null
+      const daysLeft = dueDate ? Math.round((dueDate.getTime() - todayMs) / 86400000) : null
+      return { ...po, due, dueDate, daysLeft }
+    })
+    .filter(po => po.due > 0)
+    .sort((a, b) => (a.dueDate?.getTime() || 0) - (b.dueDate?.getTime() || 0))
+  const overdueTotal = duePOs.filter(po => po.daysLeft !== null && po.daysLeft < 0).reduce((sum, po) => sum + po.due, 0)
+  const lastPayment  = payments.find(p => !p.voided_at)
 
   // ট্রেড লাইসেন্স মেয়াদ — উত্তীর্ণ/শীঘ্রই-উত্তীর্ণ হলে সতর্কতা চিহ্ন
   let licenseBadge = null
@@ -228,9 +291,63 @@ export default function SupplierDetailModal({ supplierId, isOpen, onClose, onEdi
             <StatChip label="সবশেষ অর্ডার" value={fmtDate(supplier.last_order_date)} />
           </div>
 
+          {lastPayment && (
+            <div className="grid grid-cols-2 gap-2">
+              <StatChip label="শেষ পেমেন্ট" value={fmtMoney(lastPayment.amount)} />
+              <StatChip label="শেষ পেমেন্টের তারিখ" value={fmtDate(lastPayment.created_at)} />
+            </div>
+          )}
+
+          {/* বকেয়া PO ও পরিশোধের সময়সীমা */}
+          {duePOs.length > 0 && (
+            <section className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">বকেয়া PO ও সময়সীমা</p>
+                {overdueTotal > 0 && <span className="text-[11px] font-semibold text-red-600">ওভারডিউ {fmtMoney(overdueTotal)}</span>}
+              </div>
+              {duePOs.map(po => {
+                const overdue = po.daysLeft !== null && po.daysLeft < 0
+                return (
+                  <button
+                    key={po.id} onClick={() => onOpenPO(po.id)}
+                    className={`w-full flex items-center justify-between gap-2 p-2.5 rounded-xl border text-left ${overdue ? 'border-red-200 bg-red-50/60 dark:border-red-900 dark:bg-red-950/20' : 'border-gray-100 dark:border-slate-700'}`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-gray-700 dark:text-gray-200">{po.po_number}</p>
+                      <p className="text-xs text-gray-400">
+                        অর্ডার {fmtDate(po.order_date)}{po.dueDate ? ` · দেয় ${fmtDate(po.dueDate)}` : ''}
+                      </p>
+                    </div>
+                    <div className="text-right flex-shrink-0">
+                      <p className="text-sm font-semibold text-red-600">{fmtMoney(po.due)}</p>
+                      {po.daysLeft !== null && (
+                        <p className={`text-[11px] font-medium ${overdue ? 'text-red-600' : po.daysLeft <= 3 ? 'text-amber-600' : 'text-gray-400'}`}>
+                          {overdue ? `${Math.abs(po.daysLeft)} দিন ওভারডিউ` : po.daysLeft === 0 ? 'আজ দেয়' : `${po.daysLeft} দিন বাকি`}
+                        </p>
+                      )}
+                    </div>
+                  </button>
+                )
+              })}
+              <p className="text-[10px] text-gray-400">সময়সীমা = অর্ডার তারিখ + পেমেন্ট শর্ত ({PAYMENT_TERMS_LABELS[supplier.payment_terms] || 'নেট ৩০ দিন'})</p>
+            </section>
+          )}
+
           {/* যোগাযোগ ও ঠিকানা */}
           <section className="space-y-1 pt-1">
-            {supplier.phone && <p className="text-sm flex items-center gap-2 text-gray-600 dark:text-gray-300"><FiPhone size={13} className="text-gray-400" />{supplier.phone}</p>}
+            {supplier.phone && (
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm flex items-center gap-2 text-gray-600 dark:text-gray-300"><FiPhone size={13} className="text-gray-400" />{supplier.phone}</p>
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  <a href={`tel:${supplier.phone}`} className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-slate-600 text-gray-600 dark:text-gray-200">
+                    <FiPhone size={12} /> কল
+                  </a>
+                  <a href={`https://wa.me/${toIntlPhone(supplier.phone)}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1.5 rounded-lg border border-green-200 dark:border-green-900 text-green-700 dark:text-green-400">
+                    <FiMessageCircle size={12} /> WhatsApp
+                  </a>
+                </div>
+              </div>
+            )}
             {supplier.email && <p className="text-sm flex items-center gap-2 text-gray-600 dark:text-gray-300"><FiMail size={13} className="text-gray-400" />{supplier.email}</p>}
             {(locationLabel || supplier.address) && (
               <p className="text-sm flex items-start gap-2 text-gray-600 dark:text-gray-300">
@@ -278,25 +395,77 @@ export default function SupplierDetailModal({ supplierId, isOpen, onClose, onEdi
           <section className="pt-3 border-t border-gray-100 dark:border-slate-700 space-y-2">
             <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-1">সরবরাহকৃত পণ্য ও দাম</p>
 
+            {supplierProducts.length > 5 && (
+              <div className="flex items-center gap-2 border border-gray-200 dark:border-slate-600 rounded-xl px-3 py-2 bg-white dark:bg-slate-800">
+                <FiSearch size={14} className="text-gray-400 flex-shrink-0" />
+                <input
+                  value={spSearch} onChange={e => setSpSearch(e.target.value)}
+                  placeholder={`${supplierProducts.length}টি পণ্যের মধ্যে খুঁজুন...`}
+                  className="flex-1 text-sm bg-transparent focus:outline-none dark:text-gray-100"
+                />
+                {spSearch && <button onClick={() => setSpSearch('')} className="text-gray-400"><FiX size={14} /></button>}
+              </div>
+            )}
+
             {supplierProducts.length > 0 && (
               <div className="space-y-1.5">
-                {supplierProducts.map(sp => (
-                  <div key={sp.id} className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-gray-100 dark:border-slate-700">
-                    <div>
-                      <p className="text-sm font-medium text-gray-700 dark:text-gray-200">{sp.product_name}</p>
-                      <p className="text-xs text-gray-400">
-                        {sp.product_sku}
-                        {sp.lead_time_days != null && ` · লিড টাইম ${sp.lead_time_days} দিন`}
-                      </p>
+                {spFiltered.length === 0 && <p className="text-xs text-gray-400 text-center py-3">কোনো পণ্য পাওয়া যায়নি।</p>}
+                {spFiltered.map(sp => {
+                  const stock  = parseFloat(sp.product_stock ?? 0)
+                  const listed = parseFloat(sp.unit_price)
+                  const last   = sp.last_purchase_price !== null && sp.last_purchase_price !== undefined ? parseFloat(sp.last_purchase_price) : null
+                  const diff   = last !== null ? listed - last : 0
+                  const editing = editingSp === sp.product_id
+                  return (
+                    <div key={sp.id} className="p-2.5 rounded-xl border border-gray-100 dark:border-slate-700 space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-gray-700 dark:text-gray-200">{sp.product_name}</p>
+                          <p className="text-xs text-gray-400">
+                            {sp.product_sku}
+                            {sp.lead_time_days != null && ` · লিড টাইম ${sp.lead_time_days} দিন`}
+                          </p>
+                        </div>
+                        <button onClick={() => handleDeleteMapping(sp.product_id)} className="p-1.5 rounded-lg hover:bg-red-50 text-red-400 flex-shrink-0" title="মুছুন">
+                          <FiX size={14} />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="text-gray-500">
+                          স্টক: <span className={`font-semibold ${stock <= 0 ? 'text-red-500' : 'text-emerald-600'}`}>{stock.toLocaleString()} {sp.product_unit || 'পিছ'}</span>
+                        </span>
+                        {editing ? (
+                          <span className="flex items-center gap-1.5">
+                            <input
+                              autoFocus type="number" min="0" step="0.01" inputMode="decimal"
+                              value={editPrice} onChange={e => setEditPrice(e.target.value)}
+                              onKeyDown={e => { if (e.key === 'Enter') handleSavePrice(sp); if (e.key === 'Escape') setEditingSp(null) }}
+                              className="w-24 border border-primary rounded-lg px-2 py-1 text-sm bg-white dark:bg-slate-800 dark:text-gray-100"
+                            />
+                            <button onClick={() => handleSavePrice(sp)} disabled={savingEdit} className="p-1.5 rounded-lg bg-primary text-white disabled:opacity-50"><FiCheck size={13} /></button>
+                            <button onClick={() => setEditingSp(null)} className="p-1.5 rounded-lg border border-gray-200 dark:border-slate-600 text-gray-500"><FiX size={13} /></button>
+                          </span>
+                        ) : (
+                          <button onClick={() => startEditPrice(sp)} className="flex items-center gap-1 text-sm font-semibold text-secondary" title="দাম বদলান">
+                            {fmtMoney(sp.unit_price)} <FiEdit size={12} className="text-gray-400" />
+                          </button>
+                        )}
+                      </div>
+
+                      {last !== null && (
+                        <p className="text-[11px] text-gray-400">
+                          শেষ কেনা দাম: {fmtMoney(last)}{sp.last_purchase_date ? ` (${fmtDate(sp.last_purchase_date)})` : ''}
+                          {diff !== 0 && (
+                            <span className={`ml-1.5 font-semibold ${diff > 0 ? 'text-red-500' : 'text-emerald-600'}`}>
+                              {diff > 0 ? `▲ তালিকার দাম ${fmtMoney(diff)} বেশি` : `▼ তালিকার দাম ${fmtMoney(Math.abs(diff))} কম`}
+                            </span>
+                          )}
+                        </p>
+                      )}
                     </div>
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      <span className="text-sm font-semibold text-secondary">{fmtMoney(sp.unit_price)}</span>
-                      <button onClick={() => handleDeleteMapping(sp.product_id)} className="p-1.5 rounded-lg hover:bg-red-50 text-red-400" title="মুছুন">
-                        <FiX size={14} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             )}
 

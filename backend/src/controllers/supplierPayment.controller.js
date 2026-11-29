@@ -256,7 +256,7 @@ const getSupplierLedger = async (req, res) => {
         const from = isDate(req.query.from) ? req.query.from : null;
         const to   = isDate(req.query.to)   ? req.query.to   : null;
 
-        const [rec, pay, cur, rets] = await Promise.all([
+        const [rec, pay, cur, rets, legacy] = await Promise.all([
             query(
                 `SELECT po.po_number, po.supplier_invoice_no,
                         to_char((sm.created_at AT TIME ZONE 'Asia/Dhaka')::date, 'YYYY-MM-DD') AS d,
@@ -293,12 +293,37 @@ const getSupplierLedger = async (req, res) => {
                     AND po.status IN ('ordered','partial','received')`,
                 [supplierId, req.tenantId]
             ),
+            // পুরনো PO — যেগুলোর মাল গ্রহণের stock_movements লগ নেই (লগ চালুর আগে রিসিভ করা)।
+            // এদের জন্য PO-র নিজস্ব রিসিভড মূল্য (quantity_received × unit_cost) দিয়ে লাইন বানানো হয়,
+            // যাতে পুরো অঙ্ক একটা "অন্যান্য সমন্বয়" লাইনে জমে না যায়।
+            query(
+                `SELECT po.po_number, po.supplier_invoice_no,
+                        to_char(po.order_date::date, 'YYYY-MM-DD') AS d,
+                        po.created_at AS ts,
+                        SUM(poi.quantity_received * poi.unit_cost) AS amount
+                   FROM purchase_orders po
+                   JOIN purchase_order_items poi ON poi.purchase_order_id = po.id
+                  WHERE po.supplier_id = $1 AND po.tenant_id = $2
+                    AND po.status IN ('ordered','partial','received')
+                    AND NOT EXISTS (
+                        SELECT 1 FROM stock_movements sm
+                         WHERE sm.reference_id = po.id AND sm.reference_type = 'purchase'
+                           AND sm.movement_type = 'in' AND sm.tenant_id = $2)
+                  GROUP BY po.id, po.po_number, po.supplier_invoice_no, po.order_date, po.created_at
+                 HAVING SUM(poi.quantity_received * poi.unit_cost) > 0`,
+                [supplierId, req.tenantId]
+            ),
         ]);
 
         const entries = [];
         rec.rows.forEach(r => entries.push({
             date: r.d, ts: r.ts, rank: 0, type: 'receipt', ref: r.po_number,
             description: `মাল গ্রহণ${r.supplier_invoice_no ? ` · চালান ${r.supplier_invoice_no}` : ''}`,
+            debit: round2(parseFloat(r.amount)), credit: 0
+        }));
+        legacy.rows.forEach(r => entries.push({
+            date: r.d, ts: r.ts, rank: 0, type: 'receipt', ref: r.po_number,
+            description: `মাল গ্রহণ (পুরনো রেকর্ড)${r.supplier_invoice_no ? ` · চালান ${r.supplier_invoice_no}` : ''}`,
             debit: round2(parseFloat(r.amount)), credit: 0
         }));
         pay.rows.forEach(r => entries.push({

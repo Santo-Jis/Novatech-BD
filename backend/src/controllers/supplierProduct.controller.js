@@ -13,7 +13,18 @@ const { query } = require('../config/db');
 const getSupplierProducts = async (req, res) => {
     try {
         const result = await query(
-            `SELECT sp.*, p.name AS product_name, p.sku AS product_sku, p.cost_price AS product_cost_price
+            `SELECT sp.*, p.name AS product_name, p.sku AS product_sku, p.cost_price AS product_cost_price,
+                    p.stock AS product_stock, p.unit AS product_unit,
+                    (SELECT poi.unit_cost FROM purchase_order_items poi
+                       JOIN purchase_orders po ON po.id = poi.purchase_order_id
+                      WHERE po.supplier_id = sp.supplier_id AND poi.product_id = sp.product_id
+                        AND po.status IN ('ordered','partial','received')
+                      ORDER BY po.order_date DESC, po.created_at DESC LIMIT 1) AS last_purchase_price,
+                    (SELECT po.order_date FROM purchase_order_items poi
+                       JOIN purchase_orders po ON po.id = poi.purchase_order_id
+                      WHERE po.supplier_id = sp.supplier_id AND poi.product_id = sp.product_id
+                        AND po.status IN ('ordered','partial','received')
+                      ORDER BY po.order_date DESC, po.created_at DESC LIMIT 1) AS last_purchase_date
              FROM supplier_products sp
              JOIN products p ON p.id = sp.product_id
              WHERE sp.supplier_id = $1 AND sp.tenant_id = $2
