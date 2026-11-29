@@ -7,7 +7,7 @@ import Modal from '../../components/ui/Modal'
 import Badge from '../../components/ui/Badge'
 import PurchaseOrderDetailModal from '../../components/PurchaseOrderDetailModal'
 import toast from 'react-hot-toast'
-import { FiPlus, FiEye, FiTrash2, FiPackage, FiX } from 'react-icons/fi'
+import { FiPlus, FiEye, FiTrash2, FiPackage, FiX, FiSearch, FiCheck } from 'react-icons/fi'
 
 const STATUS_CFG = {
   draft:     { variant: 'gray',     label: 'ড্রাফট' },
@@ -43,8 +43,6 @@ const ALLOCATION_OPTIONS = [
   { value: 'equal',    label: 'সমান ভাগে' },
 ]
 
-const EMPTY_ITEM = { product_id: '', quantity_ordered: '', unit_cost: '', foreign_unit_cost: '' }
-
 export default function AdminPurchaseOrders() {
   const [pos,        setPos]        = useState([])
   const [loading,    setLoading]    = useState(true)
@@ -60,7 +58,10 @@ export default function AdminPurchaseOrders() {
 
   const [createOpen, setCreateOpen] = useState(false)
   const [form, setForm] = useState({ supplier_id: '', warehouse_id: '', order_date: '', expected_date: '', notes: '', currency: 'BDT', exchange_rate: '1', cost_allocation_method: 'value' })
-  const [items, setItems] = useState([{ ...EMPTY_ITEM }])
+  const [items, setItems] = useState([])
+  const [pickerOpen, setPickerOpen] = useState(false)   // ✅ একসাথে একাধিক পণ্য বাছাইয়ের প্যানেল
+  const [pickerSearch, setPickerSearch] = useState('')
+  const [pickerSel, setPickerSel] = useState([])          // বাছাই করা product_id-র তালিকা
   const [saving, setSaving] = useState(false)
 
   const [detailId, setDetailId] = useState(null)
@@ -86,9 +87,12 @@ export default function AdminPurchaseOrders() {
     } catch { /* ফিল্টার/ফর্ম কাজ করবে না, কিন্তু পেজ ভাঙবে না */ }
   }
 
-  const fetchProducts = async () => {
+  // warehouse_id দিলে প্রতিটি পণ্যে warehouse_stock_qty (ওই গুদামের স্টক) আসে
+  const fetchProducts = async (warehouseId = '') => {
     try {
-      const res = await api.get('/products?is_active=true')
+      const qs = new URLSearchParams({ is_active: 'true' })
+      if (warehouseId) qs.set('warehouse_id', warehouseId)
+      const res = await api.get(`/products?${qs.toString()}`)
       setProducts(res.data.data)
     } catch { /* একইভাবে সামলানো */ }
   }
@@ -101,7 +105,9 @@ export default function AdminPurchaseOrders() {
     } catch { /* ফর্মে গুদাম ড্রপডাউন খালি থাকবে, বাকি সব কাজ করবে */ }
   }
 
-  useEffect(() => { fetchSuppliers(); fetchProducts(); fetchWarehouses() }, [])
+  useEffect(() => { fetchSuppliers(); fetchWarehouses() }, [])
+  // গুদাম বদলালে সেই গুদামের স্টক সহ পণ্য আবার আনা হবে
+  useEffect(() => { fetchProducts(form.warehouse_id) }, [form.warehouse_id])
   useEffect(() => { fetchPOs(1) }, [statusFilter, supplierFilter, search])
 
   // সাপ্লায়ার বদলালে সেই সাপ্লায়ারের দাম-ম্যাপিং লোড — item row-এ পণ্য বাছাইয়ের সময় auto-suggest-এ ব্যবহৃত হবে
@@ -118,7 +124,6 @@ export default function AdminPurchaseOrders() {
   }, [form.supplier_id])
 
   const supplierOptions = suppliers.map(s => ({ value: s.id, label: s.name }))
-  const productOptions  = products.map(p => ({ value: p.id, label: `${p.name} (${p.sku})` }))
   const warehouseOptions = warehouses.map(w => ({ value: w.id, label: w.name })) // ✅ মাল্টি-ওয়্যারহাউজ ধাপ ৪
 
   // ── Create Modal হ্যান্ডলার ──
@@ -127,33 +132,56 @@ export default function AdminPurchaseOrders() {
     // কিন্তু ফর্মে দেখানো থাকলে অ্যাডমিন সহজে বদলে নিতে পারবে)
     const defaultWarehouseId = warehouses.find(w => w.is_default)?.id || ''
     setForm({ supplier_id: '', warehouse_id: defaultWarehouseId, order_date: '', expected_date: '', notes: '', currency: 'BDT', exchange_rate: '1', cost_allocation_method: 'value' })
-    setItems([{ ...EMPTY_ITEM }])
+    setItems([])
+    setPickerOpen(false); setPickerSearch(''); setPickerSel([])
     setSupplierProductMap({})
     setCreateOpen(true)
   }
 
   const setItemField = (idx, key, value) => {
-    setItems(prev => prev.map((it, i) => {
-      if (i !== idx) return it
-      const updated = { ...it, [key]: value }
-      // পণ্য বাছাই করলে দাম প্রি-ফিল: আগে এই সাপ্লায়ারের নির্দিষ্ট দর (থাকলে), না থাকলে পণ্যের generic cost_price
-      if (key === 'product_id') {
-        if (!it.unit_cost) {
-          const supplierPrice = supplierProductMap[value]
-          if (supplierPrice) {
-            updated.unit_cost = supplierPrice.unit_price
-          } else {
-            const prod = products.find(p => p.id === value)
-            if (prod && prod.cost_price !== undefined) updated.unit_cost = prod.cost_price || ''
-          }
-        }
-      }
-      return updated
-    }))
+    setItems(prev => prev.map((it, i) => i === idx ? { ...it, [key]: value } : it))
   }
 
-  const addItemRow    = () => setItems(prev => [...prev, { ...EMPTY_ITEM }])
-  const removeItemRow = (idx) => setItems(prev => prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev)
+  const removeItemRow = (idx) => setItems(prev => prev.filter((_, i) => i !== idx))
+
+  // স্টক: গুদাম বাছা থাকলে ওই গুদামের স্টক, নইলে মোট স্টক
+  const stockOf = (p) => {
+    if (!p) return 0
+    if (form.warehouse_id && p.warehouse_stock_qty !== undefined && p.warehouse_stock_qty !== null) return Number(p.warehouse_stock_qty) || 0
+    return Number(p.stock) || 0
+  }
+  const stockLabel = form.warehouse_id ? 'এই গুদামে স্টক' : 'বর্তমান স্টক'
+
+  // দাম: আগে সাপ্লায়ার-নির্দিষ্ট দর, না থাকলে পণ্যের cost_price
+  const defaultCostOf = (p) => {
+    const sp = supplierProductMap[p.id]
+    if (sp && sp.unit_price !== undefined && sp.unit_price !== null) return sp.unit_price
+    return p.cost_price ? p.cost_price : ''
+  }
+
+  const togglePick = (id) => setPickerSel(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])
+
+  // বাছাই করা সব পণ্য একবারে তালিকায় যোগ
+  const addPickedProducts = () => {
+    if (pickerSel.length === 0) return
+    setItems(prev => {
+      const existing = new Set(prev.map(it => it.product_id))
+      const added = pickerSel
+        .filter(id => !existing.has(id))
+        .map(id => {
+          const p = products.find(x => x.id === id)
+          return { product_id: id, quantity_ordered: '', unit_cost: p ? defaultCostOf(p) : '', foreign_unit_cost: '' }
+        })
+      return [...prev, ...added]
+    })
+    setPickerSel([]); setPickerSearch(''); setPickerOpen(false)
+  }
+
+  const pickerList = products.filter(p => {
+    const q = pickerSearch.trim().toLowerCase()
+    if (!q) return true
+    return (p.name || '').toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q)
+  })
 
   const itemsTotal = items.reduce((sum, it) => {
     const q = parseFloat(it.quantity_ordered) || 0
@@ -163,8 +191,14 @@ export default function AdminPurchaseOrders() {
 
   const handleCreate = async () => {
     if (!form.supplier_id) { toast.error('সাপ্লায়ার বাছাই করুন।'); return }
-    const validItems = items.filter(it => it.product_id && it.quantity_ordered)
-    if (validItems.length === 0) { toast.error('অন্তত একটি পণ্য যোগ করুন।'); return }
+    if (items.length === 0) { toast.error('অন্তত একটি পণ্য যোগ করুন।'); return }
+    const missingQty = items.find(it => !it.quantity_ordered || parseInt(it.quantity_ordered, 10) <= 0)
+    if (missingQty) {
+      const p = products.find(x => x.id === missingQty.product_id)
+      toast.error(`"${p?.name || 'পণ্য'}"-এর পরিমাণ দিন।`)
+      return
+    }
+    const validItems = items
     if (form.currency !== 'BDT' && (!form.exchange_rate || parseFloat(form.exchange_rate) <= 0)) {
       toast.error('বিদেশি মুদ্রার জন্য সঠিক এক্সচেঞ্জ রেট দিন।')
       return
@@ -336,60 +370,158 @@ export default function AdminPurchaseOrders() {
           {/* Line items */}
           <div>
             <div className="flex items-center justify-between mb-2">
-              <label className="text-sm font-medium text-gray-700 dark:text-gray-300">পণ্য তালিকা</label>
-              <button type="button" onClick={addItemRow} className="text-xs text-primary font-medium flex items-center gap-1 hover:underline">
-                <FiPlus size={12} /> আরেকটি পণ্য যোগ করুন
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                পণ্য তালিকা {items.length > 0 && <span className="text-xs text-gray-400">({items.length}টি)</span>}
+              </label>
+              <button
+                type="button"
+                onClick={() => { if (!form.supplier_id) { toast.error('আগে সাপ্লায়ার বাছাই করুন।'); return } setPickerOpen(o => !o) }}
+                className="text-xs text-white bg-primary px-3 py-1.5 rounded-lg font-medium flex items-center gap-1 hover:opacity-90"
+              >
+                <FiPlus size={12} /> পণ্য যোগ করুন
               </button>
             </div>
 
-            <div className="space-y-2">
-              {items.map((item, idx) => (
-                <div key={idx} className="flex items-start gap-2 bg-gray-50 dark:bg-slate-700/40 rounded-xl p-2.5">
-                  <div className="flex-1">
-                    <Select
-                      options={productOptions}
-                      value={item.product_id}
-                      onChange={e => setItemField(idx, 'product_id', e.target.value)}
-                    />
-                    {item.product_id && supplierProductMap[item.product_id] &&
-                     parseFloat(item.unit_cost) === parseFloat(supplierProductMap[item.product_id].unit_price) && (
-                      <p className="text-[10px] text-primary mt-1 ml-1">✓ সাপ্লায়ার-নির্দিষ্ট দর</p>
-                    )}
-                  </div>
+            {/* ── একাধিক পণ্য বাছাইয়ের প্যানেল ── */}
+            {pickerOpen && (
+              <div className="border border-primary/30 rounded-xl mb-3 overflow-hidden bg-white dark:bg-slate-800">
+                <div className="p-2 border-b border-gray-100 dark:border-slate-700 flex items-center gap-2">
+                  <FiSearch className="text-gray-400 flex-shrink-0 ml-1" size={14} />
                   <input
-                    type="number" min="1" placeholder="পরিমাণ"
-                    value={item.quantity_ordered}
-                    onChange={e => setItemField(idx, 'quantity_ordered', e.target.value)}
-                    className="w-24 border border-gray-200 dark:border-slate-600 rounded-xl px-2 py-2.5 text-sm bg-white dark:bg-slate-800"
+                    autoFocus
+                    value={pickerSearch}
+                    onChange={e => setPickerSearch(e.target.value)}
+                    placeholder="পণ্যের নাম বা SKU খুঁজুন..."
+                    className="flex-1 text-sm bg-transparent focus:outline-none dark:text-gray-100"
                   />
-                  {form.currency !== 'BDT' && (
-                    <input
-                      type="number" min="0" step="0.0001" placeholder={`দর (${form.currency})`}
-                      value={item.foreign_unit_cost}
-                      onChange={e => setItemField(idx, 'foreign_unit_cost', e.target.value)}
-                      className="w-24 border border-gray-200 dark:border-slate-600 rounded-xl px-2 py-2.5 text-sm bg-white dark:bg-slate-800"
-                      title={`মূল মুদ্রায় (${form.currency}) দাম — শুধু রেফারেন্স, হিসাবে ব্যবহার হয় না`}
-                    />
-                  )}
-                  <input
-                    type="number" min="0" step="0.01" placeholder="ইউনিট দর (৳)"
-                    value={item.unit_cost}
-                    onChange={e => setItemField(idx, 'unit_cost', e.target.value)}
-                    className="w-28 border border-gray-200 dark:border-slate-600 rounded-xl px-2 py-2.5 text-sm bg-white dark:bg-slate-800"
-                  />
+                  <button type="button" onClick={() => { setPickerOpen(false); setPickerSel([]) }} className="p-1 text-gray-400"><FiX size={14} /></button>
+                </div>
+
+                <div className="max-h-64 overflow-y-auto divide-y divide-gray-100 dark:divide-slate-700">
+                  {pickerList.length === 0 && <p className="text-xs text-gray-400 text-center py-6">কোনো পণ্য পাওয়া যায়নি।</p>}
+                  {pickerList.map(p => {
+                    const already = items.some(it => it.product_id === p.id)
+                    const checked = pickerSel.includes(p.id)
+                    const stock   = stockOf(p)
+                    const cost    = defaultCostOf(p)
+                    const isSupplierPrice = supplierProductMap[p.id] !== undefined
+                    return (
+                      <button
+                        type="button" key={p.id} disabled={already}
+                        onClick={() => togglePick(p.id)}
+                        className={`w-full flex items-center gap-3 px-3 py-2.5 text-left ${already ? 'opacity-40' : 'hover:bg-gray-50 dark:hover:bg-slate-700/50'} ${checked ? 'bg-primary/5' : ''}`}
+                      >
+                        <span className={`w-5 h-5 rounded-md border flex items-center justify-center flex-shrink-0 ${checked || already ? 'bg-primary border-primary text-white' : 'border-gray-300 dark:border-slate-500'}`}>
+                          {(checked || already) && <FiCheck size={12} />}
+                        </span>
+                        <span className="flex-1 min-w-0">
+                          <span className="block text-sm font-medium text-gray-800 dark:text-gray-100 truncate">{p.name}</span>
+                          <span className="block text-[11px] text-gray-400 truncate">{p.sku}{already && ' · যোগ করা হয়েছে'}</span>
+                        </span>
+                        <span className="text-right flex-shrink-0">
+                          <span className={`block text-xs font-semibold ${stock <= 0 ? 'text-red-500' : p.is_low_stock ? 'text-amber-500' : 'text-emerald-600'}`}>
+                            স্টক: {stock.toLocaleString()}
+                          </span>
+                          <span className="block text-[11px] text-gray-500">
+                            {cost !== '' ? `৳${parseFloat(cost).toLocaleString()}` : 'দাম নেই'}{isSupplierPrice && cost !== '' && ' ✓'}
+                          </span>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+
+                <div className="p-2 border-t border-gray-100 dark:border-slate-700 flex items-center justify-between bg-gray-50 dark:bg-slate-700/40">
+                  <span className="text-xs text-gray-500">{pickerSel.length}টি বাছাই করা হয়েছে</span>
                   <button
-                    type="button" onClick={() => removeItemRow(idx)}
-                    className="p-2.5 rounded-xl hover:bg-red-50 text-red-400 flex-shrink-0"
+                    type="button" onClick={addPickedProducts} disabled={pickerSel.length === 0}
+                    className="text-xs font-semibold text-white bg-primary px-4 py-1.5 rounded-lg disabled:opacity-40"
                   >
-                    <FiX size={15} />
+                    তালিকায় যোগ করুন
                   </button>
                 </div>
-              ))}
+              </div>
+            )}
+
+            {/* ── যোগ করা পণ্যগুলো ── */}
+            {items.length === 0 && !pickerOpen && (
+              <p className="text-xs text-gray-400 text-center py-5 border border-dashed border-gray-200 dark:border-slate-600 rounded-xl">
+                এখনো কোনো পণ্য যোগ করা হয়নি। "পণ্য যোগ করুন" চাপুন — একসাথে অনেকগুলো বাছাই করা যাবে।
+              </p>
+            )}
+
+            <div className="space-y-2">
+              {items.map((item, idx) => {
+                const p = products.find(x => x.id === item.product_id)
+                const stock = stockOf(p)
+                const lineTotal = (parseFloat(item.quantity_ordered) || 0) * (parseFloat(item.unit_cost) || 0)
+                const isSupplierPrice = supplierProductMap[item.product_id] &&
+                  parseFloat(item.unit_cost) === parseFloat(supplierProductMap[item.product_id].unit_price)
+                return (
+                  <div key={item.product_id} className="bg-gray-50 dark:bg-slate-700/40 rounded-xl p-3 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-gray-800 dark:text-gray-100 truncate">{p?.name || 'পণ্য'}</p>
+                        <p className="text-[11px] text-gray-400 truncate">
+                          {p?.sku} · {stockLabel}:{' '}
+                          <span className={`font-semibold ${stock <= 0 ? 'text-red-500' : p?.is_low_stock ? 'text-amber-500' : 'text-emerald-600'}`}>
+                            {stock.toLocaleString()} {p?.unit || 'পিছ'}
+                          </span>
+                          {p?.is_low_stock && stock > 0 && <span className="text-amber-500"> (কম)</span>}
+                        </p>
+                      </div>
+                      <button type="button" onClick={() => removeItemRow(idx)} className="p-1.5 rounded-lg hover:bg-red-50 text-red-400 flex-shrink-0">
+                        <FiX size={15} />
+                      </button>
+                    </div>
+
+                    <div className={`grid gap-2 ${form.currency !== 'BDT' ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                      <div>
+                        <label className="text-[10px] text-gray-500 block mb-0.5">পরিমাণ</label>
+                        <input
+                          type="number" min="1" inputMode="numeric" placeholder="0"
+                          value={item.quantity_ordered}
+                          onChange={e => setItemField(idx, 'quantity_ordered', e.target.value)}
+                          className="w-full border border-gray-200 dark:border-slate-600 rounded-xl px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-gray-100"
+                        />
+                      </div>
+                      {form.currency !== 'BDT' && (
+                        <div>
+                          <label className="text-[10px] text-gray-500 block mb-0.5">দর ({form.currency})</label>
+                          <input
+                            type="number" min="0" step="0.0001" placeholder="রেফারেন্স"
+                            value={item.foreign_unit_cost}
+                            onChange={e => setItemField(idx, 'foreign_unit_cost', e.target.value)}
+                            className="w-full border border-gray-200 dark:border-slate-600 rounded-xl px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-gray-100"
+                            title={`মূল মুদ্রায় (${form.currency}) দাম — শুধু রেফারেন্স, হিসাবে ব্যবহার হয় না`}
+                          />
+                        </div>
+                      )}
+                      <div>
+                        <label className="text-[10px] text-gray-500 block mb-0.5">ইউনিট দর (৳)</label>
+                        <input
+                          type="number" min="0" step="0.01" inputMode="decimal" placeholder="0"
+                          value={item.unit_cost}
+                          onChange={e => setItemField(idx, 'unit_cost', e.target.value)}
+                          className="w-full border border-gray-200 dark:border-slate-600 rounded-xl px-2.5 py-2 text-sm bg-white dark:bg-slate-800 dark:text-gray-100"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[10px] text-primary">{isSupplierPrice ? '✓ সাপ্লায়ার-নির্দিষ্ট দর' : ''}</span>
+                      <span className="text-gray-500">মোট: <span className="font-semibold text-secondary">৳{lineTotal.toLocaleString()}</span></span>
+                    </div>
+                  </div>
+                )
+              })}
             </div>
 
-            <div className="flex justify-end mt-2 text-sm">
-              <p className="text-gray-500 dark:text-gray-400">মোট: <span className="font-bold text-secondary">৳{itemsTotal.toLocaleString()}</span></p>
-            </div>
+            {items.length > 0 && (
+              <div className="flex justify-end mt-2 text-sm">
+                <p className="text-gray-500 dark:text-gray-400">সর্বমোট: <span className="font-bold text-secondary">৳{itemsTotal.toLocaleString()}</span></p>
+              </div>
+            )}
           </div>
         </div>
 
