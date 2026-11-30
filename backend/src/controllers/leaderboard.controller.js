@@ -32,22 +32,25 @@ const getMyRank = async (req, res) => {
                     u.id,
                     u.name_bn                                       AS name,
                     u.profile_photo                                 AS avatar,
-                    COALESCE(SUM(st.net_amount), 0)::NUMERIC        AS total_sales,
-                    COUNT(DISTINCT st.id)                           AS total_invoices,
-                    COUNT(DISTINCT v.id)                            AS total_visits,
-                    COALESCE(u.monthly_target, 0)::NUMERIC          AS monthly_target
+                    COALESCE(u.monthly_target, 0)::NUMERIC          AS monthly_target,
+                    (SELECT COALESCE(SUM(st.net_amount), 0)
+                       FROM sales_transactions st
+                      WHERE st.worker_id = u.id
+                        AND EXTRACT(MONTH FROM st.created_at) = $2
+                        AND EXTRACT(YEAR  FROM st.created_at) = $3)::NUMERIC AS total_sales,
+                    (SELECT COUNT(*)
+                       FROM sales_transactions st
+                      WHERE st.worker_id = u.id
+                        AND EXTRACT(MONTH FROM st.created_at) = $2
+                        AND EXTRACT(YEAR  FROM st.created_at) = $3)          AS total_invoices,
+                    (SELECT COUNT(*)
+                       FROM visits v
+                      WHERE v.worker_id = u.id
+                        AND EXTRACT(MONTH FROM v.created_at) = $2
+                        AND EXTRACT(YEAR  FROM v.created_at) = $3)           AS total_visits
                  FROM users u
-                 LEFT JOIN sales_transactions st
-                    ON st.worker_id = u.id
-                    AND EXTRACT(MONTH FROM st.created_at) = $2
-                    AND EXTRACT(YEAR  FROM st.created_at) = $3
-                 LEFT JOIN visits v
-                    ON v.worker_id = u.id
-                    AND EXTRACT(MONTH FROM v.created_at) = $2
-                    AND EXTRACT(YEAR  FROM v.created_at) = $3
                  WHERE u.team_id = $1 AND u.role = 'worker'
-                 GROUP BY u.id, u.name_bn, u.profile_photo, u.monthly_target
-                 ORDER BY total_sales DESC`,
+                 ORDER BY total_sales DESC, total_visits DESC`,
                 [teamId, month, year]
             );
 
@@ -68,20 +71,23 @@ const getMyRank = async (req, res) => {
                 `SELECT
                     u.id, u.name_bn AS name, u.profile_photo AS avatar,
                     COALESCE(u.monthly_target, 0)::NUMERIC AS monthly_target,
-                    COALESCE(SUM(st.net_amount), 0)::NUMERIC AS total_sales,
-                    COUNT(DISTINCT st.id) AS total_invoices,
-                    COUNT(DISTINCT v.id) AS total_visits
+                    (SELECT COALESCE(SUM(st.net_amount), 0)
+                       FROM sales_transactions st
+                      WHERE st.worker_id = u.id
+                        AND EXTRACT(MONTH FROM st.created_at) = $2
+                        AND EXTRACT(YEAR  FROM st.created_at) = $3)::NUMERIC AS total_sales,
+                    (SELECT COUNT(*)
+                       FROM sales_transactions st
+                      WHERE st.worker_id = u.id
+                        AND EXTRACT(MONTH FROM st.created_at) = $2
+                        AND EXTRACT(YEAR  FROM st.created_at) = $3)          AS total_invoices,
+                    (SELECT COUNT(*)
+                       FROM visits v
+                      WHERE v.worker_id = u.id
+                        AND EXTRACT(MONTH FROM v.created_at) = $2
+                        AND EXTRACT(YEAR  FROM v.created_at) = $3)           AS total_visits
                  FROM users u
-                 LEFT JOIN sales_transactions st
-                    ON st.worker_id = u.id
-                    AND EXTRACT(MONTH FROM st.created_at) = $2
-                    AND EXTRACT(YEAR  FROM st.created_at) = $3
-                 LEFT JOIN visits v
-                    ON v.worker_id = u.id
-                    AND EXTRACT(MONTH FROM v.created_at) = $2
-                    AND EXTRACT(YEAR  FROM v.created_at) = $3
-                 WHERE u.id = $1
-                 GROUP BY u.id, u.name_bn, u.profile_photo, u.monthly_target`,
+                 WHERE u.id = $1`,
                 [workerId, month, year]
             );
             if (selfRes.rows.length) {
@@ -152,27 +158,31 @@ const getTeamLeaderboard = async (req, res) => {
             `SELECT
                 u.id, u.name_bn AS name, u.profile_photo AS avatar,
                 u.phone,
-                COALESCE(u.monthly_target, 0)::NUMERIC          AS monthly_target,
-                COALESCE(SUM(st.net_amount), 0)::NUMERIC         AS total_sales,
-                COUNT(DISTINCT st.id)                            AS total_invoices,
-                COUNT(DISTINCT v.id)                             AS total_visits,
-                COUNT(DISTINCT CASE WHEN a.status = 'present' THEN a.date END) AS present_days
+                COALESCE(u.monthly_target, 0)::NUMERIC AS monthly_target,
+                (SELECT COALESCE(SUM(st.net_amount), 0)
+                   FROM sales_transactions st
+                  WHERE st.worker_id = u.id
+                    AND EXTRACT(MONTH FROM st.created_at) = $2
+                    AND EXTRACT(YEAR  FROM st.created_at) = $3)::NUMERIC AS total_sales,
+                (SELECT COUNT(*)
+                   FROM sales_transactions st
+                  WHERE st.worker_id = u.id
+                    AND EXTRACT(MONTH FROM st.created_at) = $2
+                    AND EXTRACT(YEAR  FROM st.created_at) = $3)          AS total_invoices,
+                (SELECT COUNT(*)
+                   FROM visits v
+                  WHERE v.worker_id = u.id
+                    AND EXTRACT(MONTH FROM v.created_at) = $2
+                    AND EXTRACT(YEAR  FROM v.created_at) = $3)           AS total_visits,
+                (SELECT COUNT(DISTINCT a.date)
+                   FROM attendance a
+                  WHERE a.user_id = u.id
+                    AND a.status = 'present'
+                    AND EXTRACT(MONTH FROM a.date) = $2
+                    AND EXTRACT(YEAR  FROM a.date) = $3)                 AS present_days
              FROM users u
-             LEFT JOIN sales_transactions st
-                ON st.worker_id = u.id
-                AND EXTRACT(MONTH FROM st.created_at) = $2
-                AND EXTRACT(YEAR  FROM st.created_at) = $3
-             LEFT JOIN visits v
-                ON v.worker_id = u.id
-                AND EXTRACT(MONTH FROM v.created_at) = $2
-                AND EXTRACT(YEAR  FROM v.created_at) = $3
-             LEFT JOIN attendance a
-                ON a.user_id = u.id
-                AND EXTRACT(MONTH FROM a.date) = $2
-                AND EXTRACT(YEAR  FROM a.date) = $3
              WHERE u.team_id = $1 AND u.role = 'worker'
-             GROUP BY u.id, u.name_bn, u.profile_photo, u.phone, u.monthly_target
-             ORDER BY total_sales DESC`,
+             ORDER BY total_sales DESC, total_visits DESC`,
             [teamId, month, year]
         );
 
