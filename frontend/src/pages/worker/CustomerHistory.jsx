@@ -85,6 +85,7 @@ function SaleRow({ s }) {
   const credit = parseFloat(s.credit_used || 0)
   const items = parseItems(s.items)
   const replacements = parseItems(s.replacement_items)
+  const offers = Array.isArray(s.offers) ? s.offers : []
   const num = (v) => parseFloat(v) || 0
   const bn = (n) => Number(n || 0).toLocaleString('bn-BD')
 
@@ -117,6 +118,11 @@ function SaleRow({ s }) {
             {s.worker_name ? ` • SR: ${s.worker_name}` : ''}
             {items.length ? ` • ${bn(items.length)}টি পণ্য` : ''}
           </p>
+          {offers.length > 0 && (
+            <p className="text-[11px] text-amber-700 font-semibold mt-0.5">
+              🎁 {offers.length === 1 ? offers[0].name : `${bn(offers.length)}টি অফার পেয়েছে`}
+            </p>
+          )}
         </div>
         <div className="text-right flex-shrink-0">
           <p className="font-bold text-indigo-700 text-sm">{taka(s.net_amount)}</p>
@@ -149,6 +155,19 @@ function SaleRow({ s }) {
             </div>
           ) : (
             <p className="text-xs text-gray-400">পণ্যের তালিকা পাওয়া যায়নি।</p>
+          )}
+
+          {offers.length > 0 && (
+            <div className="bg-amber-50 rounded-xl px-3 py-2 space-y-1">
+              <p className="text-xs font-semibold text-amber-700">🎁 এই ইনভয়েসে পাওয়া অফার</p>
+              {offers.map((o, i) => (
+                <p key={i} className="text-xs text-amber-800">
+                  {o.name}
+                  {o.discount_given > 0 ? ` — ছাড় ${taka(o.discount_given)}` : ''}
+                  {o.free_qty_given > 0 ? ` — ফ্রি ${bn(o.free_qty_given)} পিস` : ''}
+                </p>
+              ))}
+            </div>
           )}
 
           {replacements.length > 0 && (
@@ -464,6 +483,47 @@ export default function CustomerHistory() {
               <p className="text-xl font-bold text-gray-700">{taka(limit)}</p>
             </div>
           </div>
+
+          {/* কেনাকাটার সারাংশ */}
+          {data.purchase_summary && (
+            <div className="bg-white rounded-2xl p-4 shadow-sm space-y-3">
+              <div className="flex items-end justify-between">
+                <div>
+                  <p className="text-xs text-gray-400">মোট কেনাকাটা ({data.purchase_summary.all.count.toLocaleString('bn-BD')}টি ইনভয়েস)</p>
+                  <p className="text-xl font-bold text-indigo-700">{taka(data.purchase_summary.all.amount)}</p>
+                </div>
+                {data.purchase_summary.last_purchase_date && (
+                  <p className="text-[11px] text-gray-400 text-right">শেষ কেনা<br />{fmtDate(data.purchase_summary.last_purchase_date)}</p>
+                )}
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {[
+                  { k: 'month', label: 'এই মাস' },
+                  { k: 'm3',    label: '৩ মাস' },
+                  { k: 'm6',    label: '৬ মাস' },
+                  { k: 'm12',   label: '১ বছর' },
+                ].map(({ k, label }) => (
+                  <div key={k} className="bg-gray-50 rounded-xl px-2 py-2 text-center">
+                    <p className="text-[11px] text-gray-400">{label}</p>
+                    <p className="text-sm font-bold text-gray-800">{taka(data.purchase_summary[k].amount)}</p>
+                    <p className="text-[10px] text-gray-400">{data.purchase_summary[k].count.toLocaleString('bn-BD')}টি</p>
+                  </div>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 border-t border-gray-50 pt-2">
+                <span>নগদ: <b className="text-green-700">{taka(data.purchase_summary.cash)}</b></span>
+                <span>বাকিতে: <b className="text-red-600">{taka(data.purchase_summary.credit)}</b></span>
+                {data.purchase_summary.discount > 0 && <span>ছাড়: <b>{taka(data.purchase_summary.discount)}</b></span>}
+              </div>
+              {data.offer_summary && data.offer_summary.count > 0 && (
+                <div className="bg-amber-50 rounded-xl px-3 py-2 text-xs text-amber-800">
+                  🎁 এ পর্যন্ত {data.offer_summary.count.toLocaleString('bn-BD')}বার অফার পেয়েছে
+                  {data.offer_summary.discount > 0 ? ` • ছাড় ${taka(data.offer_summary.discount)}` : ''}
+                  {data.offer_summary.free_qty > 0 ? ` • ফ্রি ${Number(data.offer_summary.free_qty).toLocaleString('bn-BD')} পিস` : ''}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* ট্যাব */}
           <div className="flex gap-2 overflow-x-auto -mx-1 px-1 pb-1">

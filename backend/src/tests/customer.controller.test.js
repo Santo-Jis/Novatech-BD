@@ -709,6 +709,53 @@ describe('getCustomerHistory — ক্রয় ও বাকির ইতি�
         expect(salesSql).not.toMatch(/otp_code|verify_token/);
     });
 
+    test('কেনাকাটার সারাংশ ও প্রতিটি sale-এ পাওয়া অফার ফেরত আসে', async () => {
+        query
+            .mockResolvedValueOnce({ rows: [{ id: 'sale-1', sale_status: 'verified', items: [] }] }) // sales
+            .mockResolvedValueOnce({ rows: [] })   // credit_payments
+            .mockResolvedValueOnce({ rows: [] })   // visits
+            .mockResolvedValueOnce({ rows: [{ shop_name: 'দোকান' }] })
+            .mockResolvedValueOnce({ rows: [] })   // customer_return_requests
+            .mockResolvedValueOnce({ rows: [] })   // return_requests
+            .mockResolvedValueOnce({ rows: [{      // purchase summary
+                all_count: 4, all_amount: '2750', all_cash: '1000', all_credit: '1750', all_discount: '50',
+                m1_count: 1, m1_amount: '500', m3_count: 3, m3_amount: '2000',
+                m6_count: 4, m6_amount: '2750', m12_count: 4, m12_amount: '2750',
+                last_purchase_date: '2026-11-06' }] })
+            .mockResolvedValueOnce({ rows: [{      // promotion_uses
+                sale_id: 'sale-1', discount_given: '50', free_qty_given: '2', name: 'ঈদ অফার', type: 'discount' }] });
+
+        const res = mockRes();
+        await getCustomerHistory({ params: { id: 'cust-uuid-1' }, user: adminUser }, res);
+
+        const data = res.json.mock.calls[0][0].data;
+        expect(data.purchase_summary.all).toEqual({ count: 4, amount: 2750 });
+        expect(data.purchase_summary.m3.amount).toBe(2000);
+        expect(data.purchase_summary.credit).toBe(1750);
+        expect(data.offer_summary).toEqual({ count: 1, discount: 50, free_qty: 2 });
+        expect(data.sales[0].offers).toHaveLength(1);
+        expect(data.sales[0].offers[0].name).toBe('ঈদ অফার');
+    });
+
+    test('সারাংশের কোয়েরি ব্যর্থ হলেও মূল ইতিহাস 200 দেয়', async () => {
+        query
+            .mockResolvedValueOnce({ rows: [{ id: 'sale-1' }] })
+            .mockResolvedValueOnce({ rows: [] })
+            .mockResolvedValueOnce({ rows: [] })
+            .mockResolvedValueOnce({ rows: [{ shop_name: 'দোকান' }] })
+            .mockResolvedValueOnce({ rows: [] })
+            .mockResolvedValueOnce({ rows: [] })
+            .mockRejectedValueOnce(new Error('boom'));
+
+        const res = mockRes();
+        await getCustomerHistory({ params: { id: 'cust-uuid-1' }, user: adminUser }, res);
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        const data = res.json.mock.calls[0][0].data;
+        expect(data.purchase_summary).toBeNull();
+        expect(data.sales[0].offers).toEqual([]);
+    });
+
     test('Manager — অন্য রুটের customer history → 403', async () => {
         query.mockResolvedValueOnce({ rows: [] }); // route check fails
 

@@ -613,6 +613,77 @@ const stripCostFields = (row) => ({
     replacement_items: stripCostFromItems(row.replacement_items),
 });
 
+// কাস্টমারের কেনাকাটার সারাংশ (চলতি মাস / ৩ / ৬ / ১২ মাস / সব) + প্রতিটি বিক্রয়ে পাওয়া অফার।
+// মূল ইতিহাস আটকাবে না — এখানে ব্যর্থ হলে ফাঁকা ডিফল্ট ফেরত যায়।
+const loadHistoryExtras = async (customerId, tenantId, saleIds) => {
+    const empty = { purchase_summary: null, offersBySale: {}, offer_summary: { count: 0, discount: 0, free_qty: 0 } };
+    try {
+        const sumRes = await query(
+            `WITH t AS (
+                SELECT date, net_amount, cash_received, credit_used, discount_amount
+                  FROM sales_transactions
+                 WHERE customer_id = $1 AND tenant_id = $2
+             ), d AS (SELECT (NOW() AT TIME ZONE 'Asia/Dhaka')::date AS today)
+             SELECT
+               COUNT(*)::int                                                         AS all_count,
+               COALESCE(SUM(net_amount),0)                                           AS all_amount,
+               COALESCE(SUM(cash_received),0)                                        AS all_cash,
+               COALESCE(SUM(credit_used),0)                                          AS all_credit,
+               COALESCE(SUM(discount_amount),0)                                      AS all_discount,
+               COUNT(*) FILTER (WHERE date >= date_trunc('month', d.today))::int     AS m1_count,
+               COALESCE(SUM(net_amount) FILTER (WHERE date >= date_trunc('month', d.today)),0) AS m1_amount,
+               COUNT(*) FILTER (WHERE date >= d.today - INTERVAL '3 months')::int    AS m3_count,
+               COALESCE(SUM(net_amount) FILTER (WHERE date >= d.today - INTERVAL '3 months'),0) AS m3_amount,
+               COUNT(*) FILTER (WHERE date >= d.today - INTERVAL '6 months')::int    AS m6_count,
+               COALESCE(SUM(net_amount) FILTER (WHERE date >= d.today - INTERVAL '6 months'),0) AS m6_amount,
+               COUNT(*) FILTER (WHERE date >= d.today - INTERVAL '12 months')::int   AS m12_count,
+               COALESCE(SUM(net_amount) FILTER (WHERE date >= d.today - INTERVAL '12 months'),0) AS m12_amount,
+               MAX(date)                                                             AS last_purchase_date
+             FROM t, d
+             GROUP BY d.today`,
+            [customerId, tenantId]
+        );
+        const r = (sumRes && sumRes.rows && sumRes.rows[0]) || {};
+        const n = (v) => parseFloat(v) || 0;
+        const purchase_summary = {
+            all:   { count: r.all_count || 0, amount: n(r.all_amount) },
+            month: { count: r.m1_count  || 0, amount: n(r.m1_amount) },
+            m3:    { count: r.m3_count  || 0, amount: n(r.m3_amount) },
+            m6:    { count: r.m6_count  || 0, amount: n(r.m6_amount) },
+            m12:   { count: r.m12_count || 0, amount: n(r.m12_amount) },
+            cash: n(r.all_cash), credit: n(r.all_credit), discount: n(r.all_discount),
+            last_purchase_date: r.last_purchase_date || null,
+        };
+
+        const offersBySale = {};
+        const offer_summary = { count: 0, discount: 0, free_qty: 0 };
+        const useRes = await query(
+            `SELECT pu.sale_id, pu.discount_given, pu.free_qty_given, pu.used_at,
+                    p.name, p.type, p.promo_code
+               FROM promotion_uses pu
+               JOIN promotions p ON p.id = pu.promotion_id
+              WHERE pu.customer_id = $1 AND pu.tenant_id = $2
+              ORDER BY pu.used_at DESC`,
+            [customerId, tenantId]
+        );
+        for (const u of ((useRes && useRes.rows) || [])) {
+            offer_summary.count += 1;
+            offer_summary.discount += n(u.discount_given);
+            offer_summary.free_qty += n(u.free_qty_given);
+            if (u.sale_id && saleIds.includes(u.sale_id)) {
+                (offersBySale[u.sale_id] = offersBySale[u.sale_id] || []).push({
+                    name: u.name, type: u.type, promo_code: u.promo_code,
+                    discount_given: n(u.discount_given), free_qty_given: n(u.free_qty_given),
+                });
+            }
+        }
+        return { purchase_summary, offersBySale, offer_summary };
+    } catch (err) {
+        logger.warn('⚠️ Customer history extras ব্যর্থ:', err.message);
+        return empty;
+    }
+};
+
 // ============================================================
 // GET CUSTOMER HISTORY
 // GET /api/customers/:id/history
@@ -733,11 +804,15 @@ const getCustomerHistory = async (req, res) => {
             [id, req.tenantId]
         );
 
+        const extras = await loadHistoryExtras(id, req.tenantId, sales.rows.map(r => r.id));
+
         return res.status(200).json({
             success: true,
             data: {
                 customer:       customer.rows[0],
-                sales:          sales.rows.map(stripCostFields),
+                purchase_summary: extras.purchase_summary,
+                offer_summary:    extras.offer_summary,
+                sales:          sales.rows.map(r => ({ ...stripCostFields(r), offers: extras.offersBySale[r.id] || [] })),
                 credit_payments: creditPayments.rows,
                 visits:         visits.rows,
                 customer_return_requests: customerReturnRequests.rows,
