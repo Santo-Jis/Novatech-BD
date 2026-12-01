@@ -1,5 +1,6 @@
 const logger = require('../config/logger');
 const { query, withTransaction } = require('../config/db');
+const { generatePurchaseOrderPDF } = require('../services/purchaseOrderPdf.service');
 
 // ============================================================
 // ধাপ ৩: Purchase Order — লাইফসাইকেল
@@ -33,18 +34,32 @@ const generatePoNumber = async (tenantId) => {
 // GET PURCHASE ORDERS (তালিকা)
 // GET /api/purchase-orders?status=&supplier_id=&search=&page=&limit=
 // ============================================================
+// ── তালিকা/ফিল্টার/সামারির একই সংজ্ঞা (alias: po) ──
+// paid     = এই PO-তে বরাদ্দ করা সাপ্লায়ার-পেমেন্ট
+// received = গৃহীত মালের মূল্য − সাপ্লায়ারকে ফেরত  (আইটেম-ছাড়া ম্যানুয়াল এন্ট্রি PO-তে ০ — আগের নিয়মই বহাল)
+const PO_PAID_EXPR = `COALESCE((SELECT SUM(a.amount) FROM supplier_payment_allocations a WHERE a.purchase_order_id = po.id), 0)`;
+const PO_RECEIVED_EXPR = `(COALESCE((SELECT SUM(poi.quantity_received * poi.unit_cost) FROM purchase_order_items poi WHERE poi.purchase_order_id = po.id), 0)
+                    - COALESCE((SELECT SUM(pr.total_amount) FROM purchase_returns pr WHERE pr.purchase_order_id = po.id), 0))`;
+const PO_HAS_ITEMS_EXPR = `EXISTS (SELECT 1 FROM purchase_order_items hx WHERE hx.purchase_order_id = po.id)`;
+const PO_ACTIVE_STATUSES = `('ordered','partial','received')`;
+const TODAY_BD = `(NOW() AT TIME ZONE 'Asia/Dhaka')::date`;
+const isDateStr = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+
 const getPurchaseOrders = async (req, res) => {
     try {
-        const { status, supplier_id, search, page = 1, limit = 30 } = req.query;
+        const { status, supplier_id, search, payment, overdue, from, to, page = 1, limit = 30 } = req.query;
 
         const conditions = [`po.tenant_id = $1`];
         const params      = [req.tenantId];
         let paramCount    = 1;
 
         if (status) {
-            paramCount++;
-            conditions.push(`po.status = $${paramCount}`);
-            params.push(status);
+            const statusList = String(status).split(',').map(x => x.trim()).filter(Boolean);
+            if (statusList.length) {
+                paramCount++;
+                conditions.push(`po.status::text = ANY($${paramCount}::text[])`);
+                params.push(statusList);
+            }
         }
         if (supplier_id) {
             paramCount++;
@@ -57,15 +72,37 @@ const getPurchaseOrders = async (req, res) => {
             params.push(`%${search}%`);
         }
 
+        // অর্ডারের তারিখ-সীমা
+        if (isDateStr(from)) { paramCount++; conditions.push(`po.order_date::date >= $${paramCount}::date`); params.push(from); }
+        if (isDateStr(to))   { paramCount++; conditions.push(`po.order_date::date <= $${paramCount}::date`); params.push(to); }
+
+        // পেমেন্ট অবস্থা (ফ্রন্টএন্ডের লেবেলের সাথে হুবহু মেলানো)
+        if (payment === 'due') {
+            conditions.push(`po.status IN ${PO_ACTIVE_STATUSES} AND (${PO_RECEIVED_EXPR} - ${PO_PAID_EXPR}) > 0`);
+        } else if (payment === 'advance') {
+            conditions.push(`po.status IN ${PO_ACTIVE_STATUSES} AND ${PO_HAS_ITEMS_EXPR} AND ${PO_PAID_EXPR} > ${PO_RECEIVED_EXPR}`);
+        } else if (payment === 'settled') {
+            conditions.push(`po.status IN ${PO_ACTIVE_STATUSES}
+                AND (${PO_RECEIVED_EXPR} - ${PO_PAID_EXPR}) <= 0
+                AND (${PO_RECEIVED_EXPR} > 0 OR ${PO_PAID_EXPR} > 0)
+                AND NOT (${PO_HAS_ITEMS_EXPR} AND ${PO_PAID_EXPR} > ${PO_RECEIVED_EXPR})`);
+        }
+
+        // দেরিতে — প্রত্যাশিত তারিখ পেরিয়েছে অথচ মাল পুরো আসেনি
+        if (overdue === '1') {
+            conditions.push(`po.status IN ('ordered','partial') AND po.expected_date IS NOT NULL AND po.expected_date::date < ${TODAY_BD}`);
+        }
+
         const limitNum  = Math.min(parseInt(limit, 10) || 30, 100);
         const offsetNum = (Math.max(parseInt(page, 10) || 1, 1) - 1) * limitNum;
 
         const result = await query(
             `SELECT po.*, s.name AS supplier_name, w.name AS warehouse_name,
                     (SELECT COUNT(*) FROM purchase_order_items poi WHERE poi.purchase_order_id = po.id) AS item_count,
-                    COALESCE((SELECT SUM(a.amount) FROM supplier_payment_allocations a WHERE a.purchase_order_id = po.id), 0) AS paid_amount,
-                    COALESCE((SELECT SUM(poi.quantity_received * poi.unit_cost) FROM purchase_order_items poi WHERE poi.purchase_order_id = po.id), 0)
-                    - COALESCE((SELECT SUM(pr.total_amount) FROM purchase_returns pr WHERE pr.purchase_order_id = po.id), 0) AS received_value
+                    COALESCE((SELECT SUM(poi.quantity_ordered)  FROM purchase_order_items poi WHERE poi.purchase_order_id = po.id), 0) AS qty_ordered,
+                    COALESCE((SELECT SUM(poi.quantity_received) FROM purchase_order_items poi WHERE poi.purchase_order_id = po.id), 0) AS qty_received,
+                    ${PO_PAID_EXPR} AS paid_amount,
+                    ${PO_RECEIVED_EXPR} AS received_value
              FROM purchase_orders po
              JOIN suppliers s ON s.id = po.supplier_id
              LEFT JOIN warehouses w ON w.id = po.warehouse_id
@@ -92,6 +129,99 @@ const getPurchaseOrders = async (req, res) => {
     } catch (error) {
         logger.error('❌ Get Purchase Orders Error:', error.message);
         return res.status(500).json({ success: false, message: 'তথ্য আনতে সমস্যা হয়েছে।' });
+    }
+};
+
+// ============================================================
+// SUMMARY (তালিকার ওপরের কার্ড)
+// GET /api/purchase-orders/summary
+// বাতিল PO বাদে পুরো টেন্যান্টের হিসাব (ফিল্টারে বদলায় না)।
+// total_due = Σ max(0, গৃহীত মূল্য − পরিশোধ) — তালিকার "বাকি ৳X" লেবেলের যোগফল।
+// ============================================================
+const getPurchaseOrderSummary = async (req, res) => {
+    try {
+        const r = await query(
+            `SELECT
+                COUNT(*) FILTER (WHERE t.status = 'draft')::int                                   AS draft_count,
+                COALESCE(SUM(t.total_amount) FILTER (WHERE t.status = 'draft'), 0)                AS draft_amount,
+                COUNT(*) FILTER (WHERE t.status IN ('ordered','partial'))::int                    AS in_transit_count,
+                COALESCE(SUM(t.total_amount) FILTER (WHERE t.status IN ('ordered','partial')), 0) AS in_transit_amount,
+                COUNT(*) FILTER (WHERE t.status IN ('ordered','partial')
+                                   AND t.expected_date IS NOT NULL
+                                   AND t.expected_date::date < ${TODAY_BD})::int                  AS overdue_count,
+                COALESCE(SUM(GREATEST(t.received - t.paid, 0))
+                         FILTER (WHERE t.status IN ${PO_ACTIVE_STATUSES}), 0)                     AS total_due,
+                COUNT(*) FILTER (WHERE t.status IN ${PO_ACTIVE_STATUSES}
+                                   AND t.received - t.paid > 0)::int                              AS due_po_count
+               FROM (
+                    SELECT po.status, po.total_amount, po.expected_date,
+                           ${PO_PAID_EXPR}     AS paid,
+                           ${PO_RECEIVED_EXPR} AS received
+                      FROM purchase_orders po
+                     WHERE po.tenant_id = $1 AND po.status <> 'cancelled'
+               ) t`,
+            [req.tenantId]
+        );
+        return res.status(200).json({ success: true, data: r.rows[0] });
+    } catch (error) {
+        logger.error('❌ Get PO Summary Error:', error.message);
+        return res.status(500).json({ success: false, message: 'সারসংক্ষেপ আনতে সমস্যা হয়েছে।' });
+    }
+};
+
+// ============================================================
+// PDF (সাপ্লায়ারকে পাঠানোর জন্য ক্রয় আদেশ)
+// GET /api/purchase-orders/:id/pdf
+// ============================================================
+const getPurchaseOrderPdf = async (req, res) => {
+    try {
+        if (!/^[0-9a-fA-F-]{36}$/.test(req.params.id)) {
+            return res.status(404).json({ success: false, message: 'Purchase Order পাওয়া যায়নি।' });
+        }
+        const poResult = await query(
+            `SELECT po.*, s.name AS supplier_name, s.phone AS supplier_phone, s.address AS supplier_address,
+                    w.name AS warehouse_name
+               FROM purchase_orders po
+               JOIN suppliers s ON s.id = po.supplier_id
+               LEFT JOIN warehouses w ON w.id = po.warehouse_id
+              WHERE po.id = $1 AND po.tenant_id = $2`,
+            [req.params.id, req.tenantId]
+        );
+        if (poResult.rows.length === 0) {
+            return res.status(404).json({ success: false, message: 'Purchase Order পাওয়া যায়নি।' });
+        }
+        const po = poResult.rows[0];
+
+        const itemsResult = await query(
+            `SELECT poi.quantity_ordered, poi.unit_cost, p.name AS product_name, p.sku, p.unit
+               FROM purchase_order_items poi
+               JOIN products p ON p.id = poi.product_id
+              WHERE poi.purchase_order_id = $1
+              ORDER BY p.name ASC`,
+            [po.id]
+        );
+
+        const t = await query(
+            `SELECT company_name, company_name_bn, company_address, company_phone, company_email
+               FROM tenants WHERE id = $1`,
+            [req.tenantId]
+        );
+        const row = t.rows[0] || {};
+        const company = {
+            name:    row.company_name_bn || row.company_name || '',
+            address: row.company_address || null,
+            phone:   row.company_phone || null,
+            email:   row.company_email || null,
+        };
+
+        const buffer = await generatePurchaseOrderPDF({ company, po, items: itemsResult.rows });
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `attachment; filename="${po.po_number}.pdf"`);
+        res.setHeader('Content-Length', buffer.length);
+        return res.status(200).send(buffer);
+    } catch (error) {
+        logger.error('❌ PO PDF Error:', error.message);
+        return res.status(500).json({ success: false, message: 'PDF তৈরিতে সমস্যা হয়েছে।' });
     }
 };
 
@@ -364,10 +494,11 @@ const updatePurchaseOrder = async (req, res) => {
                  WHERE id = $9 AND tenant_id = $10
                  RETURNING *`,
                 [
-                    supplier_id ?? null, order_date ?? null,
-                    expected_date ?? existing.rows[0].expected_date,
-                    notes ?? existing.rows[0].notes,
-                    totalAmount, warehouse_id ?? null, poCurrency, poRate, req.params.id, req.tenantId
+                    supplier_id || null, order_date || null,
+                    // undefined = পাঠানো হয়নি → বিদ্যমান মান; খালি স্ট্রিং/null = ইচ্ছাকৃতভাবে মুছে ফেলা
+                    expected_date === undefined ? existing.rows[0].expected_date : (expected_date || null),
+                    notes === undefined ? existing.rows[0].notes : (notes || null),
+                    totalAmount, warehouse_id || null, poCurrency, poRate, req.params.id, req.tenantId
                 ]
             );
 
@@ -655,6 +786,8 @@ const deletePurchaseOrder = async (req, res) => {
 
 module.exports = {
     getPurchaseOrders,
+    getPurchaseOrderPdf,
+    getPurchaseOrderSummary,
     getPurchaseOrder,
     createPurchaseOrder,
     updatePurchaseOrder,

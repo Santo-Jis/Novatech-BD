@@ -5,6 +5,8 @@ const { allowRoles } = require('../middlewares/roleCheck');
 
 const {
     getPurchaseOrders,
+    getPurchaseOrderSummary,
+    getPurchaseOrderPdf,
     getPurchaseOrder,
     createPurchaseOrder,
     updatePurchaseOrder,
@@ -32,7 +34,9 @@ const { getPurchaseOrderPayments, payPurchaseOrder } = require('../controllers/s
 
 // তালিকা / বিস্তারিত (admin, manager, accountant দেখতে পারবে)
 router.get('/',    auth, allowRoles('admin', 'manager', 'accountant'), getPurchaseOrders);
+router.get('/summary', auth, allowRoles('admin', 'manager', 'accountant'), getPurchaseOrderSummary); // ⚠️ '/:id'-এর আগে থাকতে হবে
 router.get('/:id', auth, allowRoles('admin', 'manager', 'accountant'), getPurchaseOrder);
+router.get('/:id/pdf', auth, allowRoles('admin', 'manager', 'accountant'), getPurchaseOrderPdf);
 
 // তৈরি / সম্পাদনা / লাইফসাইকেল অ্যাকশন (procurement সিদ্ধান্ত — admin, manager)
 router.post('/',                auth, allowRoles('admin', 'manager'), createPurchaseOrder);

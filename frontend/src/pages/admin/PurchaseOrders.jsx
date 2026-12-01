@@ -7,7 +7,7 @@ import Modal from '../../components/ui/Modal'
 import Badge from '../../components/ui/Badge'
 import PurchaseOrderDetailModal from '../../components/PurchaseOrderDetailModal'
 import toast from 'react-hot-toast'
-import { FiPlus, FiEye, FiTrash2, FiPackage, FiX, FiSearch, FiCheck } from 'react-icons/fi'
+import { FiPlus, FiEye, FiTrash2, FiPackage, FiX, FiSearch, FiCheck, FiSend, FiEdit2, FiCopy, FiMoreVertical, FiFileText, FiMessageCircle } from 'react-icons/fi'
 
 const STATUS_CFG = {
   draft:     { variant: 'gray',     label: 'ড্রাফট' },
@@ -21,9 +21,70 @@ const STATUS_OPTIONS = [
   { value: 'draft',     label: 'ড্রাফট' },
   { value: 'ordered',   label: 'অর্ডার করা হয়েছে' },
   { value: 'partial',   label: 'আংশিক গ্রহণ' },
+  { value: 'ordered,partial', label: 'পথে থাকা (অর্ডার + আংশিক)' }, // কার্ড থেকেও এই মান বসে
   { value: 'received',  label: 'সম্পূর্ণ গ্রহণ' },
   { value: 'cancelled', label: 'বাতিল' },
 ]
+
+const PAYMENT_OPTIONS = [
+  { value: 'due',     label: 'বাকি আছে' },
+  { value: 'advance', label: 'অগ্রিম দেওয়া' },
+  { value: 'settled', label: 'পরিশোধিত' },
+]
+
+const taka = (n) => `৳${Number(n || 0).toLocaleString()}`
+
+// ঢাকার দেশি নম্বর → আন্তর্জাতিক ফরম্যাট (wa.me-র জন্য); নম্বর না থাকলে ফাঁকা
+const toIntlPhone = (raw) => {
+  const d = String(raw || '').replace(/\D/g, '')
+  if (!d) return ''
+  if (d.startsWith('880')) return d
+  if (d.startsWith('0')) return '88' + d
+  return '880' + d
+}
+const ymd = (d) => (d ? String(d).slice(0, 10) : '') // date কলাম → YYYY-MM-DD (input[type=date]-এর জন্য)
+
+// অ্যাকশন-শিটের একটা সারি
+function ActionRow({ icon, label, onClick, tone, busy, disabled }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={`w-full flex items-center gap-3 px-3 py-3 rounded-xl border text-sm font-medium text-left disabled:opacity-60 ${
+        tone === 'primary'
+          ? 'bg-primary text-white border-primary'
+          : 'border-gray-200 dark:border-slate-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-slate-700/40'
+      }`}
+    >
+      <span className="text-base flex-shrink-0">{icon}</span>
+      <span className="flex-1">{label}{busy ? ' …' : ''}</span>
+    </button>
+  )
+}
+
+// তালিকার ওপরের ক্লিকযোগ্য সামারি কার্ড — চাপলে সংশ্লিষ্ট ফিল্টার চালু/বন্ধ হয়
+function SummaryCard({ title, value, sub, tone = 'gray', active, onClick }) {
+  const TONES = {
+    red:   'text-red-600',
+    amber: 'text-amber-600',
+    blue:  'text-blue-600',
+    gray:  'text-gray-800 dark:text-gray-100',
+  }
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`text-left rounded-xl border p-3 bg-white dark:bg-slate-800 transition-shadow hover:shadow-sm ${
+        active ? 'border-primary ring-2 ring-primary/30' : 'border-gray-200 dark:border-slate-700'
+      }`}
+    >
+      <p className="text-xs text-gray-500 dark:text-gray-400">{title}</p>
+      <p className={`text-lg font-bold leading-tight ${TONES[tone] || TONES.gray}`}>{value}</p>
+      <p className="text-[11px] text-gray-400">{sub}</p>
+    </button>
+  )
+}
 
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString('bn-BD', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'
 
@@ -50,6 +111,15 @@ export default function AdminPurchaseOrders() {
   const [statusFilter, setStatusFilter] = useState('')
   const [supplierFilter, setSupplierFilter] = useState('')
   const [search, setSearch] = useState('')
+  const [payFilter, setPayFilter] = useState('')       // due | advance | settled
+  const [overdueOnly, setOverdueOnly] = useState(false) // শুধু প্রত্যাশিত তারিখ পেরোনো
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
+  const [summary, setSummary] = useState(null)          // ওপরের কার্ডের ডেটা
+  const [editingId, setEditingId] = useState(null)      // null = নতুন PO; নইলে এডিট হচ্ছে এমন ড্রাফটের id
+  const [actionPo, setActionPo] = useState(null)        // ⋮ অ্যাকশন-শিটে খোলা PO সারি
+  const [busyKey, setBusyKey] = useState('')            // চলমান কাজ, যেমন 'pdf:<id>'
+  const [waShare, setWaShare] = useState(null)          // WhatsApp প্রিভিউ { po_number, text, url, hasPhone }
 
   const [suppliers, setSuppliers] = useState([])
   const [products,  setProducts]  = useState([])
@@ -75,12 +145,23 @@ export default function AdminPurchaseOrders() {
       if (statusFilter)   params.set('status', statusFilter)
       if (supplierFilter) params.set('supplier_id', supplierFilter)
       if (search)         params.set('search', search)
+      if (payFilter)      params.set('payment', payFilter)
+      if (overdueOnly)    params.set('overdue', '1')
+      if (fromDate)       params.set('from', fromDate)
+      if (toDate)         params.set('to', toDate)
       const res = await api.get(`/purchase-orders?${params.toString()}`)
       setPos(res.data.data)
       setPagination(res.data.pagination)
     } catch { toast.error('তথ্য আনতে সমস্যা হয়েছে।') }
     finally { setLoading(false) }
-  }, [statusFilter, supplierFilter, search, pagination.limit])
+  }, [statusFilter, supplierFilter, search, payFilter, overdueOnly, fromDate, toDate, pagination.limit])
+
+  const fetchSummary = useCallback(async () => {
+    try {
+      const res = await api.get('/purchase-orders/summary')
+      setSummary(res.data.data)
+    } catch { /* কার্ড না এলেও তালিকা স্বাভাবিক কাজ করবে */ }
+  }, [])
 
   const fetchSuppliers = async () => {
     try {
@@ -107,10 +188,10 @@ export default function AdminPurchaseOrders() {
     } catch { /* ফর্মে গুদাম ড্রপডাউন খালি থাকবে, বাকি সব কাজ করবে */ }
   }
 
-  useEffect(() => { fetchSuppliers(); fetchWarehouses() }, [])
+  useEffect(() => { fetchSuppliers(); fetchWarehouses(); fetchSummary() }, [])
   // গুদাম বদলালে সেই গুদামের স্টক সহ পণ্য আবার আনা হবে
   useEffect(() => { fetchProducts(form.warehouse_id) }, [form.warehouse_id])
-  useEffect(() => { fetchPOs(1) }, [statusFilter, supplierFilter, search])
+  useEffect(() => { fetchPOs(1) }, [statusFilter, supplierFilter, search, payFilter, overdueOnly, fromDate, toDate])
 
   // সাপ্লায়ার বদলালে সেই সাপ্লায়ারের দাম-ম্যাপিং লোড — item row-এ পণ্য বাছাইয়ের সময় auto-suggest-এ ব্যবহৃত হবে
   useEffect(() => {
@@ -144,7 +225,137 @@ export default function AdminPurchaseOrders() {
     setPickerOpen(false); setPickerSearch(''); setPickerSel([])
     setSupplierProductMap({})
     setShowAllProducts(false)
+    setEditingId(null)
     setCreateOpen(true)
+  }
+
+  // ── বিদ্যমান PO থেকে ফর্ম ভরা (এডিট ও কপি দুটোর জন্য) ──
+  const fetchPoDetail = async (id) => {
+    const res = await api.get(`/purchase-orders/${id}`)
+    return res.data.data
+  }
+
+  const fillFormFromPo = (d, { copy }) => {
+    const defaultWarehouseId = warehouses.find(w => w.is_default)?.id || ''
+    setForm({
+      supplier_id: d.supplier_id || '',
+      warehouse_id: d.warehouse_id || defaultWarehouseId,
+      order_date: copy ? '' : ymd(d.order_date),
+      expected_date: copy ? '' : ymd(d.expected_date),
+      notes: copy ? '' : (d.notes || ''),
+      currency: d.currency || 'BDT',
+      exchange_rate: String(d.exchange_rate ?? 1),
+      cost_allocation_method: d.cost_allocation_method || 'value',
+    })
+    setItems((d.items || []).map(it => ({
+      product_id: it.product_id,
+      quantity_ordered: String(it.quantity_ordered ?? ''),
+      unit_cost: String(it.unit_cost ?? ''),
+      foreign_unit_cost: it.foreign_unit_cost != null ? String(it.foreign_unit_cost) : '',
+      // সক্রিয় পণ্যের তালিকায় না থাকলেও (নিষ্ক্রিয়/পুরোনো) নাম দেখানোর জন্য
+      _name: it.product_name, _sku: it.sku, _unit: it.unit,
+    })))
+    setPickerOpen(false); setPickerSearch(''); setPickerSel([])
+    setShowAllProducts(false)
+  }
+
+  const openEdit = async (po) => {
+    setBusyKey(`edit:${po.id}`)
+    try {
+      const d = await fetchPoDetail(po.id)
+      if (d.status !== 'draft') { toast.error('শুধু ড্রাফট PO এডিট করা যায়।'); fetchPOs(pagination.page); return }
+      fillFormFromPo(d, { copy: false })
+      setEditingId(po.id)
+      setActionPo(null)
+      setCreateOpen(true)
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'PO লোড করতে সমস্যা হয়েছে।')
+    } finally { setBusyKey('') }
+  }
+
+  const openCopy = async (po) => {
+    setBusyKey(`copy:${po.id}`)
+    try {
+      const d = await fetchPoDetail(po.id)
+      fillFormFromPo(d, { copy: true })
+      setEditingId(null)
+      setActionPo(null)
+      setCreateOpen(true)
+      toast.success('কপি করা হয়েছে — তারিখ ও পরিমাণ দেখে ড্রাফট সেভ করুন।')
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'PO লোড করতে সমস্যা হয়েছে।')
+    } finally { setBusyKey('') }
+  }
+
+  // ── লিস্ট থেকেই সরাসরি অর্ডার করা (ড্রাফট → অর্ডার) ──
+  const handleQuickPlaceOrder = async (po) => {
+    if (!window.confirm(`"${po.po_number}" এখনই "${po.supplier_name}"-কে অর্ডার করবেন?\nঅর্ডার করার পর আর এডিট করা যাবে না।`)) return
+    setBusyKey(`place:${po.id}`)
+    try {
+      const res = await api.post(`/purchase-orders/${po.id}/place-order`)
+      toast.success(res.data.message || 'অর্ডার করা হয়েছে।')
+      fetchPOs(pagination.page)
+      fetchSummary()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'অর্ডার করতে সমস্যা হয়েছে।')
+    } finally { setBusyKey(''); setActionPo(null) }
+  }
+
+  // ── PDF: মোবাইলে শেয়ার-শিট (WhatsApp ইত্যাদি), না থাকলে ডাউনলোড ──
+  const handlePdf = async (po) => {
+    setBusyKey(`pdf:${po.id}`)
+    try {
+      const res = await api.get(`/purchase-orders/${po.id}/pdf`, { responseType: 'blob' })
+      const blob = new Blob([res.data], { type: 'application/pdf' })
+      const fileName = `${po.po_number}.pdf`
+      const file = typeof File !== 'undefined' ? new File([blob], fileName, { type: 'application/pdf' }) : null
+      if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: po.po_number }); setActionPo(null); return }
+        catch (e) { if (e && e.name === 'AbortError') return /* ব্যবহারকারী নিজে বাতিল করেছেন */ }
+      }
+      const url = window.URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url; a.download = fileName
+      document.body.appendChild(a); a.click(); a.remove()
+      setTimeout(() => window.URL.revokeObjectURL(url), 1500)
+      setActionPo(null)
+    } catch {
+      toast.error('PDF তৈরি করতে সমস্যা হয়েছে।')
+    } finally { setBusyKey('') }
+  }
+
+  // ── WhatsApp: মেসেজ বানিয়ে প্রিভিউ দেখাই; "খুলুন" একটা সত্যিকারের লিংক (পপআপ-ব্লকে আটকায় না) ──
+  const handleWhatsApp = async (po) => {
+    setBusyKey(`wa:${po.id}`)
+    try {
+      const d = await fetchPoDetail(po.id)
+      const lines = (d.items || []).map((it, i) => {
+        const q = Number(it.quantity_ordered) || 0
+        const c = Number(it.unit_cost) || 0
+        return `${i + 1}. ${it.product_name} — ${q.toLocaleString()} × ${taka(c)} = ${taka(q * c)}`
+      })
+      const text = [
+        `*ক্রয় অর্ডার ${d.po_number}*`,
+        `সাপ্লায়ার: ${d.supplier_name}`,
+        `অর্ডারের তারিখ: ${fmtDate(d.order_date)}`,
+        d.expected_date ? `প্রত্যাশিত ডেলিভারি: ${fmtDate(d.expected_date)}` : null,
+        '',
+        ...lines,
+        '',
+        `*মোট: ${taka(d.total_amount)}*`,
+        d.notes ? `\nনোট: ${d.notes}` : null,
+      ].filter(x => x !== null).join('\n')
+      const phone = toIntlPhone(d.supplier_phone)
+      setWaShare({ po_number: d.po_number, text, hasPhone: !!phone, url: `https://wa.me/${phone}?text=${encodeURIComponent(text)}` })
+      setActionPo(null)
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'PO লোড করতে সমস্যা হয়েছে।')
+    } finally { setBusyKey('') }
+  }
+
+  const copyWaText = async () => {
+    try { await navigator.clipboard.writeText(waShare.text); toast.success('মেসেজ কপি হয়েছে।') }
+    catch { toast.error('কপি করা যায়নি।') }
   }
 
   const setItemField = (idx, key, value) => {
@@ -220,7 +431,7 @@ export default function AdminPurchaseOrders() {
 
     setSaving(true)
     try {
-      const res = await api.post('/purchase-orders', {
+      const payload = {
         ...form,
         exchange_rate: parseFloat(form.exchange_rate) || 1,
         items: validItems.map(it => ({
@@ -229,12 +440,17 @@ export default function AdminPurchaseOrders() {
           unit_cost: parseFloat(it.unit_cost) || 0,
           foreign_unit_cost: it.foreign_unit_cost ? parseFloat(it.foreign_unit_cost) : null,
         }))
-      })
+      }
+      const res = editingId
+        ? await api.put(`/purchase-orders/${editingId}`, payload)
+        : await api.post('/purchase-orders', payload)
       toast.success(res.data.message)
       setCreateOpen(false)
-      fetchPOs(1)
+      fetchPOs(editingId ? pagination.page : 1)
+      setEditingId(null)
+      fetchSummary()
     } catch (err) {
-      toast.error(err.response?.data?.message || 'তৈরি করতে সমস্যা হয়েছে।')
+      toast.error(err.response?.data?.message || (editingId ? 'আপডেট করতে সমস্যা হয়েছে।' : 'তৈরি করতে সমস্যা হয়েছে।'))
     } finally { setSaving(false) }
   }
 
@@ -244,6 +460,7 @@ export default function AdminPurchaseOrders() {
       await api.delete(`/purchase-orders/${po.id}`)
       toast.success('মুছে ফেলা হয়েছে।')
       fetchPOs(pagination.page)
+      fetchSummary()
     } catch (err) { toast.error(err.response?.data?.message || 'সমস্যা হয়েছে।') }
   }
 
@@ -263,12 +480,15 @@ export default function AdminPurchaseOrders() {
       render: (_, row) => (
         <div>
           <p className="font-semibold text-secondary">৳{parseFloat(row.total_amount).toLocaleString()}</p>
-          <p className="text-xs text-gray-400">{row.item_count} আইটেম</p>
+          <p className="text-xs text-gray-400">{Number(row.item_count) > 0 ? `${row.item_count} আইটেম` : 'ম্যানুয়াল এন্ট্রি'}</p>
           {['ordered', 'partial', 'received'].includes(row.status) && (() => {
             const received = parseFloat(row.received_value || 0)
             const paid     = parseFloat(row.paid_amount || 0)
             const due      = Math.max(0, received - paid)
-            if (due > 0) return <p className="text-xs text-red-500">বাকি ৳{due.toLocaleString()}</p>
+            const advance  = Math.max(0, paid - received)
+            const hasItems = Number(row.item_count) > 0 // আইটেম-ছাড়া PO = সফটওয়্যারের আগের ম্যানুয়াল এন্ট্রি; এদের বাকি/অগ্রিম দেখানো হয় না
+            if (due > 0)                  return <p className="text-xs text-red-500">বাকি ৳{due.toLocaleString()}</p>
+            if (advance > 0 && hasItems)  return <p className="text-xs text-blue-600">অগ্রিম ৳{advance.toLocaleString()}</p>
             if (received === 0 && paid === 0) return <p className="text-xs text-gray-400">মাল আসেনি</p>
             return <p className="text-xs text-emerald-600">পরিশোধিত ✓</p>
           })()}
@@ -277,7 +497,37 @@ export default function AdminPurchaseOrders() {
     },
     {
       title: 'অবস্থা',
-      render: (_, row) => <Badge variant={STATUS_CFG[row.status]?.variant} label={STATUS_CFG[row.status]?.label} size="xs" />
+      render: (_, row) => (
+        <div>
+          <Badge variant={STATUS_CFG[row.status]?.variant} label={STATUS_CFG[row.status]?.label} size="xs" />
+          {row.status === 'draft' && (
+            <button
+              type="button"
+              onClick={() => handleQuickPlaceOrder(row)}
+              disabled={!!busyKey}
+              className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-primary disabled:opacity-50"
+            >
+              <FiSend size={11} /> {busyKey === `place:${row.id}` ? 'অর্ডার হচ্ছে…' : 'অর্ডার করুন'}
+            </button>
+          )}
+          {['ordered', 'partial'].includes(row.status) && (() => {
+            const qo = parseFloat(row.qty_ordered || 0)
+            const qr = parseFloat(row.qty_received || 0)
+            const exp = row.expected_date ? String(row.expected_date).slice(0, 10) : null
+            const todayBD = new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10) // ঢাকার আজকের তারিখ
+            const daysLate = exp ? Math.floor((Date.parse(todayBD) - Date.parse(exp)) / 86400000) : 0
+            return (
+              <div className="mt-1 space-y-0.5">
+                {row.status === 'partial' && qo > 0 && (
+                  <p className="text-[11px] text-blue-600">{qr}/{qo} পিস এসেছে</p>
+                )}
+                {exp && daysLate > 0 && <p className="text-[11px] font-semibold text-red-500">{daysLate} দিন দেরি</p>}
+                {exp && daysLate <= 0 && <p className="text-[11px] text-gray-400">প্রত্যাশিত {fmtDate(row.expected_date)}</p>}
+              </div>
+            )
+          })()}
+        </div>
+      )
     },
     {
       title: 'কার্যক্রম',
@@ -285,6 +535,9 @@ export default function AdminPurchaseOrders() {
         <div className="flex gap-1">
           <button onClick={() => setDetailId(row.id)} className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-slate-700 text-gray-500" title="বিস্তারিত">
             <FiEye size={15} />
+          </button>
+          <button onClick={() => setActionPo(row)} className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-slate-700 text-gray-500" title="আরও অ্যাকশন">
+            <FiMoreVertical size={15} />
           </button>
           {row.status === 'draft' && (
             <button onClick={() => handleDeleteDraft(row)} className="p-1.5 rounded-lg hover:bg-red-50 text-red-500" title="ডিলিট">
@@ -305,28 +558,86 @@ export default function AdminPurchaseOrders() {
         <Button icon={<FiPlus />} onClick={openCreate}>নতুন PO</Button>
       </div>
 
+      {/* সামারি কার্ড — চাপলে ফিল্টার চালু/বন্ধ */}
+      {summary && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <SummaryCard
+            title="মোট বাকি"
+            value={taka(summary.total_due)}
+            sub={`${summary.due_po_count}টি PO-তে`}
+            tone={Number(summary.total_due) > 0 ? 'red' : 'gray'}
+            active={payFilter === 'due'}
+            onClick={() => setPayFilter(v => v === 'due' ? '' : 'due')}
+          />
+          <SummaryCard
+            title="ড্রাফট"
+            value={`${summary.draft_count}টি`}
+            sub={taka(summary.draft_amount)}
+            tone="amber"
+            active={statusFilter === 'draft'}
+            onClick={() => setStatusFilter(v => v === 'draft' ? '' : 'draft')}
+          />
+          <SummaryCard
+            title="পথে থাকা"
+            value={`${summary.in_transit_count}টি`}
+            sub={taka(summary.in_transit_amount)}
+            tone="blue"
+            active={statusFilter === 'ordered,partial'}
+            onClick={() => setStatusFilter(v => v === 'ordered,partial' ? '' : 'ordered,partial')}
+          />
+          <SummaryCard
+            title="দেরিতে"
+            value={`${summary.overdue_count}টি`}
+            sub="প্রত্যাশিত তারিখ পেরিয়েছে"
+            tone={Number(summary.overdue_count) > 0 ? 'red' : 'gray'}
+            active={overdueOnly}
+            onClick={() => setOverdueOnly(v => !v)}
+          />
+        </div>
+      )}
+
       {/* ফিল্টার */}
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap gap-3 items-end">
         <Input placeholder="PO নম্বর বা সাপ্লায়ার খুঁজুন..." value={search} onChange={e => setSearch(e.target.value)} className="min-w-[200px] flex-1" />
         <Select
           options={STATUS_OPTIONS}
+          placeholder="সব অবস্থা"
           value={statusFilter}
           onChange={e => setStatusFilter(e.target.value)}
           className="w-48"
         />
         <Select
           options={supplierOptions}
+          placeholder="সব সাপ্লায়ার"
           value={supplierFilter}
           onChange={e => setSupplierFilter(e.target.value)}
           className="w-56"
         />
+        <Select
+          options={PAYMENT_OPTIONS}
+          placeholder="পেমেন্ট: সব"
+          value={payFilter}
+          onChange={e => setPayFilter(e.target.value)}
+          className="w-44"
+        />
+        <Input label="অর্ডার তারিখ — থেকে" type="date" value={fromDate} max={toDate || undefined} onChange={e => setFromDate(e.target.value)} className="w-44" />
+        <Input label="পর্যন্ত" type="date" value={toDate} min={fromDate || undefined} onChange={e => setToDate(e.target.value)} className="w-44" />
+        {(statusFilter || supplierFilter || search || payFilter || overdueOnly || fromDate || toDate) && (
+          <button
+            type="button"
+            onClick={() => { setStatusFilter(''); setSupplierFilter(''); setSearch(''); setPayFilter(''); setOverdueOnly(false); setFromDate(''); setToDate('') }}
+            className="flex items-center gap-1 text-sm text-red-500 hover:text-red-600 px-2 py-2"
+          >
+            <FiX /> ফিল্টার মুছুন
+          </button>
+        )}
       </div>
 
       <Table columns={columns} data={pos} loading={loading} emptyText="কোনো Purchase Order নেই।" />
       <Pagination page={pagination.page} totalPages={totalPages} onChange={(p) => fetchPOs(p)} />
 
       {/* ══════ CREATE MODAL ══════ */}
-      <Modal isOpen={createOpen} onClose={() => setCreateOpen(false)} title="➕ নতুন Purchase Order" size="lg">
+      <Modal isOpen={createOpen} onClose={() => setCreateOpen(false)} title={editingId ? '✏️ ড্রাফট PO সম্পাদনা' : '➕ নতুন Purchase Order'} size="lg">
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <Select
@@ -494,11 +805,11 @@ export default function AdminPurchaseOrders() {
                   <div key={item.product_id} className="bg-gray-50 dark:bg-slate-700/40 rounded-xl p-3 space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="text-sm font-semibold text-gray-800 dark:text-gray-100 truncate">{p?.name || 'পণ্য'}</p>
+                        <p className="text-sm font-semibold text-gray-800 dark:text-gray-100 truncate">{p?.name || item._name || 'পণ্য'}</p>
                         <p className="text-[11px] text-gray-400 truncate">
-                          {p?.sku} · {stockLabel}:{' '}
+                          {p?.sku ?? item._sku} · {stockLabel}:{' '}
                           <span className={`font-semibold ${stock <= 0 ? 'text-red-500' : p?.is_low_stock ? 'text-amber-500' : 'text-emerald-600'}`}>
-                            {stock.toLocaleString()} {p?.unit || 'পিছ'}
+                            {stock.toLocaleString()} {p?.unit || item._unit || 'পিছ'}
                           </span>
                           {p?.is_low_stock && stock > 0 && <span className="text-amber-500"> (কম)</span>}
                         </p>
@@ -560,8 +871,70 @@ export default function AdminPurchaseOrders() {
 
         <div className="flex justify-end gap-2 mt-5 pt-4 border-t border-gray-100 dark:border-slate-700">
           <Button variant="ghost" onClick={() => setCreateOpen(false)}>বাতিল</Button>
-          <Button icon={<FiPackage />} onClick={handleCreate} loading={saving}>ড্রাফট হিসেবে সেভ করুন</Button>
+          <Button icon={<FiPackage />} onClick={handleCreate} loading={saving}>{editingId ? 'পরিবর্তন সেভ করুন' : 'ড্রাফট হিসেবে সেভ করুন'}</Button>
         </div>
+      </Modal>
+
+      {/* ══════ ⋮ অ্যাকশন-শিট (কুইক অ্যাকশন) ══════ */}
+      <Modal
+        isOpen={!!actionPo}
+        onClose={() => { if (!busyKey) setActionPo(null) }}
+        title={actionPo ? `${actionPo.po_number} · ${actionPo.supplier_name}` : ''}
+        size="sm"
+      >
+        {actionPo && (
+          <div className="space-y-2">
+            {actionPo.status === 'draft' && (
+              <ActionRow tone="primary" icon={<FiSend />} label="সাপ্লায়ারকে অর্ডার করুন"
+                busy={busyKey === `place:${actionPo.id}`} disabled={!!busyKey}
+                onClick={() => handleQuickPlaceOrder(actionPo)} />
+            )}
+            {actionPo.status === 'draft' && (
+              <ActionRow icon={<FiEdit2 />} label="এডিট করুন"
+                busy={busyKey === `edit:${actionPo.id}`} disabled={!!busyKey}
+                onClick={() => openEdit(actionPo)} />
+            )}
+            {['ordered', 'partial', 'received'].includes(actionPo.status) && (
+              <ActionRow icon={<FiPackage />} label="মাল গ্রহণ / পেমেন্ট (বিস্তারিত খুলুন)" disabled={!!busyKey}
+                onClick={() => { setDetailId(actionPo.id); setActionPo(null) }} />
+            )}
+            <ActionRow icon={<FiCopy />} label="কপি করে নতুন PO বানান"
+              busy={busyKey === `copy:${actionPo.id}`} disabled={!!busyKey}
+              onClick={() => openCopy(actionPo)} />
+            <ActionRow icon={<FiFileText />} label="PDF ডাউনলোড / শেয়ার"
+              busy={busyKey === `pdf:${actionPo.id}`} disabled={!!busyKey}
+              onClick={() => handlePdf(actionPo)} />
+            <ActionRow icon={<FiMessageCircle />} label="WhatsApp-এ সাপ্লায়ারকে পাঠান"
+              busy={busyKey === `wa:${actionPo.id}`} disabled={!!busyKey}
+              onClick={() => handleWhatsApp(actionPo)} />
+          </div>
+        )}
+      </Modal>
+
+      {/* ══════ WhatsApp মেসেজ প্রিভিউ ══════ */}
+      <Modal isOpen={!!waShare} onClose={() => setWaShare(null)} title={waShare ? `WhatsApp · ${waShare.po_number}` : ''} size="md">
+        {waShare && (
+          <div className="space-y-3">
+            <p className="text-xs text-gray-500">
+              {waShare.hasPhone
+                ? 'নিচের মেসেজটি সাপ্লায়ারের WhatsApp-এ খুলবে — পাঠানোর আগে দেখে নিন।'
+                : 'এই সাপ্লায়ারের ফোন নম্বর সেভ করা নেই। WhatsApp খুলে আপনি কন্টাক্ট বেছে নেবেন।'}
+            </p>
+            <pre className="whitespace-pre-wrap break-words text-sm bg-gray-50 dark:bg-slate-700/40 rounded-xl p-3 max-h-64 overflow-y-auto font-sans text-gray-800 dark:text-gray-100">{waShare.text}</pre>
+            <div className="flex gap-2 justify-end">
+              <Button variant="outline" onClick={copyWaText}>কপি করুন</Button>
+              <a
+                href={waShare.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setWaShare(null)}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-green-600 text-white text-sm font-semibold"
+              >
+                <FiMessageCircle /> WhatsApp খুলুন
+              </a>
+            </div>
+          </div>
+        )}
       </Modal>
 
       {/* ══════ DETAIL / RECEIVE MODAL ══════ */}
@@ -569,7 +942,7 @@ export default function AdminPurchaseOrders() {
         poId={detailId}
         isOpen={!!detailId}
         onClose={() => setDetailId(null)}
-        onChanged={() => fetchPOs(pagination.page)}
+        onChanged={() => { fetchPOs(pagination.page); fetchSummary() }}
       />
     </div>
   )
