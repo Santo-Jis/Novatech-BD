@@ -595,6 +595,24 @@ const updateCustomer = async (req, res) => {
     }
 };
 
+// বিক্রয়ের items/replacement_items থেকে ক্রয়মূল্য (unit_cost) সরিয়ে দেয় —
+// SR/ম্যানেজারের ইতিহাসে মার্জিন ফাঁস হওয়া ঠেকাতে।
+const stripCostFromItems = (v) => {
+    let arr = v;
+    if (typeof v === 'string') { try { arr = JSON.parse(v); } catch { return v; } }
+    if (!Array.isArray(arr)) return v;
+    return arr.map((it) => {
+        if (!it || typeof it !== 'object') return it;
+        const { unit_cost, cost_price, purchase_price, ...rest } = it;
+        return rest;
+    });
+};
+const stripCostFields = (row) => ({
+    ...row,
+    items: stripCostFromItems(row.items),
+    replacement_items: stripCostFromItems(row.replacement_items),
+});
+
 // ============================================================
 // GET CUSTOMER HISTORY
 // GET /api/customers/:id/history
@@ -628,7 +646,17 @@ const getCustomerHistory = async (req, res) => {
         //   skipped   → কাস্টমার অনুপস্থিত, SR ছবি তুলেছে 📷
         //   pending   → OTP এখনো দেওয়া হয়নি ⏳
         const sales = await query(
-            `SELECT st.*,
+            // ⚠️ st.* ব্যবহার করা হয় না — otp_code, verify_token ইত্যাদি গোপন কলাম
+            // SR/ক্লায়েন্টের কাছে যাওয়া উচিত নয়। শুধু ইতিহাস দেখানোর কলাম নেওয়া হয়েছে।
+            `SELECT st.id, st.worker_id, st.customer_id, st.visit_id, st.order_id, st.date,
+                    st.items, st.total_amount, st.discount_amount, st.net_amount,
+                    st.payment_method, st.cash_received, st.credit_used,
+                    st.replacement_items, st.replacement_value,
+                    st.credit_balance_used, st.credit_balance_added,
+                    st.invoice_number, st.otp_verified, st.otp_skipped, st.otp_skip_photo,
+                    st.vat_rate, st.vat_amount, st.discount_type, st.discount_value,
+                    st.previous_due, st.due_payment, st.closing_due,
+                    st.created_at, st.updated_at,
                     u.name_bn AS worker_name,
                     CASE
                         WHEN st.otp_verified = true THEN 'verified'
@@ -709,7 +737,7 @@ const getCustomerHistory = async (req, res) => {
             success: true,
             data: {
                 customer:       customer.rows[0],
-                sales:          sales.rows,
+                sales:          sales.rows.map(stripCostFields),
                 credit_payments: creditPayments.rows,
                 visits:         visits.rows,
                 customer_return_requests: customerReturnRequests.rows,

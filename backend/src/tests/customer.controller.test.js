@@ -679,6 +679,36 @@ describe('getCustomerHistory — ক্রয় ও বাকির ইতি�
         expect(data.sr_return_requests).toHaveLength(1);
     });
 
+    test('sales-এ unit_cost সরানো হয়, পণ্যের বাকি তথ্য থাকে', async () => {
+        query
+            .mockResolvedValueOnce({ rows: [{
+                id: 'sale-1', sale_status: 'pending',
+                items: [{ product_name: 'CDC 07', qty: 5, price: 70, subtotal: 350, unit_cost: 55 }],
+                replacement_items: null,
+            }] })
+            .mockResolvedValueOnce({ rows: [] })
+            .mockResolvedValueOnce({ rows: [] })
+            .mockResolvedValueOnce({ rows: [{ shop_name: 'দোকান' }] })
+            .mockResolvedValueOnce({ rows: [] })
+            .mockResolvedValueOnce({ rows: [] });
+
+        const res = mockRes();
+        await getCustomerHistory({ params: { id: 'cust-uuid-1' }, user: adminUser }, res);
+
+        const sale = res.json.mock.calls[0][0].data.sales[0];
+        expect(sale.items[0]).not.toHaveProperty('unit_cost');
+        expect(sale.items[0]).toMatchObject({ product_name: 'CDC 07', qty: 5, price: 70, subtotal: 350 });
+    });
+
+    test('sales কোয়েরিতে otp_code/verify_token কলাম নেই', async () => {
+        query.mockResolvedValue({ rows: [] });
+        const res = mockRes();
+        await getCustomerHistory({ params: { id: 'cust-uuid-1' }, user: adminUser }, res);
+        const salesSql = query.mock.calls[0][0];
+        expect(salesSql).not.toMatch(/st\.\*/);
+        expect(salesSql).not.toMatch(/otp_code|verify_token/);
+    });
+
     test('Manager — অন্য রুটের customer history → 403', async () => {
         query.mockResolvedValueOnce({ rows: [] }); // route check fails
 

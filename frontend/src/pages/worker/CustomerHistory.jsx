@@ -80,11 +80,31 @@ function Empty({ text }) {
 
 // ── প্রতিটি ট্যাবের সারি ──────────────────────────────────────
 function SaleRow({ s }) {
+  const [open, setOpen] = useState(false)
   const st = SALE_STATUS[s.sale_status] || SALE_STATUS.pending
   const credit = parseFloat(s.credit_used || 0)
+  const items = parseItems(s.items)
+  const replacements = parseItems(s.replacement_items)
+  const num = (v) => parseFloat(v) || 0
+  const bn = (n) => Number(n || 0).toLocaleString('bn-BD')
+
+  // শুধু যে লাইনগুলোর মান আছে সেগুলো দেখাও (ক্রয়মূল্য/unit_cost কখনো দেখানো হয় না)
+  const summary = [
+    { label: 'মোট',            value: num(s.total_amount),        show: true },
+    { label: 'ছাড়',            value: -num(s.discount_amount),    show: num(s.discount_amount) > 0 },
+    { label: 'VAT',            value: num(s.vat_amount),          show: num(s.vat_amount) > 0 },
+    { label: 'রিপ্লেসমেন্ট বাদ', value: -num(s.replacement_value),  show: num(s.replacement_value) > 0 },
+    { label: 'অগ্রিম/ক্রেডিট ব্যালেন্স ব্যবহার', value: -num(s.credit_balance_used), show: num(s.credit_balance_used) > 0 },
+  ].filter(r => r.show)
+
   return (
-    <div className="bg-white rounded-2xl border border-gray-100 shadow-sm px-4 py-3">
-      <div className="flex items-start justify-between gap-2">
+    <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+      <button
+        type="button"
+        className="w-full px-4 py-3 flex items-start justify-between gap-2 text-left"
+        onClick={() => setOpen(v => !v)}
+        aria-expanded={open}
+      >
         <div className="min-w-0">
           <p className="text-sm font-semibold text-gray-800 truncate">
             {s.invoice_number || `#${String(s.id).slice(0, 8)}`}
@@ -95,14 +115,90 @@ function SaleRow({ s }) {
           <p className="text-xs text-gray-500 mt-0.5">
             {PAY_METHOD[s.payment_method] || s.payment_method || '—'}
             {s.worker_name ? ` • SR: ${s.worker_name}` : ''}
+            {items.length ? ` • ${bn(items.length)}টি পণ্য` : ''}
           </p>
         </div>
         <div className="text-right flex-shrink-0">
           <p className="font-bold text-indigo-700 text-sm">{taka(s.net_amount)}</p>
           {credit > 0 && <p className="text-[11px] text-red-500 font-semibold">বাকি {taka(credit)}</p>}
-          <div className="mt-1"><Badge cls={st.color}>{st.label}</Badge></div>
+          <div className="mt-1 flex items-center justify-end gap-1">
+            <Badge cls={st.color}>{st.label}</Badge>
+            {open ? <FiChevronUp className="text-gray-400" /> : <FiChevronDown className="text-gray-400" />}
+          </div>
         </div>
-      </div>
+      </button>
+
+      {open && (
+        <div className="px-4 pb-4 pt-3 border-t border-gray-50 space-y-3">
+          {items.length > 0 ? (
+            <div className="space-y-2">
+              {items.map((it, i) => {
+                const qty   = Number(it.qty ?? it.quantity ?? 0)
+                const price = num(it.final_price ?? it.price)
+                const line  = it.subtotal != null ? num(it.subtotal) : qty * price
+                return (
+                  <div key={i} className="flex justify-between gap-3 text-sm">
+                    <div className="min-w-0">
+                      <p className="text-gray-800 break-words">{it.product_name || it.name || 'পণ্য'}</p>
+                      <p className="text-xs text-gray-400">{bn(qty)} × {taka(price)}</p>
+                    </div>
+                    <span className="text-gray-700 font-medium flex-shrink-0">{taka(line)}</span>
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <p className="text-xs text-gray-400">পণ্যের তালিকা পাওয়া যায়নি।</p>
+          )}
+
+          {replacements.length > 0 && (
+            <div className="bg-amber-50 rounded-xl px-3 py-2 space-y-1">
+              <p className="text-xs font-semibold text-amber-700">🔄 রিপ্লেসমেন্ট পণ্য</p>
+              {replacements.map((it, i) => (
+                <p key={i} className="text-xs text-amber-800">
+                  {it.product_name || it.name || 'পণ্য'} × {bn(it.qty ?? it.quantity ?? 0)}
+                </p>
+              ))}
+            </div>
+          )}
+
+          <div className="border-t border-dashed border-gray-200 pt-2 space-y-1 text-sm">
+            {summary.map((r, i) => (
+              <div key={i} className="flex justify-between text-gray-600">
+                <span>{r.label}</span>
+                <span>{r.value < 0 ? '−' : ''}{taka(Math.abs(r.value))}</span>
+              </div>
+            ))}
+            <div className="flex justify-between font-bold text-gray-800">
+              <span>নিট বিল</span><span>{taka(s.net_amount)}</span>
+            </div>
+          </div>
+
+          <div className="bg-gray-50 rounded-xl px-3 py-2 space-y-1 text-sm">
+            <div className="flex justify-between text-gray-600">
+              <span>নগদ পেয়েছি</span><span className="text-green-700 font-semibold">{taka(s.cash_received)}</span>
+            </div>
+            <div className="flex justify-between text-gray-600">
+              <span>এই বিলে বাকি</span><span className={credit > 0 ? 'text-red-600 font-semibold' : ''}>{taka(credit)}</span>
+            </div>
+            {num(s.previous_due) > 0 && (
+              <div className="flex justify-between text-gray-600">
+                <span>আগের বাকি</span><span>{taka(s.previous_due)}</span>
+              </div>
+            )}
+            {num(s.due_payment) > 0 && (
+              <div className="flex justify-between text-gray-600">
+                <span>আগের বাকি থেকে শোধ</span><span className="text-green-700">{taka(s.due_payment)}</span>
+              </div>
+            )}
+            {s.closing_due != null && (
+              <div className="flex justify-between font-semibold text-gray-800 border-t border-gray-200 pt-1">
+                <span>এই লেনদেনের পর মোট বাকি</span><span>{taka(s.closing_due)}</span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
