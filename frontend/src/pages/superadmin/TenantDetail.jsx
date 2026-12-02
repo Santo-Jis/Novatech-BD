@@ -322,6 +322,7 @@ const TXN_LABELS = {
   refund:       { label: 'রিফান্ড',       color: 'text-pf-success' },
   adjustment:   { label: 'সংশোধন',       color: 'text-pf-text-secondary' },
   sms_charge:   { label: 'SMS চার্জ',     color: 'text-pf-error' },
+  whatsapp_charge: { label: 'WhatsApp চার্জ', color: 'text-pf-error' },
   email_charge: { label: 'Email চার্জ',   color: 'text-pf-error' },
 }
 

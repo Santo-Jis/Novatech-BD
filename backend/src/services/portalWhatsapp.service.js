@@ -26,6 +26,7 @@
 
 const logger = require('../config/logger');
 const whatsappGateway = require('./whatsappGateway.service');
+const { chargeWhatsApp, refundWhatsApp } = require('./whatsappCharge.service');
 
 // circuit-breaker এখন gateway-level (invoiceWhatsapp.service.js-ও এখন
 // এই একই সুরক্ষা পায়, আগে শুধু এখানে ছিল) — এখানে শুধু re-export, যাতে
@@ -52,16 +53,34 @@ const formatPhoneForWhatsApp = (phone) => {
  * @param {string} phone   — যেকোনো ফরম্যাটে BD মোবাইল নম্বর
  * @param {string} message — সম্পূর্ণ মেসেজ টেক্সট (আগে থেকে তৈরি)
  * @param {string} type    — গেটওয়ে-সাইড লগিং/ক্যাটাগরির জন্য লেবেল
+ * @param {object} meta    — { tenantId } দিলে ওই tenant-এর wallet থেকে টেক্সট-মেসেজের দাম (ডিফল্ট ৬৫ পয়সা) কাটা হয়;
+ *                           না দিলে কিছু কাটা হয় না
  * @returns {Promise<{success: boolean, reason?: string, detail?: any}>}
  */
-const sendPortalWhatsAppMessage = async (phone, message, type = 'portal_notification') => {
+const sendPortalWhatsAppMessage = async (phone, message, type = 'portal_notification', meta = {}) => {
+    const { tenantId = null } = meta || {};
     const formattedPhone = formatPhoneForWhatsApp(phone);
     if (!formattedPhone) {
         logger.warn(`⚠️ [PortalWA:${type}] Phone format করা যায়নি: ${phone}`);
         return { success: false, reason: 'invalid_phone' };
     }
 
-    return whatsappGateway.sendText({ to: formattedPhone, body: message, type });
+    const charge = await chargeWhatsApp(tenantId, 'text', `WhatsApp (${type}) → ${formattedPhone}`);
+    if (charge.blocked) {
+        return { success: false, reason: 'insufficient_balance', balance_paisa: charge.balance_paisa };
+    }
+
+    let result;
+    try {
+        result = await whatsappGateway.sendText({ to: formattedPhone, body: message, type });
+    } catch (err) {
+        refundWhatsApp(tenantId, charge.charged, `WhatsApp পাঠাতে ব্যর্থ — রিফান্ড (${type})`);
+        throw err;
+    }
+    if (!result || !result.success) {
+        refundWhatsApp(tenantId, charge.charged, `WhatsApp পাঠাতে ব্যর্থ — রিফান্ড (${type})`);
+    }
+    return result;
 };
 
 /**

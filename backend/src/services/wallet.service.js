@@ -141,15 +141,15 @@ const recharge = async (tenantId, amountPaisa, options = {}) => {
 // ── ক্রেডিট কাটো (SMS/Email charge) ─────────────────────────────
 // ব্যালেন্স অপ্রতুল হলে err.code = 'INSUFFICIENT_BALANCE' সহ throw করে —
 // caller (sms/email service) এটা ধরে send আটকাতে পারবে।
-// options: { type: 'sms_charge'|'email_charge'|'ai_charge', reference, description }
+// options: { type: 'sms_charge'|'email_charge'|'ai_charge'|'whatsapp_charge', reference, description }
 const deduct = async (tenantId, amountPaisa, options = {}) => {
     const { type, reference = null, description = null } = options;
 
     if (!Number.isInteger(amountPaisa) || amountPaisa <= 0) {
         throw new Error('amountPaisa একটা positive integer হতে হবে।');
     }
-    if (!['sms_charge', 'email_charge', 'ai_charge'].includes(type)) {
-        throw new Error("deduct()-এ শুধু 'sms_charge' | 'email_charge' | 'ai_charge' type দেওয়া যাবে।");
+    if (!['sms_charge', 'email_charge', 'ai_charge', 'whatsapp_charge'].includes(type)) {
+        throw new Error("deduct()-এ শুধু 'sms_charge' | 'email_charge' | 'ai_charge' | 'whatsapp_charge' type দেওয়া যাবে।");
     }
 
     return withTransaction(async (client) => {
@@ -227,14 +227,22 @@ const getPricing = async () => {
     if (_priceCache && Date.now() - _priceCacheAt < 60_000) return _priceCache;
 
     const result = await query(
-        `SELECT key, value FROM platform_settings WHERE key IN ('sms_price_paisa', 'email_price_paisa')`
+        `SELECT key, value FROM platform_settings
+          WHERE key IN ('sms_price_paisa', 'email_price_paisa', 'whatsapp_text_price_paisa', 'whatsapp_pdf_price_paisa')`
     );
     const map = {};
     result.rows.forEach((r) => { map[r.key] = r.value; });
 
+    // WhatsApp-এর দামে ০ বসালে চার্জ বন্ধ (|| দিলে ০ ডিফল্টে ফিরে যেত), তাই আলাদা হেল্পার
+    const priceOf = (v, dflt) => { const n = parseInt(v, 10); return Number.isFinite(n) && n >= 0 ? n : dflt; };
+
     _priceCache = {
         smsPricePaisa:   parseInt(map.sms_price_paisa,   10) || 55,
         emailPricePaisa: parseInt(map.email_price_paisa, 10) || 50,
+        // WhatsApp: শুধু টেক্সট = ৬৫ পয়সা, PDF (ইনভয়েস) = ৮০ পয়সা। platform_settings-এ
+        // whatsapp_text_price_paisa / whatsapp_pdf_price_paisa দিয়ে বদলানো যাবে।
+        whatsappTextPricePaisa: priceOf(map.whatsapp_text_price_paisa, 65),
+        whatsappPdfPricePaisa:  priceOf(map.whatsapp_pdf_price_paisa,  80),
     };
     _priceCacheAt = Date.now();
     return _priceCache;

@@ -959,7 +959,7 @@ const createSale = async (req, res) => {
             .catch(e => logger.error('⚠️ Invoice নোটিফিকেশন Error:', e.message));
 
         // ✅ WhatsApp-এ Invoice ছবি পাঠাও (Puppeteer rendered PNG)
-        sendInvoiceWhatsApp(cust, saleResult, req.user, processedItems)
+        sendInvoiceWhatsApp(cust, saleResult, req.user, processedItems, req.tenantId)
             .then(r => {
                 if (r.success) {
                     logger.info(`📲 [InvoiceWA] ছবি পাঠানো সফল → ${cust.whatsapp || cust.sms_phone}`);

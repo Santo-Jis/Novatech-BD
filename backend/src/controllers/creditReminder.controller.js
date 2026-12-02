@@ -196,7 +196,7 @@ const sendCreditReminder = async (req, res) => {
         let whatsappSent = false;
         if (customer.whatsapp && !isWhatsAppLikelyDown()) {
             try {
-                const wa = await sendPortalWhatsAppMessage(customer.whatsapp, waMessage, 'credit_reminder');
+                const wa = await sendPortalWhatsAppMessage(customer.whatsapp, waMessage, 'credit_reminder', { tenantId: req.tenantId });
                 whatsappSent = !!(wa && wa.success);
             } catch (e) {
                 logger.warn(`⚠️ Manual reminder WhatsApp ব্যর্থ (${customer.shop_name}): ${e.message}`);

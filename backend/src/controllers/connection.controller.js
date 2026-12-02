@@ -53,7 +53,7 @@ async function notifyPersonAboutConnectionEvent(personId, tenantId, messageBuild
         if (!targetPhone) return;
 
         const companyLabel = (tenant && (tenant.company_name_bn || tenant.company_name)) || 'একটি কোম্পানি';
-        await sendPortalWhatsAppMessage(targetPhone, messageBuilder(companyLabel), 'connection_event');
+        await sendPortalWhatsAppMessage(targetPhone, messageBuilder(companyLabel), 'connection_event', { tenantId });
     } catch (err) {
         logger.warn('⚠️ connection WhatsApp notify ব্যর্থ:', err.message);
     }

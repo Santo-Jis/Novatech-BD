@@ -24,6 +24,7 @@
 const logger = require('../config/logger');
 const { generateInvoicePDF } = require('./invoice.service');
 const whatsappGateway = require('./whatsappGateway.service');
+const { chargeWhatsApp, refundWhatsApp } = require('./whatsappCharge.service');
 
 // ─── Phone Formatter ────────────────────────────────────────
 const formatPhone = (phone) => {
@@ -47,9 +48,10 @@ const formatPhone = (phone) => {
  * @param {object} sale      — DB থেকে sale row (invoice_number, net_amount, payment_method ইত্যাদি)
  * @param {object} worker    — req.user (sr এর তথ্য — name_bn, employee_code)
  * @param {array}  items     — processed items array [{ product_name, qty, price }]
+ * @param {string} [tenantId] — দিলে ওই tenant-এর wallet থেকে PDF-এর দাম (ডিফল্ট ৮০ পয়সা) কাটা হয়
  * @returns {Promise<{success: boolean}>}
  */
-const sendInvoiceWhatsApp = async (customer, sale, worker, items) => {
+const sendInvoiceWhatsApp = async (customer, sale, worker, items, tenantId = null) => {
 
     // ── Phone চেক ──
     const phone = customer.whatsapp || customer.sms_phone;
@@ -84,14 +86,30 @@ const sendInvoiceWhatsApp = async (customer, sale, worker, items) => {
         return { success: false, reason: 'pdf_generation_failed', detail: err.message };
     }
 
+    // ── wallet থেকে PDF-এর দাম কাটো (PDF তৈরি হয়ে গেছে, পাঠানোর ঠিক আগে) ──
+    const charge = await chargeWhatsApp(tenantId, 'pdf', `WhatsApp PDF (ইনভয়েস ${sale.invoice_number}) → ${formattedPhone}`);
+    if (charge.blocked) {
+        return { success: false, reason: 'insufficient_balance' };
+    }
+
     // ── গেটওয়েতে পাঠাও ──
-    return whatsappGateway.sendDocument({
+    let sendResult;
+    try {
+    sendResult = await whatsappGateway.sendDocument({
         to: formattedPhone,
         documentBuffer: pdfBuffer,
         filename: `Invoice-${sale.invoice_number}.pdf`,
         caption: `🧾 Invoice ${sale.invoice_number} — মোট ৳${parseFloat(sale.net_amount || 0).toLocaleString('bn-BD')}`,
         type: 'invoice_pdf',
     });
+    } catch (err) {
+        refundWhatsApp(tenantId, charge.charged, `WhatsApp PDF পাঠাতে ব্যর্থ — রিফান্ড (${sale.invoice_number})`);
+        throw err;
+    }
+    if (!sendResult || !sendResult.success) {
+        refundWhatsApp(tenantId, charge.charged, `WhatsApp PDF পাঠাতে ব্যর্থ — রিফান্ড (${sale.invoice_number})`);
+    }
+    return sendResult;
 };
 
 

@@ -355,7 +355,7 @@ const runCreditReminderJob = async ({ force = false } = {}) => {
                     try {
                         if (ch === 'whatsapp' && c.whatsapp && !isWhatsAppLikelyDown()) {
                             const r = await sendPortalWhatsAppMessage(
-                                c.whatsapp, buildWhatsAppMessage(c, stage, oldestDays, portalLink), 'credit_reminder');
+                                c.whatsapp, buildWhatsAppMessage(c, stage, oldestDays, portalLink), 'credit_reminder', { tenantId: c.tenant_id });
                             if (r && r.success) { delivered.push('whatsapp'); stats.whatsapp++; }
                         } else if (ch === 'email' && c.email) {
                             const { subject, html, text } = buildReminderEmail(c, portalLink);

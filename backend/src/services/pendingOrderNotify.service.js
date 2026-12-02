@@ -253,7 +253,7 @@ const deliver = async ({ tenantId, orders, mode }) => {
                 continue;
             }
             try {
-                const r = await sendPortalWhatsAppMessage(phone, waText, 'customer_order_notify');
+                const r = await sendPortalWhatsAppMessage(phone, waText, 'customer_order_notify', { tenantId });
                 if (r?.success) whatsapps++;
                 else logger.warn(`[PendingOrderNotify] WhatsApp ব্যর্থ → ${phone}: ${r?.reason || ''}`);
             } catch (err) {
