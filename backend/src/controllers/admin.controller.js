@@ -725,11 +725,105 @@ const getPublicSettings = async (req, res) => {
     }
 };
 
+// ============================================================
+// CASH BALANCE — কোম্পানির হাতে থাকা নগদ (অ্যাডমিন ড্যাশবোর্ড কার্ড)
+// GET /api/admin/cash-balance
+//
+// ক্যাশ ইন  : অনুমোদিত settlement-এ SR-এর জমা দেওয়া নগদ (cash_collected)
+//             + SR-এর ঘাটতি পরিশোধ (shortage_payments, নগদ)
+// ক্যাশ আউট : কোম্পানির নগদ খরচ (expenses, payment_method='cash')
+//             + সাপ্লায়ারকে নগদ পরিশোধ (supplier_payments, void বাদে)
+//             + নগদে দেওয়া বেতন (salary_payments, status='paid')
+// ক্যাশ ব্যালেন্স = ক্যাশ ইন − ক্যাশ আউট (সিস্টেমে রেকর্ড শুরু থেকে)
+//
+// দ্রষ্টব্য: settlement-এর তারিখ নয়, অনুমোদনের স্ট্যাটাস ধরে — তাই
+// তারিখ ঠিক করলে ব্যালেন্স বদলায় না। শুরুর (opening) ব্যালেন্স ধরা হয়নি।
+// ============================================================
+const getCashBalance = async (req, res) => {
+    try {
+        const tenantId = req.tenantId;
+
+        const [cashIn, shortage, expense, supplier, salary, today] = await Promise.all([
+            query(
+                `SELECT COALESCE(SUM(cash_collected), 0) AS total, COUNT(*) AS cnt
+                   FROM daily_settlements
+                  WHERE tenant_id = $1 AND status = 'approved'`,
+                [tenantId]
+            ),
+            query(
+                `SELECT COALESCE(SUM(amount), 0) AS total
+                   FROM shortage_payments
+                  WHERE tenant_id = $1 AND payment_method::text = 'cash'`,
+                [tenantId]
+            ),
+            query(
+                `SELECT COALESCE(SUM(amount), 0) AS total
+                   FROM expenses
+                  WHERE tenant_id = $1 AND payment_method = 'cash'`,
+                [tenantId]
+            ),
+            query(
+                `SELECT COALESCE(SUM(amount), 0) AS total
+                   FROM supplier_payments
+                  WHERE tenant_id = $1 AND payment_method = 'cash' AND voided_at IS NULL`,
+                [tenantId]
+            ),
+            query(
+                `SELECT COALESCE(SUM(net_payable), 0) AS total
+                   FROM salary_payments
+                  WHERE tenant_id = $1 AND status = 'paid' AND payment_method = 'cash'`,
+                [tenantId]
+            ),
+            // আজকের (Asia/Dhaka) নগদ ঢোকা/বেরোনো — approved_at / created_at / date অনুযায়ী
+            query(
+                `SELECT
+                    (SELECT COALESCE(SUM(cash_collected), 0) FROM daily_settlements
+                      WHERE tenant_id = $1 AND status = 'approved'
+                        AND (approved_at AT TIME ZONE 'Asia/Dhaka')::date = (NOW() AT TIME ZONE 'Asia/Dhaka')::date) AS cash_in_today,
+                    (SELECT COALESCE(SUM(amount), 0) FROM expenses
+                      WHERE tenant_id = $1 AND payment_method = 'cash'
+                        AND date = (NOW() AT TIME ZONE 'Asia/Dhaka')::date) AS expense_today`,
+                [tenantId]
+            ),
+        ]);
+
+        const n = (r, k = 'total') => parseFloat(r.rows[0]?.[k] || 0);
+        const settlementCash = n(cashIn);
+        const shortageCash   = n(shortage);
+        const expenseCash    = n(expense);
+        const supplierCash   = n(supplier);
+        const salaryCash     = n(salary);
+
+        const totalIn  = settlementCash + shortageCash;
+        const totalOut = expenseCash + supplierCash + salaryCash;
+
+        return res.status(200).json({
+            success: true,
+            data: {
+                balance:   totalIn - totalOut,
+                total_in:  totalIn,
+                total_out: totalOut,
+                in_parts:  { settlements: settlementCash, shortage_payments: shortageCash },
+                out_parts: { expenses: expenseCash, supplier_payments: supplierCash, salaries: salaryCash },
+                settlements_count: parseInt(cashIn.rows[0]?.cnt || 0),
+                today: {
+                    cash_in: n(today, 'cash_in_today'),
+                    expense: n(today, 'expense_today'),
+                },
+            },
+        });
+    } catch (error) {
+        logger.error('❌ Cash Balance Error:', error.message);
+        return res.status(500).json({ success: false, message: 'ক্যাশ ব্যালেন্স আনতে সমস্যা হয়েছে।' });
+    }
+};
+
 module.exports = {
     getSettings,
     updateSettings,
     getAuditLogs,
     getSystemStats,
+    getCashBalance,
     getSmsLogs,
     getPublicSettings,
     getWalletStatus,

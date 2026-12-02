@@ -19,6 +19,7 @@ const {
     updateSettings,
     getAuditLogs,
     getSystemStats,
+    getCashBalance,
     getSmsLogs,
     getWalletStatus,
     getBillingSummary,
@@ -67,6 +68,7 @@ router.get('/tenant-status', auth, isAdmin, getTenantStatus);
 // ── Audit & Stats (Admin only) ───────────────────────────────
 router.get('/audit-logs',      auth, isAdmin, getAuditLogs);
 router.get('/stats',           auth, isAdmin, getSystemStats);
+router.get('/cash-balance',    auth, isAdmin, getCashBalance);  // কোম্পানির নগদ ব্যালেন্স (ড্যাশবোর্ড কার্ড)
 
 // ── SMS Logs (Admin only) — গেটওয়ে config/test এখন Super Admin panel-এ ──
 router.get('/sms-logs',        auth, isAdmin, getSmsLogs);      // SMS ইতিহাস

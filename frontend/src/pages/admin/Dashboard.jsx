@@ -147,8 +147,9 @@ export default function AdminDashboard() {
   const srPerf   = useEndpoint('/reports/sr-performance', null, nonce)
   const srInt    = useEndpoint('/reports/sr-integrity', null, nonce)
   const visit    = useEndpoint('/reports/visit-plan', null, nonce)
+  const cashBal  = useEndpoint('/admin/cash-balance', null, nonce)
 
-  const refreshing = [stats, prevStat, seatsRes, promoRes, recv, pay, inv, plan, target, cust, srPerf, srInt, visit].some(x => x.loading)
+  const refreshing = [stats, prevStat, seatsRes, promoRes, recv, pay, inv, plan, target, cust, srPerf, srInt, visit, cashBal].some(x => x.loading)
   const refresh = () => { if (!refreshing) setNonce(n => n + 1) }
 
   const openLegacy = () => {
@@ -353,6 +354,9 @@ export default function AdminDashboard() {
           </ul>
         )}
       </section>
+
+      {/* ক্যাশ ব্যালেন্স — কোম্পানির হাতে থাকা নগদ */}
+      <CashBalanceCard state={cashBal} onRetry={refresh} />
 
       {/* ১ · আজকের অবস্থা */}
       <Section step="১" title={meta.title} state={stats} onRetry={refresh}
@@ -648,6 +652,62 @@ function MoreSection({ range, meta, kpi, nonce, promo, navigate }) {
 // ============================================================
 // ছোট UI অংশ
 // ============================================================
+function CashBalanceCard({ state, onRetry }) {
+  const [open, setOpen] = useState(false)
+  const d = state?.data
+  const loadingFirst = state?.loading && !d
+  const failed = state?.failed && !d
+  const bal = num(d?.balance)
+  const negative = bal < 0
+
+  return (
+    <section aria-label="ক্যাশ ব্যালেন্স" className="space-y-2">
+      <div className="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-gray-100 dark:border-slate-700">
+        {loadingFirst ? (
+          <div className="h-20 bg-gray-100 dark:bg-slate-700 rounded-xl animate-pulse" />
+        ) : failed ? (
+          <Failed onRetry={onRetry} />
+        ) : d ? (
+          <>
+            <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
+              className="w-full min-h-[44px] flex items-start justify-between gap-3 text-left">
+              <span>
+                <span className="block text-xs font-bold text-primary dark:text-blue-300 tracking-wide">ক্যাশ ব্যালেন্স</span>
+                <span className={`block text-3xl font-bold mt-1 ${negative ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}`}>
+                  {negative ? '−' : ''}{fmtMoney(Math.abs(bal))}
+                </span>
+                <span className="block text-xs text-gray-500 dark:text-gray-400 mt-1">
+                  আজ ঢুকেছে {fmtMoney(num(d.today?.cash_in))} · আজ নগদ খরচ {fmtMoney(num(d.today?.expense))}
+                </span>
+              </span>
+              {open ? <FiChevronDown className="mt-1 flex-shrink-0 text-gray-400" /> : <FiChevronRight className="mt-1 flex-shrink-0 text-gray-400" />}
+            </button>
+
+            {open && (
+              <div className="mt-3 pt-3 border-t border-gray-100 dark:border-slate-700 space-y-3">
+                <div>
+                  <p className="text-xs font-semibold text-green-700 dark:text-green-400 mb-1">নগদ ঢুকেছে — মোট {fmtMoney(num(d.total_in))}</p>
+                  <Row title="SR-এর জমা (অনুমোদিত হিসাব)" sub={`${fmtNum(d.settlements_count || 0)}টি হিসাব`} value={fmtMoney(num(d.in_parts?.settlements))} />
+                  <Row title="SR-এর ঘাটতি পরিশোধ" value={fmtMoney(num(d.in_parts?.shortage_payments))} />
+                </div>
+                <div>
+                  <p className="text-xs font-semibold text-red-700 dark:text-red-400 mb-1">নগদ বেরিয়েছে — মোট {fmtMoney(num(d.total_out))}</p>
+                  <Row title="কোম্পানির নগদ খরচ" value={fmtMoney(num(d.out_parts?.expenses))} />
+                  <Row title="সাপ্লায়ারকে নগদ পরিশোধ" value={fmtMoney(num(d.out_parts?.supplier_payments))} />
+                  <Row title="নগদে বেতন" value={fmtMoney(num(d.out_parts?.salaries))} />
+                </div>
+                <p className="text-[11px] text-gray-400">
+                  সিস্টেমে রেকর্ড শুরু থেকে হিসাব; শুরুর (opening) ব্যালেন্স ধরা হয়নি। শুধু নগদ — ব্যাংক/বিকাশ/চেক বাদ। অনুমোদিত হিসাব জমা না হওয়া পর্যন্ত SR-এর হাতের টাকা এখানে ধরা হয় না।
+                </p>
+              </div>
+            )}
+          </>
+        ) : null}
+      </div>
+    </section>
+  )
+}
+
 function Section({ step, title, right, state, onRetry, hideOnFail = false, children }) {
   const loadingFirst = state?.loading && !state?.data
   const failed = state?.failed && !state?.data
