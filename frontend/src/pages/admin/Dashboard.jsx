@@ -687,7 +687,8 @@ function CashBalanceCard({ state, onRetry }) {
               <div className="mt-3 pt-3 border-t border-gray-100 dark:border-slate-700 space-y-3">
                 <div>
                   <p className="text-xs font-semibold text-green-700 dark:text-green-400 mb-1">নগদ ঢুকেছে — মোট {fmtMoney(num(d.total_in))}</p>
-                  <Row title="SR-এর জমা (অনুমোদিত হিসাব)" sub={`${fmtNum(d.settlements_count || 0)}টি হিসাব`} value={fmtMoney(num(d.in_parts?.settlements))} />
+                  <Row title="নগদ বিক্রি" value={fmtMoney(num(d.in_parts?.cash_sales))} />
+                  <Row title="বাকি আদায় (নগদ)" sub={`${fmtNum(d.collections_count || 0)}টি আদায়`} value={fmtMoney(num(d.in_parts?.collections))} />
                   <Row title="SR-এর ঘাটতি পরিশোধ" value={fmtMoney(num(d.in_parts?.shortage_payments))} />
                 </div>
                 <div>
@@ -697,7 +698,7 @@ function CashBalanceCard({ state, onRetry }) {
                   <Row title="নগদে বেতন" value={fmtMoney(num(d.out_parts?.salaries))} />
                 </div>
                 <p className="text-[11px] text-gray-400">
-                  সিস্টেমে রেকর্ড শুরু থেকে হিসাব; শুরুর (opening) ব্যালেন্স ধরা হয়নি। শুধু নগদ — ব্যাংক/বিকাশ/চেক বাদ। অনুমোদিত হিসাব জমা না হওয়া পর্যন্ত SR-এর হাতের টাকা এখানে ধরা হয় না।
+                  {d.since ? `${d.since} থেকে হিসাব শুরু; তার আগের লেনদেন ও শুরুর (opening) ব্যালেন্স ধরা হয়নি।` : 'শুরুর (opening) ব্যালেন্স ধরা হয়নি।'} শুধু নগদ — ব্যাংক/বিকাশ/চেক বাদ। প্রতিটা লেনদেন নিজের তারিখে ধরা হয়; SR-এর হাতে থাকা (এখনো জমা না দেওয়া) নগদও এতে ধরা।
                 </p>
               </div>
             )}

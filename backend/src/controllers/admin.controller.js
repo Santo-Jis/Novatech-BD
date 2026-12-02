@@ -726,86 +726,110 @@ const getPublicSettings = async (req, res) => {
 };
 
 // ============================================================
-// CASH BALANCE — কোম্পানির হাতে থাকা নগদ (অ্যাডমিন ড্যাশবোর্ড কার্ড)
+// CASH BALANCE — কোম্পানির নগদ ব্যালেন্স (অ্যাডমিন ড্যাশবোর্ড কার্ড)
 // GET /api/admin/cash-balance
 //
-// ক্যাশ ইন  : অনুমোদিত settlement-এ SR-এর জমা দেওয়া নগদ (cash_collected)
-//             + SR-এর ঘাটতি পরিশোধ (shortage_payments, নগদ)
-// ক্যাশ আউট : কোম্পানির নগদ খরচ (expenses, payment_method='cash')
-//             + সাপ্লায়ারকে নগদ পরিশোধ (supplier_payments, void বাদে)
-//             + নগদে দেওয়া বেতন (salary_payments, status='paid')
-// ক্যাশ ব্যালেন্স = ক্যাশ ইন − ক্যাশ আউট (সিস্টেমে রেকর্ড শুরু থেকে)
+// হিসাব শুরু: CASH_BALANCE_START তারিখ থেকে (Asia/Dhaka) — আগের লেনদেন ধরা হয় না।
+// প্রতিটা লেনদেন নিজের তারিখে ধরা হয় (SR হিসাব জমা/অনুমোদনের তারিখে নয়)।
 //
-// দ্রষ্টব্য: settlement-এর তারিখ নয়, অনুমোদনের স্ট্যাটাস ধরে — তাই
-// তারিখ ঠিক করলে ব্যালেন্স বদলায় না। শুরুর (opening) ব্যালেন্স ধরা হয়নি।
+// ক্যাশ ইন  : নগদ বিক্রি (sales_transactions; credit বিক্রিতে শুধু cash_received)
+//             + নগদ বাকি আদায় (collections — rejected বাদে, এবং credit_payments)
+//             + SR-এর ঘাটতি পরিশোধ (shortage_payments, cash_paid)
+// ক্যাশ আউট : নগদ খরচ (expenses; payment_method ফাঁকা হলে নগদ ধরা হয়, যেমন SR খরচ রিপোর্ট)
+//             + সাপ্লায়ারকে নগদ পরিশোধ (void বাদে)
+//             + নগদে দেওয়া বেতন (status='paid')
+// ক্যাশ ব্যালেন্স = ক্যাশ ইন − ক্যাশ আউট
+//
+// দ্রষ্টব্য: daily_settlements এখানে ধরা হয় না — নইলে একই টাকা দুইবার গোনা হতো।
+// শুরুর (opening) ব্যালেন্স ধরা হয়নি।
 // ============================================================
+// দরকারে Render env-এ CASH_BALANCE_START=YYYY-MM-DD দিয়ে বদলানো যাবে।
+const CASH_BALANCE_START = process.env.CASH_BALANCE_START || '2026-12-01';
+
 const getCashBalance = async (req, res) => {
     try {
         const tenantId = req.tenantId;
+        const P = [tenantId, CASH_BALANCE_START];
+        const DHAKA_TODAY = "(NOW() AT TIME ZONE 'Asia/Dhaka')::date";
 
-        const [cashIn, shortage, expense, supplier, salary, today] = await Promise.all([
+        const [cashSales, collections, directColl, shortage, expense, supplier, salary, today] = await Promise.all([
             query(
-                `SELECT COALESCE(SUM(cash_collected), 0) AS total, COUNT(*) AS cnt
-                   FROM daily_settlements
-                  WHERE tenant_id = $1 AND status = 'approved'`,
-                [tenantId]
-            ),
+                `SELECT COALESCE(SUM(CASE WHEN payment_method = 'cash'   THEN total_amount
+                                          WHEN payment_method = 'credit' THEN COALESCE(cash_received, 0)
+                                          ELSE 0 END), 0) AS total
+                   FROM sales_transactions
+                  WHERE tenant_id = $1 AND date >= $2::date`, P),
+            query(
+                `SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS cnt
+                   FROM collections
+                  WHERE tenant_id = $1 AND payment_mode = 'cash' AND status <> 'rejected'
+                    AND (created_at AT TIME ZONE 'Asia/Dhaka')::date >= $2::date`, P),
+            query(
+                `SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS cnt
+                   FROM credit_payments
+                  WHERE tenant_id = $1 AND COALESCE(payment_method, 'cash') = 'cash'
+                    AND payment_date >= $2::date`, P),
             query(
                 `SELECT COALESCE(SUM(amount), 0) AS total
                    FROM shortage_payments
-                  WHERE tenant_id = $1 AND payment_method::text = 'cash'`,
-                [tenantId]
-            ),
+                  WHERE tenant_id = $1 AND payment_method::text = 'cash_paid'
+                    AND COALESCE(payment_date, (created_at AT TIME ZONE 'Asia/Dhaka')::date) >= $2::date`, P),
             query(
                 `SELECT COALESCE(SUM(amount), 0) AS total
                    FROM expenses
-                  WHERE tenant_id = $1 AND payment_method = 'cash'`,
-                [tenantId]
-            ),
+                  WHERE tenant_id = $1 AND COALESCE(payment_method, 'cash') = 'cash'
+                    AND date >= $2::date`, P),
             query(
                 `SELECT COALESCE(SUM(amount), 0) AS total
                    FROM supplier_payments
-                  WHERE tenant_id = $1 AND payment_method = 'cash' AND voided_at IS NULL`,
-                [tenantId]
-            ),
+                  WHERE tenant_id = $1 AND payment_method = 'cash' AND voided_at IS NULL
+                    AND (created_at AT TIME ZONE 'Asia/Dhaka')::date >= $2::date`, P),
             query(
                 `SELECT COALESCE(SUM(net_payable), 0) AS total
                    FROM salary_payments
-                  WHERE tenant_id = $1 AND status = 'paid' AND payment_method = 'cash'`,
-                [tenantId]
-            ),
-            // আজকের (Asia/Dhaka) নগদ ঢোকা/বেরোনো — approved_at / created_at / date অনুযায়ী
+                  WHERE tenant_id = $1 AND status = 'paid' AND payment_method = 'cash'
+                    AND (COALESCE(paid_at, created_at) AT TIME ZONE 'Asia/Dhaka')::date >= $2::date`, P),
+            // আজকের (Asia/Dhaka) নগদ ঢোকা/বেরোনো
             query(
                 `SELECT
-                    (SELECT COALESCE(SUM(cash_collected), 0) FROM daily_settlements
-                      WHERE tenant_id = $1 AND status = 'approved'
-                        AND (approved_at AT TIME ZONE 'Asia/Dhaka')::date = (NOW() AT TIME ZONE 'Asia/Dhaka')::date) AS cash_in_today,
+                    (SELECT COALESCE(SUM(CASE WHEN payment_method = 'cash'   THEN total_amount
+                                              WHEN payment_method = 'credit' THEN COALESCE(cash_received, 0)
+                                              ELSE 0 END), 0)
+                       FROM sales_transactions WHERE tenant_id = $1 AND date = ${DHAKA_TODAY})
+                  + (SELECT COALESCE(SUM(amount), 0) FROM collections
+                      WHERE tenant_id = $1 AND payment_mode = 'cash' AND status <> 'rejected'
+                        AND (created_at AT TIME ZONE 'Asia/Dhaka')::date = ${DHAKA_TODAY})
+                  + (SELECT COALESCE(SUM(amount), 0) FROM credit_payments
+                      WHERE tenant_id = $1 AND COALESCE(payment_method, 'cash') = 'cash'
+                        AND payment_date = ${DHAKA_TODAY}) AS cash_in_today,
                     (SELECT COALESCE(SUM(amount), 0) FROM expenses
-                      WHERE tenant_id = $1 AND payment_method = 'cash'
-                        AND date = (NOW() AT TIME ZONE 'Asia/Dhaka')::date) AS expense_today`,
+                      WHERE tenant_id = $1 AND COALESCE(payment_method, 'cash') = 'cash'
+                        AND date = ${DHAKA_TODAY}) AS expense_today`,
                 [tenantId]
             ),
         ]);
 
         const n = (r, k = 'total') => parseFloat(r.rows[0]?.[k] || 0);
-        const settlementCash = n(cashIn);
+        const salesCash      = n(cashSales);
+        const collectionCash = n(collections) + n(directColl);
         const shortageCash   = n(shortage);
         const expenseCash    = n(expense);
         const supplierCash   = n(supplier);
         const salaryCash     = n(salary);
 
-        const totalIn  = settlementCash + shortageCash;
+        const totalIn  = salesCash + collectionCash + shortageCash;
         const totalOut = expenseCash + supplierCash + salaryCash;
 
         return res.status(200).json({
             success: true,
             data: {
+                since:     CASH_BALANCE_START,
                 balance:   totalIn - totalOut,
                 total_in:  totalIn,
                 total_out: totalOut,
-                in_parts:  { settlements: settlementCash, shortage_payments: shortageCash },
+                in_parts:  { cash_sales: salesCash, collections: collectionCash, shortage_payments: shortageCash },
                 out_parts: { expenses: expenseCash, supplier_payments: supplierCash, salaries: salaryCash },
-                settlements_count: parseInt(cashIn.rows[0]?.cnt || 0),
+                collections_count: parseInt(collections.rows[0]?.cnt || 0) + parseInt(directColl.rows[0]?.cnt || 0),
                 today: {
                     cash_in: n(today, 'cash_in_today'),
                     expense: n(today, 'expense_today'),
