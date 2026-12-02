@@ -1,58 +1,48 @@
-import BroadcastEmailModal from '../../components/BroadcastEmailModal'
-import SeatUsage from '../../components/SeatUsage'
-import FinanceHealthCard from '../../components/FinanceHealthCard'
-import InventoryHealthCard from '../../components/InventoryHealthCard'
-import ActionListCard from '../../components/ActionListCard'
-import TargetPlanCard from '../../components/TargetPlanCard'
-import PurchasePlanCard from '../../components/PurchasePlanCard'
-import VisitPlanCard from '../../components/VisitPlanCard'
-import SeasonalityCard from '../../components/SeasonalityCard'
-import PayablesCard from '../../components/PayablesCard'
-import SrIntegrityCard from '../../components/SrIntegrityCard'
-import CustomerInsightsCard from '../../components/CustomerInsightsCard'
-import ReceivablesHealthCard from '../../components/ReceivablesHealthCard'
-import SrPerformanceCard from '../../components/SrPerformanceCard'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import api from '../../api/axios'
 import { KPICard, Card } from '../../components/ui/Badge'
-import { SalesChart, AttendancePieChart } from '../../components/charts/Charts'
 import Badge from '../../components/ui/Badge'
+import { SalesChart, AttendancePieChart } from '../../components/charts/Charts'
+import { DetailModal, fmtMoney, fmtNum } from '../../components/healthUi'
+import BroadcastEmailModal from '../../components/BroadcastEmailModal'
 import CommissionSummaryCard from '../../components/CommissionSummaryCard'
+
+// পুরোনো বিস্তারিত কার্ড — এখন "বিস্তারিত বিশ্লেষণ" ভাঁজের ভেতরে, খুললে তবেই লোড হয়
+import SeatUsage from '../../components/SeatUsage'
+import ActionListCard from '../../components/ActionListCard'
+import TargetPlanCard from '../../components/TargetPlanCard'
+import FinanceHealthCard from '../../components/FinanceHealthCard'
+import InventoryHealthCard from '../../components/InventoryHealthCard'
+import CustomerInsightsCard from '../../components/CustomerInsightsCard'
+import SrIntegrityCard from '../../components/SrIntegrityCard'
+import VisitPlanCard from '../../components/VisitPlanCard'
+import PurchasePlanCard from '../../components/PurchasePlanCard'
+import SeasonalityCard from '../../components/SeasonalityCard'
+import ReceivablesHealthCard from '../../components/ReceivablesHealthCard'
+import PayablesCard from '../../components/PayablesCard'
+import SrPerformanceCard from '../../components/SrPerformanceCard'
+
 import {
-  FiUsers, FiShoppingBag, FiDollarSign,
-  FiCheckSquare, FiTrendingUp, FiPackage,
-  FiRefreshCw, FiRotateCcw,
-  FiChevronRight, FiUserPlus, FiBarChart2, FiSettings, FiMail, FiTruck, FiTag
+  FiRefreshCw, FiChevronRight, FiChevronDown, FiUserPlus, FiCheckSquare,
+  FiBarChart2, FiSettings, FiMail, FiTruck, FiAlertTriangle, FiCheckCircle,
 } from 'react-icons/fi'
 
 // ============================================================
-// AdminDashboard — redesigned
+// AdminDashboard — v3 (নতুন তথ্য-কাঠামো)
 // ─────────────────────────────────────────────────────────────
-// আগের ভার্সনের চেয়ে এখানে যা নতুন/বদলেছে:
-//  1. তারিখ-রেঞ্জ টগল (আজ/সপ্তাহ/মাস) — /admin/stats, /reports/sales,
-//     /reports/top-products, /reports/top-shops সবগুলোই from/to প্যারাম
-//     আগে থেকেই সাপোর্ট করতো, শুধু frontend থেকে ব্যবহার করা হতো না।
-//  2. "এখনই নজর দিন" rail — pending approval + স্টক-আউট + রিটার্ন +
-//     সিট-লিমিট, একসাথে এক জায়গায় (আগে শুধু pending approval banner ছিল)।
-//  3. KPICard-এ trend% এখন সত্যিই ব্যবহার হচ্ছে (component-এ prop হিসেবে
-//     ছিল, কোথাও পাস করা হতো না) — sales ও net-এর জন্য from/to-ফিল্টার্ড
-//     query থেকেই সরাসরি পাওয়া যায়।
-//  3a. dues ও active-SR প্রথমে trend ছাড়াই রাখা হয়েছিল, কারণ ওই দুইটার
-//     backend query তারিখ দিয়ে ফিল্টার হয় না (সবসময় "এখন"-এর snapshot) —
-//     তুলনা করার মতো ঐতিহাসিক ডেটা কোথাও রাখা হতো না। এখন backend/src/jobs/
-//     kpiSnapshot.job.js প্রতি রাত ১১:৫৫ (Dhaka)-য় প্রতিটা tenant-এর জন্য
-//     daily_kpi_snapshots-এ একটা "photo" রাখে, আর getSystemStats() নতুন
-//     history ফিল্ড হিসেবে সেটা ফেরত পাঠায় — তাই এখন ওই দুইটাতেও সত্যিকারের
-//     trend% দেখানো যাচ্ছে (দেখুন curDues/curActiveSR নিচে)। এই job আজ থেকেই
-//     শুরু, তাই deploy-এর প্রথম দিন trend দেখাবে না — ধীরে ধীরে জমবে।
-//  4. নীট আয় (sales − expense) কার্ড নতুন — kpi.expenses আগে থেকেই
-//     backend পাঠাতো, dashboard কখনো দেখাতো না।
-//  5. শীর্ষ SR — kpi.top_workers আগে থেকেই backend পাঠাতো, ব্যবহার হতো না।
-//  6. বিক্রয় ট্রেন্ড চার্ট বাগ ফিক্স — আগে s.total_amount পড়া হতো, কিন্তু
-//     /reports/sales?group_by=day কখনো ওই নামে ফিল্ড পাঠায় না (পাঠায়
-//     total_sales) — ফলে চার্ট সবসময় ০ দেখাতো। এখন total_sales ব্যবহার হচ্ছে।
-//  7. ভাসমান "সবাইকে Email" বাটন সরিয়ে "দ্রুত কার্যক্রম" গ্রিডে নেওয়া হলো।
+// আগের ভার্সনে ~২০টা কার্ড ও ~২৩টা API কল একসাথে চলতো, আর আজকের বিক্রি/নীট আয়
+// ছিল ১৩টা কার্ডের নিচে। এখন:
+//  • ওপরে "এখনই করতে হবে" — সব জরুরি বিষয় এক বক্সে, টাকার অঙ্কসহ, জরুরি আগে।
+//  • তারপর ১–৭ ক্রমে সেকশন: আজকের অবস্থা → মাসের লক্ষ্য → টাকার হিসাব →
+//    স্টক ও ক্রয় → দোকান ও SR → আজকের ভিজিট → দ্রুত কাজ।
+//  • প্রতিটা এন্ডপয়েন্ট একবারই ফেচ হয় এবং আলাদাভাবে ব্যর্থ হতে পারে
+//    (একটা ব্যর্থ হলে বাকিরা চুপচাপ ০ দেখায় না — আগে Promise.all-এ তাই হতো)।
+//  • রিফ্রেশ বাটন এখন সবকিছু (কার্ডসহ) আবার আনে।
+//  • ডার্ক মোড, বাংলা সংখ্যা (bn-BD), ৪৪px টাচ-টার্গেট।
+//  • ট্রেন্ড চার্ট/AI ইনসাইট/শীর্ষ তালিকা/কমিশন → "ট্রেন্ড ও র‍্যাঙ্কিং" ভাঁজে।
+//  • আগের সব বিস্তারিত কার্ড (টার্গেট প্রয়োগ, ঋতু, ইত্যাদি) → "বিস্তারিত বিশ্লেষণ" ভাঁজে।
+//  ব্যাকএন্ড অপরিবর্তিত — সব এন্ডপয়েন্ট আগে থেকেই ছিল।
 // ============================================================
 
 // ---------- তারিখ হেল্পার ----------
@@ -65,8 +55,7 @@ function rangeDates(range) {
     const from = new Date(t); from.setDate(from.getDate() - 6)
     return { from: toISO(from), to: toISO(t) }
   }
-  const from = new Date(t.getFullYear(), t.getMonth(), 1) // মাসের ১ তারিখ
-  return { from: toISO(from), to: toISO(t) }
+  return { from: toISO(new Date(t.getFullYear(), t.getMonth(), 1)), to: toISO(t) }
 }
 
 // আগের সমতুল্য পিরিয়ড — trend % বের করার জন্য
@@ -77,568 +66,691 @@ function prevRangeDates(range) {
     return { from: toISO(y), to: toISO(y) }
   }
   if (range === 'week') {
-    const to   = new Date(t); to.setDate(to.getDate() - 7)
+    const to = new Date(t);   to.setDate(to.getDate() - 7)
     const from = new Date(t); from.setDate(from.getDate() - 13)
     return { from: toISO(from), to: toISO(to) }
   }
-  // মাস — গত মাসের একই কয়দিন (১ তারিখ থেকে আজকের সমান দিন-সংখ্যা পর্যন্ত)
-  const dayNum           = t.getDate()
+  const dayNum = t.getDate()
   const prevMonthFirst   = new Date(t.getFullYear(), t.getMonth() - 1, 1)
   const prevMonthLastDay = new Date(t.getFullYear(), t.getMonth(), 0).getDate()
   const prevMonthTo      = new Date(t.getFullYear(), t.getMonth() - 1, Math.min(dayNum, prevMonthLastDay))
   return { from: toISO(prevMonthFirst), to: toISO(prevMonthTo) }
 }
 
-// বিক্রয় ট্রেন্ড চার্টের জন্য — এটা KPI রেঞ্জ থেকে আলাদা, সবসময় একটা
-// মাল্টি-ডে ভিউ দরকার (আজ সিলেক্ট করলেও ১ পয়েন্টের চার্ট অর্থহীন)
+// বিক্রয় ট্রেন্ড চার্ট — সবসময় মাল্টি-ডে ভিউ
 function chartDates(range) {
-  const t    = new Date()
+  const t = new Date()
   const days = range === 'today' ? 7 : range === 'week' ? 14 : 30
   const from = new Date(t); from.setDate(from.getDate() - (days - 1))
   return { from: toISO(from), to: toISO(t) }
 }
 
 const RANGE_OPTIONS = [
-  { key: 'today', label: 'আজ',        trendLabel: 'গতকালের তুলনায়' },
-  { key: 'week',  label: 'এই সপ্তাহ', trendLabel: 'আগের সপ্তাহের তুলনায়' },
-  { key: 'month', label: 'এই মাস',    trendLabel: 'গত মাসের একই সময়ের তুলনায়' },
+  { key: 'today', label: 'আজ',        title: 'আজকের অবস্থা',      trendLabel: 'গতকালের তুলনায়' },
+  { key: 'week',  label: 'এই সপ্তাহ', title: 'এই সপ্তাহের অবস্থা', trendLabel: 'আগের সপ্তাহের তুলনায়' },
+  { key: 'month', label: 'এই মাস',    title: 'এই মাসের অবস্থা',    trendLabel: 'গত মাসের একই সময়ের তুলনায়' },
 ]
 
-// prev===null মানে তুলনার মতো ঐতিহাসিক ডেটা এখনো নেই (prevKpi লোড হয়নি,
-// অথবা daily_kpi_snapshots-এ ওই তারিখের রেকর্ড নেই) — null ফেরত দিলে
-// KPICard trend arrow লুকিয়ে ফেলে, ভুল/আন্দাজি সংখ্যা দেখায় না।
+// prev===null মানে তুলনার ঐতিহাসিক ডেটা নেই — trend লুকানো থাকবে, আন্দাজি সংখ্যা নয়
 function pctChange(cur, prev) {
   if (prev === null || prev === undefined) return null
   if (prev === 0) return cur > 0 ? 100 : null
   return Math.round(((cur - prev) / prev) * 100)
 }
 
+const num = (v) => parseFloat(v || 0) || 0
+
+// ---------- ডেটা হুক: প্রতিটা এন্ডপয়েন্ট আলাদা, একটা ব্যর্থ হলে বাকিরা অক্ষত ----------
+function useEndpoint(url, params, nonce = 0) {
+  const [s, setS] = useState({ data: null, loading: true, failed: false })
+  const key = JSON.stringify(params || {})
+  useEffect(() => {
+    let alive = true
+    setS(p => ({ ...p, loading: true, failed: false })) // আগের ডেটা রেখে — ঝিলিক নেই
+    api.get(url, { params })
+      .then(r => { if (alive) setS({ data: r.data?.data ?? null, loading: false, failed: false }) })
+      .catch(() => { if (alive) setS({ data: null, loading: false, failed: true }) })
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url, key, nonce])
+  return s
+}
+
+// ============================================================
+// মূল পেজ
+// ============================================================
 export default function AdminDashboard() {
   const navigate = useNavigate()
 
   const [range, setRange]                 = useState('today')
-  const [broadcastOpen, setBroadcastOpen]  = useState(false)
-  const [kpi, setKPI]                     = useState(null)
-  const [prevKpi, setPrevKPI]             = useState(null)
-  const [sales, setSales]                 = useState([])
-  const [insights, setInsights]           = useState([])
-  const [topProds, setTopProds]           = useState([])
-  const [topShops, setTopShops]           = useState([])
-  const [seats, setSeats]                 = useState([])
-  const [notices, setNotices]             = useState([])
-  const [promoSummary, setPromoSummary]   = useState(null) // ← Phase ৪
-  const [loading, setLoading]             = useState(true)
-  const [refreshing, setRefreshing]       = useState(false)
+  const [nonce, setNonce]                 = useState(0)       // রিফ্রেশ কী — বাড়লে সবাই আবার ফেচ করে
+  const [broadcastOpen, setBroadcastOpen] = useState(false)
+  const [detail, setDetail]               = useState(null)    // DetailModal type
+  const [moreOpen, setMoreOpen]           = useState(false)
+  const [legacyOpen, setLegacyOpen]       = useState(false)
+  const legacyRef = useRef(null)
 
-  const fetchData = async () => {
-    setRefreshing(true)
-    try {
-      const { from, to }             = rangeDates(range)
-      const { from: pFrom, to: pTo } = prevRangeDates(range)
-      const { from: cFrom, to: cTo } = chartDates(range)
-
-      const [kpiRes, prevKpiRes, salesRes, insightRes, prodRes, shopRes] = await Promise.all([
-        api.get('/admin/stats',          { params: { from, to } }),
-        api.get('/admin/stats',          { params: { from: pFrom, to: pTo } }),
-        api.get('/reports/sales',        { params: { group_by: 'day', from: cFrom, to: cTo } }),
-        api.get('/ai/insights',          { params: { unread_only: false, limit: 5 } }),
-        api.get('/reports/top-products', { params: { limit: 5, from, to } }),
-        api.get('/reports/top-shops',    { params: { limit: 5, from, to } }),
-      ])
-      setKPI(kpiRes.data.data)
-      setPrevKPI(prevKpiRes.data.data)
-      setSales(salesRes.data.data?.records || [])
-      setInsights(insightRes.data.data?.insights || [])
-      setTopProds(prodRes.data.data || [])
-      setTopShops(shopRes.data.data || [])
-
-      // এই দুটো non-critical widget — ব্যর্থ হলেও বাকি ড্যাশবোর্ড যেন আটকে না যায়
-      // (SeatUsage কম্পোনেন্টও নিজে থেকে একই এন্ডপয়েন্ট আলাদাভাবে fetch করে;
-      //  এখানে শুধু "attention rail"-এর সিট-লিমিট চেক করার জন্য হালকা করে আনা হচ্ছে)
-      api.get('/employees/seats')
-        .then(r => setSeats(r.data?.data?.seats || []))
-        .catch(() => setSeats([]))
-
-      api.get('/notices/all')
-        .then(r => {
-          const active = (r.data?.data || []).filter(
-            n => n.is_active && (!n.expires_at || new Date(n.expires_at) > new Date())
-          )
-          setNotices(active.slice(0, 3))
-        })
-        .catch(() => setNotices([]))
-
-      // ← Phase ৪: non-critical, ব্যর্থ হলে ড্যাশবোর্ড আটকাবে না
-      api.get('/promotions/dashboard-summary')
-        .then(r => setPromoSummary(r.data?.data || null))
-        .catch(() => setPromoSummary(null))
-
-    } catch (err) {
-      console.error(err)
-    } finally {
-      setLoading(false)
-      setRefreshing(false)
-    }
-  }
-
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { fetchData() }, [range])
-
-  if (loading) {
-    return (
-      <div className="space-y-6 animate-fade-in">
-        <div className="h-9 w-64 bg-white rounded-lg animate-pulse" />
-        <div className="flex gap-3 overflow-x-auto">
-          {[...Array(4)].map((_, i) => (
-            <div key={i} className="h-20 w-64 flex-shrink-0 bg-white rounded-2xl animate-pulse border border-gray-100" />
-          ))}
-        </div>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {[...Array(4)].map((_, i) => (
-            <div key={i} className="h-28 bg-white rounded-2xl animate-pulse border border-gray-100" />
-          ))}
-        </div>
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 h-64 bg-white rounded-2xl animate-pulse border border-gray-100" />
-          <div className="h-64 bg-white rounded-2xl animate-pulse border border-gray-100" />
-        </div>
-      </div>
-    )
-  }
-
+  const cur  = rangeDates(range)
+  const prev = prevRangeDates(range)
   const meta = RANGE_OPTIONS.find(r => r.key === range)
 
-  // ---------- পেন্ডিং / এলার্ট ডেটা ----------
-  const pending = kpi?.pending || {}
-  const totalPending =
-    parseInt(pending.pending_orders      || 0) +
-    parseInt(pending.pending_settlements || 0) +
-    parseInt(pending.pending_employees   || 0) +
-    parseInt(pending.pending_edits       || 0)
+  const stats    = useEndpoint('/admin/stats', cur, nonce)
+  const prevStat = useEndpoint('/admin/stats', prev, nonce)
+  const seatsRes = useEndpoint('/employees/seats', null, nonce)
+  const promoRes = useEndpoint('/promotions/dashboard-summary', null, nonce)
+  const recv     = useEndpoint('/reports/receivables-health', null, nonce)
+  const pay      = useEndpoint('/reports/payables-health', null, nonce)
+  const inv      = useEndpoint('/reports/inventory-health', rangeDates('month'), nonce)
+  const plan     = useEndpoint('/reports/purchase-plan', null, nonce)
+  const target   = useEndpoint('/reports/plan-targets', null, nonce)
+  const cust     = useEndpoint('/reports/customer-insights', null, nonce)
+  const srPerf   = useEndpoint('/reports/sr-performance', null, nonce)
+  const srInt    = useEndpoint('/reports/sr-integrity', null, nonce)
+  const visit    = useEndpoint('/reports/visit-plan', null, nonce)
+
+  const refreshing = [stats, prevStat, seatsRes, promoRes, recv, pay, inv, plan, target, cust, srPerf, srInt, visit].some(x => x.loading)
+  const refresh = () => { if (!refreshing) setNonce(n => n + 1) }
+
+  const openLegacy = () => {
+    setLegacyOpen(true)
+    setTimeout(() => legacyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
+  }
+
+  // ---------- মূল সংখ্যা ----------
+  const kpi = stats.data
+  const curSales   = num(kpi?.sales?.total_sales)
+  const curExpense = num(kpi?.expenses?.total_expense)
+  const curNet     = curSales - curExpense
+  const curDues    = num(kpi?.customers?.total_outstanding)
+  const cashSales   = num(kpi?.sales?.cash_sales)
+  const creditSales = num(kpi?.sales?.credit_sales)
+
+  const pk = prevStat.data
+  const prevSales   = pk?.sales?.total_sales    != null ? num(pk.sales.total_sales)    : null
+  const prevExpense = pk?.expenses?.total_expense != null ? num(pk.expenses.total_expense) : null
+  const prevNet     = prevSales !== null && prevExpense !== null ? prevSales - prevExpense : null
+  const prevDues    = pk?.history?.total_outstanding != null ? num(pk.history.total_outstanding) : null
+
+  const salesTrend = pctChange(curSales, prevSales)
+  const netTrend   = pctChange(curNet, prevNet)
+  const duesTrend  = pctChange(curDues, prevDues)
+
+  // ---------- জরুরি তালিকা ----------
+  const pending        = kpi?.pending || {}
+  const totalPending   = ['pending_orders', 'pending_settlements', 'pending_employees', 'pending_edits']
+    .reduce((s, k) => s + parseInt(pending[k] || 0), 0)
   const pendingReturns = parseInt(pending.pending_returns || 0)
   const outOfStock     = parseInt(kpi?.products?.out_of_stock || 0)
 
-  const liveSeats    = seats.filter(s => s.live && !s.unlimited)
-  const fullSeat      = liveSeats.find(s => s.remaining <= 0)
-  const nearFullSeat = !fullSeat && liveSeats.find(s => s.limit > 0 && (s.used / s.limit) >= 0.85)
-  const seatAlert     = fullSeat || nearFullSeat
+  const seats     = seatsRes.data?.seats || []
+  const liveSeats = seats.filter(s => s.live && !s.unlimited)
+  const fullSeat  = liveSeats.find(s => s.remaining <= 0)
+  const nearSeat  = !fullSeat && liveSeats.find(s => s.limit > 0 && s.used / s.limit >= 0.85)
+  const seatAlert = fullSeat || nearSeat
 
-  const attentionItems = [
-    totalPending > 0 && {
-      severity: 'warning', icon: FiCheckSquare, title: `${totalPending}টি অনুমোদন বাকি`,
-      sub: [
-        pending.pending_employees   > 0 && `কর্মচারী ${pending.pending_employees}`,
-        pending.pending_orders      > 0 && `অর্ডার ${pending.pending_orders}`,
-        pending.pending_settlements > 0 && `হিসাব ${pending.pending_settlements}`,
-        pending.pending_edits       > 0 && `এডিট ${pending.pending_edits}`,
-      ].filter(Boolean).join(' · '),
-      cta: 'দেখুন', path: '/admin/pending',
-    },
+  const tr  = recv.data?.collections_in_transit
+  const lim = recv.data?.credit_limits
+  const pt  = pay.data?.totals
+  const promo = promoRes.data
+
+  const urgent = [
     outOfStock > 0 && {
-      severity: 'critical', icon: FiPackage, title: `${outOfStock}টি পণ্য স্টকে নেই`,
-      sub: 'পুনরায় অর্ডার প্রয়োজন', cta: 'পণ্য দেখুন', path: '/admin/products',
+      key: 'oos', sev: 'critical', badge: fmtNum(outOfStock),
+      title: `${fmtNum(outOfStock)}টি পণ্যের স্টক নেই`, sub: 'নতুন অর্ডার দিন', modal: 'stock_out',
     },
-    pendingReturns > 0 && {
-      severity: 'warning', icon: FiRotateCcw, title: `${pendingReturns}টি রিটার্ন রিকোয়েস্ট`,
-      sub: 'পর্যালোচনার অপেক্ষায়', cta: 'রিভিউ করুন', path: '/admin/portal-returns',
+    tr?.total > 0 && {
+      key: 'transit', sev: tr.oldest_days >= 3 ? 'critical' : 'warning', badge: fmtNum(tr.count),
+      title: `${fmtMoney(tr.total)} আদায় বাকি — SR জমা দেয়নি`,
+      sub: `${fmtNum(tr.count)}টি · সবচেয়ে পুরোনো ${fmtNum(tr.oldest_days ?? 0)} দিন`, modal: 'transit',
+    },
+    pt?.overdue > 0 && {
+      key: 'payable', sev: 'critical', badge: fmtNum(pt.overdue_suppliers),
+      title: `সাপ্লায়ারের ${fmtMoney(pt.overdue)} মেয়াদ পেরিয়েছে`, sub: 'পরিশোধ করুন', modal: 'payable_pos',
     },
     seatAlert && {
-      severity: fullSeat ? 'critical' : 'warning',
-      icon: FiUsers,
-      title: fullSeat ? `${seatAlert.label} সিট শেষ` : `${seatAlert.label} সিট প্রায় শেষ`,
-      sub: `${seatAlert.used}/${seatAlert.limit} ব্যবহৃত (${Math.round((seatAlert.used / seatAlert.limit) * 100)}%)`,
-      cta: 'বিস্তারিত', path: '/admin/employees',
+      key: 'seat', sev: fullSeat ? 'critical' : 'warning', badge: `${fmtNum(seatAlert.used)}/${fmtNum(seatAlert.limit)}`,
+      title: `${seatAlert.label} সিট ${fullSeat ? 'শেষ' : 'প্রায় শেষ'}`,
+      sub: `${fmtNum(Math.round((seatAlert.used / seatAlert.limit) * 100))}% ব্যবহৃত · সিট বাড়ান`, path: '/admin/employees',
     },
-    promoSummary?.pending_approval_count > 0 && { // ← Phase ৪
-      severity: 'warning', icon: FiTag, title: `${promoSummary.pending_approval_count}টি প্রমোশন অনুমোদনের অপেক্ষায়`,
-      sub: 'বড় ছাড়/বাজেট-ক্যাপহীন অফার — লাইভ হওয়ার আগে দেখুন',
-      cta: 'দেখুন', path: '/admin/promotions',
+    totalPending > 0 && {
+      key: 'pending', sev: 'warning', badge: fmtNum(totalPending), title: `${fmtNum(totalPending)}টি অনুমোদন বাকি`,
+      sub: [
+        pending.pending_employees   > 0 && `কর্মচারী ${fmtNum(pending.pending_employees)}`,
+        pending.pending_orders      > 0 && `অর্ডার ${fmtNum(pending.pending_orders)}`,
+        pending.pending_settlements > 0 && `হিসাব ${fmtNum(pending.pending_settlements)}`,
+        pending.pending_edits       > 0 && `এডিট ${fmtNum(pending.pending_edits)}`,
+      ].filter(Boolean).join(' · '), path: '/admin/pending',
     },
-  ].filter(Boolean)
+    pendingReturns > 0 && {
+      key: 'returns', sev: 'warning', badge: fmtNum(pendingReturns),
+      title: `${fmtNum(pendingReturns)}টি রিটার্ন রিকোয়েস্ট`, sub: 'পর্যালোচনার অপেক্ষায়', path: '/admin/portal-returns',
+    },
+    promo?.pending_approval_count > 0 && {
+      key: 'promo', sev: 'warning', badge: fmtNum(promo.pending_approval_count),
+      title: `${fmtNum(promo.pending_approval_count)}টি প্রমোশন অনুমোদনের অপেক্ষায়`,
+      sub: 'লাইভ হওয়ার আগে দেখুন', path: '/admin/promotions',
+    },
+    lim && lim.over_count + lim.near_count > 0 && {
+      key: 'credit', sev: 'warning', badge: fmtNum(lim.over_count + lim.near_count),
+      title: `${fmtNum(lim.over_count + lim.near_count)}টি দোকান ক্রেডিট সীমার কাছে/ছাড়িয়ে`,
+      sub: lim.over_count > 0 ? `${fmtNum(lim.over_count)}টি সীমা ছাড়িয়েছে` : 'নতুন বাকি দেওয়ার আগে দেখুন', modal: 'dues',
+    },
+  ].filter(Boolean).sort((a, b) => (a.sev === 'critical' ? 0 : 1) - (b.sev === 'critical' ? 0 : 1))
 
-  // ---------- KPI + trend (শুধু তারিখ-ফিল্টার হওয়া ফিল্ডে) ----------
-  const curSales    = parseFloat(kpi?.sales?.total_sales          || 0)
-  const curExpense  = parseFloat(kpi?.expenses?.total_expense     || 0)
-  const curNet      = curSales - curExpense
-  const curDues     = parseFloat(kpi?.customers?.total_outstanding || 0)
-  const curActiveSR = parseInt(kpi?.workers?.active                || 0)
+  const urgentLoading = [stats, recv, pay, seatsRes].some(x => x.loading) && urgent.length === 0
+  const openItem = (it) => it.modal ? setDetail(it.modal) : navigate(it.path)
 
-  // prevKpi লোড না হওয়া পর্যন্ত, বা snapshot না থাকলে — null-ই রাখা হচ্ছে
-  // (0 ধরে নিলে "০ থেকে বেড়েছে" এর মতো ভুল trend% বের হতো)
-  const prevSales    = prevKpi?.sales?.total_sales           != null ? parseFloat(prevKpi.sales.total_sales)      : null
-  const prevExpense  = prevKpi?.expenses?.total_expense       != null ? parseFloat(prevKpi.expenses.total_expense) : null
-  const prevNet      = (prevSales !== null && prevExpense !== null) ? (prevSales - prevExpense) : null
-  // ✅ dues/active-SR-এর ঐতিহাসিক তুলনা এখন daily_kpi_snapshots থেকে আসে
-  // (kpiSnapshot.job.js প্রতি রাতে রাখে) — prevKpi.customers/.workers না,
-  // কারণ ওগুলো সবসময় "এখন"-এর লাইভ ভ্যালু, তারিখ দিয়ে ফিল্টার হয় না।
-  const prevDues     = prevKpi?.history?.total_outstanding   != null ? parseFloat(prevKpi.history.total_outstanding) : null
-  const prevActiveSR = prevKpi?.history?.active_workers      != null ? parseInt(prevKpi.history.active_workers)      : null
+  // ---------- মাসের লক্ষ্য ----------
+  const b = target.data && !target.data.restricted ? target.data.breakeven : null
+  const TARGET_STATUS = {
+    reached:   { text: 'ব্রেক-ইভেন পূর্ণ হয়েছে 🎉', cls: 'text-green-600' },
+    on_track:  { text: 'এই গতিতে ব্রেক-ইভেন হবে', cls: 'text-green-600' },
+    behind:    { text: 'এই গতিতে ব্রেক-ইভেন হবে না — গতি বাড়াতে হবে', cls: 'text-red-600' },
+    no_margin: { text: 'মার্জিন শূন্য/ঋণাত্মক', cls: 'text-red-600' },
+  }
+  const tStatus = b && TARGET_STATUS[b.status]
+  const tPct = b && b.feasible && b.breakeven_revenue > 0 ? Math.min(100, (b.mtd_revenue / b.breakeven_revenue) * 100) : 0
 
-  const salesTrend   = pctChange(curSales, prevSales)
-  const netTrend      = pctChange(curNet, prevNet)
-  const duesTrend      = pctChange(curDues, prevDues)
-  const activeSRTrend  = pctChange(curActiveSR, prevActiveSR)
+  // ---------- বকেয়ার বয়স বার (অংশগুলোর যোগফল থেকেই শতাংশ — তাই বার সবসময় লেজেন্ডের সাথে মেলে) ----------
+  const aging = recv.data?.aging
+  const AGE_COLOR = { d0_30: 'bg-green-500', d31_60: 'bg-yellow-400', d61_90: 'bg-orange-500', d90p: 'bg-red-600' }
+  const ageParts = aging ? [
+    ...aging.buckets.map(x => ({ key: x.key, label: x.label, amount: x.amount, cls: AGE_COLOR[x.key] })),
+    { key: 'unk', label: 'বয়স অজানা', amount: aging.unexplained || 0, cls: 'bg-gray-400' },
+  ].filter(p => p.amount > 0) : []
+  const ageSum = ageParts.reduce((s, p) => s + p.amount, 0)
 
-  const cashSales   = parseFloat(kpi?.sales?.cash_sales   || 0)
-  const creditSales = parseFloat(kpi?.sales?.credit_sales || 0)
+  // ---------- ইনভেন্টরি / ক্রয় ----------
+  const iv = inv.data?.inventory
+  const ps = plan.data && !plan.data.restricted && plan.data.window?.ready ? plan.data.summary : null
+  const urgentNames = ps && ps.urgent_count > 0
+    ? (plan.data.rows || []).slice(0, Math.min(2, ps.urgent_count)).map(r => r.name).join(', ') + (ps.urgent_count > 2 ? '…' : '')
+    : ''
 
-  // ---------- চার্ট ডেটা (ফিল্ড-নেম বাগ ফিক্স: total_amount → total_sales) ----------
-  const chartData = [...sales].reverse().map(s => ({
-    date:  new Date(s.date).toLocaleDateString('bn-BD', { month: 'short', day: 'numeric' }),
-    total: parseFloat(s.total_sales || 0),
-  }))
+  // ---------- দোকান ও SR ----------
+  const ca = cust.data?.ready ? cust.data.activity : null
+  const cc = cust.data?.ready ? cust.data.concentration : null
+  const sc = srPerf.data?.counts
+  const st = srPerf.data?.target
+  const flagged = srInt.data && srInt.data.checked > 0 ? srInt.data.flagged || [] : []
+  const seatSummary = seats.filter(s => s.live).map(s => `${s.label} ${fmtNum(s.used)}${s.unlimited ? '' : `/${fmtNum(s.limit)}`}`).join(' · ')
 
-  const attendanceLabel =
-    range === 'today' ? 'আজকের হাজিরা' :
-    range === 'week'  ? 'এই সপ্তাহের হাজিরা' : 'এই মাসের হাজিরা (সারসংক্ষেপ)'
-
-  const topSR = kpi?.top_workers || []
+  // ---------- ভিজিট ----------
+  const vReady = visit.data?.window?.ready
+  const vs = vReady ? visit.data.summary : null
+  const vRows = vReady ? (visit.data.groups || []).flatMap(g => g.rows || []).sort((x, y) => (y.due || 0) - (x.due || 0)).slice(0, 3) : []
+  const V_LABEL = { reorder: 'অর্ডারের সময়', collect: 'আদায়', both: 'অর্ডার ও আদায়', lapsed: 'হারিয়ে যাচ্ছে', new: 'নতুন' }
 
   const quickActions = [
-    { label: 'নতুন কর্মচারী',   icon: <FiUserPlus />,   path: '/admin/employees/new',  color: 'bg-primary/10 text-primary' },
-    { label: 'পেন্ডিং অনুমোদন', icon: <FiCheckSquare />, path: '/admin/pending',        color: 'bg-amber-50 text-amber-600' },
-    { label: 'ক্রয় অর্ডার',    icon: <FiTruck />,       path: '/admin/purchase-orders', color: 'bg-secondary/10 text-secondary' },
-    { label: 'রিপোর্ট দেখুন',   icon: <FiBarChart2 />,   path: '/admin/reports',        color: 'bg-primary/10 text-primary' },
-    { label: 'সবাইকে Email',    icon: <FiMail />,        action: () => setBroadcastOpen(true), color: 'bg-blue-50 text-blue-600' },
-    { label: 'সেটিংস',          icon: <FiSettings />,    path: '/admin/settings',       color: 'bg-gray-100 text-gray-600' },
+    { label: 'নতুন কর্মচারী',   icon: <FiUserPlus />,    path: '/admin/employees/new' },
+    { label: 'পেন্ডিং অনুমোদন', icon: <FiCheckSquare />, path: '/admin/pending' },
+    { label: 'ক্রয় অর্ডার',    icon: <FiTruck />,       path: '/admin/purchase-orders' },
+    { label: 'রিপোর্ট',         icon: <FiBarChart2 />,   path: '/admin/reports' },
+    { label: 'সবাইকে Email',    icon: <FiMail />,        action: () => setBroadcastOpen(true) },
+    { label: 'সেটিংস',          icon: <FiSettings />,    path: '/admin/settings' },
   ]
 
   return (
-    <div className="space-y-6 animate-fade-in">
+    <div className="space-y-4 animate-fade-in max-w-5xl mx-auto">
 
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* হেডার */}
+      <div className="flex items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-gray-800">অ্যাডমিন ড্যাশবোর্ড</h1>
-          <p className="text-sm text-gray-500 mt-0.5">
+          <h1 className="text-2xl font-bold text-gray-800 dark:text-white">অ্যাডমিন ড্যাশবোর্ড</h1>
+          <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
             {new Date().toLocaleDateString('bn-BD', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <div className="inline-flex bg-gray-100 rounded-xl p-1 gap-1">
+        <button
+          onClick={refresh}
+          disabled={refreshing}
+          className="flex items-center gap-2 px-4 min-h-[44px] bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl text-sm text-gray-600 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-70"
+        >
+          <FiRefreshCw className={refreshing ? 'animate-spin' : ''} />
+          রিফ্রেশ
+        </button>
+      </div>
+
+      {/* এখনই করতে হবে */}
+      <section
+        aria-label="এখনই করতে হবে"
+        className={`rounded-2xl p-4 border ${urgent.some(u => u.sev === 'critical')
+          ? 'bg-red-50 dark:bg-red-900/15 border-red-200 dark:border-red-900/50'
+          : urgent.length > 0
+            ? 'bg-amber-50 dark:bg-amber-900/15 border-amber-200 dark:border-amber-900/50'
+            : 'bg-white dark:bg-slate-800 border-gray-100 dark:border-slate-700'}`}
+      >
+        <div className="flex items-baseline justify-between">
+          <h2 className={`font-bold text-base ${urgent.some(u => u.sev === 'critical') ? 'text-red-700 dark:text-red-300' : 'text-gray-800 dark:text-white'}`}>
+            এখনই করতে হবে{urgent.length > 0 ? ` (${fmtNum(urgent.length)})` : ''}
+          </h2>
+          {urgent.length > 0 && <span className="text-xs text-gray-500 dark:text-gray-400">জরুরি আগে</span>}
+        </div>
+
+        {urgentLoading ? (
+          <div className="mt-3 space-y-2">{[0, 1, 2].map(i => <div key={i} className="h-12 bg-white/70 dark:bg-slate-700/50 rounded-xl animate-pulse" />)}</div>
+        ) : urgent.length === 0 ? (
+          <p className="mt-2 flex items-center gap-2 text-sm text-green-700 dark:text-green-400"><FiCheckCircle /> এই মুহূর্তে জরুরি কিছু নেই।</p>
+        ) : (
+          <ul className="mt-2">
+            {urgent.map(it => (
+              <li key={it.key} className="border-t first:border-t-0 border-black/5 dark:border-white/10">
+                <button
+                  type="button" onClick={() => openItem(it)}
+                  className="w-full min-h-[48px] flex items-center gap-3 py-2 text-left hover:bg-black/[0.03] dark:hover:bg-white/5 rounded-lg"
+                >
+                  <span className={`min-w-[38px] h-[38px] px-1.5 rounded-[10px] flex items-center justify-center text-sm font-bold bg-white dark:bg-slate-800 ${it.sev === 'critical' ? 'text-red-700 dark:text-red-300' : 'text-amber-700 dark:text-amber-300'}`}>
+                    {it.badge}
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-sm font-semibold text-gray-800 dark:text-white">{it.title}</span>
+                    {it.sub && <span className="block text-xs text-gray-500 dark:text-gray-400">{it.sub}</span>}
+                  </span>
+                  <FiChevronRight className="flex-shrink-0 text-gray-400" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* ১ · আজকের অবস্থা */}
+      <Section step="১" title={meta.title} state={stats} onRetry={refresh}
+        right={
+          <div className="inline-flex bg-gray-100 dark:bg-slate-700 rounded-xl p-1 gap-1" role="tablist" aria-label="সময়কাল">
             {RANGE_OPTIONS.map(r => (
-              <button
-                key={r.key}
-                onClick={() => !refreshing && setRange(r.key)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                  range === r.key ? 'bg-white shadow-sm text-primary' : 'text-gray-500 hover:text-gray-700'
-                }`}
-              >
+              <button key={r.key} role="tab" aria-selected={range === r.key} onClick={() => setRange(r.key)}
+                className={`px-3 min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${range === r.key ? 'bg-primary text-white' : 'text-gray-600 dark:text-gray-300'}`}>
                 {r.label}
               </button>
             ))}
           </div>
-          <button
-            onClick={fetchData}
-            className="flex items-center gap-2 px-4 py-2 bg-white border border-gray-200 rounded-xl text-sm text-gray-600 hover:bg-gray-50 transition-colors"
-          >
-            <FiRefreshCw className={refreshing ? 'animate-spin' : ''} />
-            রিফ্রেশ
-          </button>
+        }
+      >
+        <div className="grid grid-cols-2 gap-2">
+          <Tile label={`${range === 'today' ? 'আজ' : range === 'week' ? 'সপ্তাহের' : 'মাসের'} বিক্রি`} value={fmtMoney(curSales)}
+            sub={`নগদ ${fmtMoney(cashSales)} · বাকি ${fmtMoney(creditSales)}`} trend={salesTrend} trendLabel={meta.trendLabel} />
+          <Tile label="নীট আয় (বিক্রি − খরচ)" value={fmtMoney(curNet)} tone={curNet < 0 ? 'bad' : 'good'}
+            sub={`খরচ ${fmtMoney(curExpense)} বাদে`} trend={netTrend} trendLabel={meta.trendLabel} />
+          <Tile label="মোট বকেয়া (আমি পাবো)" value={fmtMoney(curDues)} tone="warn"
+            sub={`${fmtNum(kpi?.customers?.customers_with_dues || 0)}টি দোকান`} trend={duesTrend} trendLabel={meta.trendLabel} invert />
+          <Tile label="সাপ্লায়ারকে দেনা" value={pay.data && !pay.data.restricted ? fmtMoney(pt?.total) : '—'} tone="bad"
+            sub={pt ? `${fmtNum(pt.supplier_count)} জন সাপ্লায়ার` : undefined}
+            onClick={pt?.total > 0 ? () => setDetail('payables') : undefined} />
         </div>
-      </div>
+        <p className="text-[11px] text-gray-400">সময়কাল ট্যাব শুধু এই সেকশন ও র‍্যাঙ্কিং বদলায়; নিচের বাকি সেকশন “এখনকার অবস্থা”।</p>
+      </Section>
 
-      {/* এখনই নজর দিন */}
-      {attentionItems.length > 0 && (
-        <div>
-          <p className="text-xs font-semibold text-gray-500 mb-2 px-0.5">এখনই নজর দিন</p>
-          <div className="flex gap-3 overflow-x-auto pb-1">
-            {attentionItems.map((item, i) => (
-              <AttentionCard key={i} item={item} onClick={() => navigate(item.path)} />
-            ))}
+      {/* ২ · মাসের লক্ষ্য */}
+      {b && (
+        <Section step="২" title="মাসের লক্ষ্য" state={target} onRetry={refresh}
+          right={tStatus && <span className={`text-xs font-semibold ${tStatus.cls}`}>{b.status === 'behind' ? 'লক্ষ্যের পিছনে' : b.status === 'reached' ? 'লক্ষ্য পূর্ণ' : ''}</span>}
+        >
+          <div className="flex justify-between text-sm text-gray-700 dark:text-gray-200">
+            <span>এ পর্যন্ত {fmtMoney(b.mtd_revenue)}</span>
+            <span>ব্রেক-ইভেন {b.feasible ? fmtMoney(b.breakeven_revenue) : '—'}</span>
           </div>
-        </div>
+          <Bar parts={[{ w: tPct, cls: b.status === 'behind' ? 'bg-red-500' : 'bg-primary' }]} total={100} label={`লক্ষ্যের ${fmtNum(Math.round(tPct))}% হয়েছে`} />
+          <div className="grid grid-cols-2 gap-2">
+            <Tile label="বাকি দিনে রোজ দরকার" value={b.feasible ? fmtMoney(b.per_day_needed) : '—'}
+              sub={`বর্তমান গতি ${fmtMoney(b.daily_pace)}/দিন · বাকি ${fmtNum(b.days_left)} দিন`} />
+            <Tile label="মাস শেষে আনুমানিক" value={b.feasible ? fmtMoney(b.projected) : '—'} tone={b.status === 'behind' ? 'bad' : undefined}
+              sub={b.gap > 0 ? `ঘাটতি ${fmtMoney(b.gap)}` : undefined} />
+          </div>
+          {tStatus && <p className={`text-sm ${tStatus.cls}`}>{tStatus.text}</p>}
+          {b.message && <p className="text-xs text-red-600">{b.message}</p>}
+          {(target.data.sr_targets || []).length > 0 && (
+            <button type="button" onClick={openLegacy} className="text-xs font-semibold text-primary min-h-[44px] text-left">SR-ভিত্তিক টার্গেট প্রস্তাব ও প্রয়োগ ›</button>
+          )}
+        </Section>
       )}
 
-      {/* সিট ব্যবহার — বিস্তারিত (রোল অনুযায়ী) */}
-      <SeatUsage />
-
-      {/* আজ কী করতে হবে — সব অপেক্ষমাণ কাজ এক জায়গায় */}
-      <ActionListCard />
-
-      {/* লক্ষ্য ও পরিকল্পনা — ব্রেক-ইভেন বিক্রি, দৈনিক প্রয়োজন, SR টার্গেট প্রস্তাব */}
-      <TargetPlanCard />
-
-      {/* আয়-ব্যয়ের স্বাস্থ্য — সবসময় চলতি মাসের শুরু থেকে আজ পর্যন্ত (বাজেট/পূর্বাভাস মাসিক) */}
-      <FinanceHealthCard from={rangeDates('month').from} to={rangeDates('month').to} />
-
-      {/* ইনভেন্টরি ও রিটার্ন — স্টক মূল্য, মৃত স্টক, রিটার্ন/রিপ্লেসমেন্ট (চলতি মাস) */}
-      <InventoryHealthCard from={rangeDates('month').from} to={rangeDates('month').to} />
-
-      {/* কাস্টমার চিত্র — নির্ভরতা, সক্রিয়/হারানো, রুট */}
-      <CustomerInsightsCard />
-
-      {/* SR-দের ওপর নজর — অস্বাভাবিক আচরণ */}
-      <SrIntegrityCard />
-
-      {/* আজকের ভিজিট তালিকা — SR অনুযায়ী কোন দোকানে যেতে হবে */}
-      <VisitPlanCard />
-
-      {/* ক্রয় পরামর্শ — কোন পণ্য কত কিনতে হবে */}
-      <PurchasePlanCard />
-
-      {/* বার্ষিক মৌসুম — মাসিক রেকর্ড ও কোন মাসে কোন পণ্য বেশি চলে */}
-      <SeasonalityCard />
-
-      {/* বকেয়া ও আদায় — বকেয়ার বয়স, ক্রেডিট সীমা, SR-এর হাতে অজমা আদায় */}
-      <ReceivablesHealthCard />
-
-      {/* সাপ্লাইয়ারের পাওনা — আপনার দেনা, বয়স, মেয়াদ */}
-      <PayablesCard />
-
-      {/* SR পারফরম্যান্স — আজকের হাজিরা/ভিজিট/বিক্রি ও মাসিক টার্গেট */}
-      <SrPerformanceCard />
-
-      {/* KPI Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <KPICard
-          title={`${meta.label} বিক্রয়`}
-          value={`৳${curSales.toLocaleString()}`}
-          subtitle={`নগদ ৳${cashSales.toLocaleString()} · বাকি ৳${creditSales.toLocaleString()}`}
-          icon={<FiShoppingBag />}
-          color="secondary"
-          trend={salesTrend}
-          trendLabel={meta.trendLabel}
-        />
-        <KPICard
-          title="নীট আয় (বিক্রয় - খরচ)"
-          value={`৳${curNet.toLocaleString()}`}
-          subtitle={`খরচ ৳${curExpense.toLocaleString()} বাদে`}
-          icon={<FiTrendingUp />}
-          color="success"
-          trend={netTrend}
-          trendLabel={meta.trendLabel}
-        />
-        <KPICard
-          title="মোট বকেয়া"
-          value={`৳${curDues.toLocaleString()}`}
-          subtitle={`${kpi?.customers?.customers_with_dues || 0}টি দোকান — চলমান ব্যালেন্স`}
-          icon={<FiDollarSign />}
-          color="accent"
-          trend={duesTrend}
-          trendLabel={meta.trendLabel}
-          invertTrend
-        />
-        <KPICard
-          title="সক্রিয় SR"
-          value={curActiveSR}
-          subtitle={`${kpi?.workers?.pending || 0} জন অনুমোদনের অপেক্ষায়${kpi?.workers?.suspended > 0 ? ` · ${kpi.workers.suspended} সাসপেন্ড` : ''}`}
-          icon={<FiUsers />}
-          color="primary"
-          trend={activeSRTrend}
-          trendLabel={meta.trendLabel}
-        />
-        {promoSummary && ( // ← Phase ৪: non-critical বলে fetch ব্যর্থ হলে কার্ডটাই দেখাবে না, বাকি ড্যাশবোর্ড অক্ষত থাকবে
-          <KPICard
-            title="এই মাসে প্রমোশন ছাড়"
-            value={`৳${Number(promoSummary.discount_this_month || 0).toLocaleString()}`}
-            subtitle={`${promoSummary.active_count || 0}টি সক্রিয় অফার · ${promoSummary.redemptions_this_month || 0}বার ব্যবহৃত`}
-            icon={<FiTag />}
-            color="secondary"
-          />
-        )}
-      </div>
-
-      {/* Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card title="বিক্রয় ট্রেন্ড" subtitle={`সাম্প্রতিক ${chartData.length} দিন`} className="lg:col-span-2">
-          <SalesChart data={chartData} />
-        </Card>
-
-        <Card title={attendanceLabel}>
-          <AttendancePieChart
-            data={{
-              present: parseInt(kpi?.attendance?.present || 0),
-              late:    parseInt(kpi?.attendance?.late    || 0),
-              absent:  parseInt(kpi?.attendance?.absent  || 0),
-            }}
-          />
-          <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-            <div className="bg-emerald-50 rounded-lg p-2">
-              <p className="text-emerald-700 font-bold">{kpi?.attendance?.present || 0}</p>
-              <p className="text-xs text-gray-500">উপস্থিত</p>
+      {/* ৩ · টাকার হিসাব */}
+      <Section step="৩" title="টাকার হিসাব" state={recv} onRetry={refresh}
+        right={aging ? <span className="text-xs text-gray-500 dark:text-gray-400">মোট {fmtMoney(aging.total)}</span> : null}
+      >
+        {aging && aging.total > 0 && (
+          <div>
+            <p className="text-sm font-semibold text-gray-800 dark:text-white mb-1.5">বকেয়ার বয়স</p>
+            <Bar parts={ageParts.map(p => ({ w: (p.amount / ageSum) * 100, cls: p.cls }))} total={100} label="বকেয়ার বয়স" />
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-600 dark:text-gray-300">
+              {ageParts.map(p => (
+                <span key={p.key} className="flex items-center gap-1.5"><i className={`w-2 h-2 rounded-full inline-block ${p.cls}`} />{p.label} {fmtMoney(p.amount)}</span>
+              ))}
             </div>
-            <div className="bg-amber-50 rounded-lg p-2">
-              <p className="text-amber-700 font-bold">{kpi?.attendance?.late || 0}</p>
-              <p className="text-xs text-gray-500">দেরি</p>
-            </div>
-            <div className="bg-red-50 rounded-lg p-2">
-              <p className="text-red-700 font-bold">{kpi?.attendance?.absent || 0}</p>
-              <p className="text-xs text-gray-500">অনুপস্থিত</p>
-            </div>
+            {aging.unexplained > 0 && aging.total > 0 && aging.unexplained / aging.total >= 0.3 && (
+              <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-300">
+                বকেয়ার {fmtNum(Math.round((aging.unexplained / aging.total) * 100))}%-এর বয়স জানা নেই (পুরোনো ব্যালেন্স/ওপেনিং) — হিসাব মেলালে এখানে সঠিক বয়স দেখাবে।
+              </p>
+            )}
           </div>
-        </Card>
-      </div>
-
-      {/* AI Insights + Notice Board */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2">
-          <Card
-            title="AI ইনসাইটস"
-            className="h-full"
-            action={insights.length > 0 && (
-              <button onClick={() => navigate('/admin/ai-insights')} className="text-sm text-primary hover:underline">
-                সব দেখুন →
-              </button>
-            )}
-          >
-            {insights.length === 0 ? (
-              <p className="text-sm text-gray-400 text-center py-6">এই মুহূর্তে কোনো নতুন ইনসাইট নেই।</p>
-            ) : (
-              <div className="space-y-3">
-                {insights.slice(0, 3).map(insight => (
-                  <div
-                    key={insight.id}
-                    className={`p-4 rounded-xl border-l-4 ${
-                      insight.severity === 'critical' ? 'bg-red-50 border-red-500' :
-                      insight.severity === 'warning'  ? 'bg-amber-50 border-amber-500' :
-                      'bg-blue-50 border-blue-500'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <p className="font-semibold text-gray-800 text-sm">{insight.title}</p>
-                        <p className="text-xs text-gray-600 mt-1">{insight.description}</p>
-                      </div>
-                      <Badge variant={insight.severity} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Card>
+        )}
+        <div>
+          {tr && tr.total > 0 && (
+            <Row title="SR-এর হাতে, জমা হয়নি" sub={`${fmtNum(tr.count)}টি · সবচেয়ে পুরোনো ${fmtNum(tr.oldest_days ?? 0)} দিন`}
+              value={fmtMoney(tr.total)} tone={tr.oldest_days >= 3 ? 'bad' : 'warn'} onClick={() => setDetail('transit')} />
+          )}
+          {lim && lim.over_count + lim.near_count > 0 && (
+            <Row title="ক্রেডিট সীমার কাছে/ছাড়ানো"
+              sub={`${lim.top.slice(0, 2).map(c => c.name).join(', ')}${lim.over_count + lim.near_count > 2 ? ` +${fmtNum(lim.over_count + lim.near_count - 2)}` : ''}`}
+              value={lim.top[0] ? `${fmtNum(lim.top[0].used_pct)}%` : fmtNum(lim.over_count + lim.near_count)} tone="warn" onClick={() => setDetail('dues')} />
+          )}
+          {pt && (
+            <Row title="সাপ্লায়ারকে গত ৩০ দিনে দিয়েছেন"
+              sub={pt.overdue > 0 ? `মেয়াদ পেরিয়েছে ${fmtMoney(pt.overdue)}` : pt.due_soon > 0 ? `আগামী ৭ দিনে দিতে হবে ${fmtMoney(pt.due_soon)}` : 'মেয়াদোত্তীর্ণ নেই'}
+              value={fmtMoney(pt.paid_30d)} onClick={() => setDetail('payables')} />
+          )}
         </div>
+      </Section>
 
-        <Card
-          title="নোটিশ বোর্ড"
-          className="h-full"
-          action={<button onClick={() => navigate('/admin/notices')} className="text-xs text-primary hover:underline">সব →</button>}
-        >
-          {notices.length === 0 ? (
-            <p className="text-sm text-gray-400 text-center py-6">কোনো সক্রিয় নোটিশ নেই।</p>
+      {/* ৪ · স্টক ও ক্রয় */}
+      <Section step="৪" title="স্টক ও ক্রয়" state={inv} onRetry={refresh}>
+        {iv && (
+          <div className="grid grid-cols-2 gap-2">
+            <Tile label="মোট স্টক মূল্য" value={fmtMoney(iv.stock.total.cost_value)} sub={`গুদামে ${fmtNum(iv.stock.warehouse.qty)} পিস`} onClick={() => setDetail('stock_all')} />
+            <Tile label="৬০ দিন বিক্রি নেই" value={fmtMoney(iv.products.dead_stock.cost_value)} tone={iv.products.dead_stock.cost_value > 0 ? 'bad' : undefined}
+              sub={`আটকে থাকা · ${fmtNum(iv.products.dead_stock.count)}টি পণ্য`} onClick={() => setDetail('stock_dead')} />
+          </div>
+        )}
+        {ps && (
+          <div>
+            {ps.urgent_count > 0 && (
+              <Row badge={fmtNum(ps.urgent_count)} badgeTone="bad" title="জরুরি কিনতে হবে" sub={urgentNames} onClick={() => setDetail('purchase_plan')} />
+            )}
+            <Row badge={fmtNum(ps.count)} title="মোট কেনা দরকার (পণ্য)" sub={`আনুমানিক খরচ ${fmtMoney(ps.total_cost)}${ps.without_cost > 0 ? ` · ${fmtNum(ps.without_cost)}টির ক্রয়মূল্য নেই` : ''}`}
+              onClick={ps.count > 0 ? () => setDetail('purchase_plan') : undefined} />
+          </div>
+        )}
+      </Section>
+
+      {/* ৫ · দোকান ও SR টিম */}
+      <Section step="৫" title="দোকান ও SR টিম" state={cust} onRetry={refresh} hideOnFail>
+        <div className="grid grid-cols-2 gap-2">
+          {ca && <Tile label="সক্রিয় দোকান" value={`${fmtNum(ca.active)}/${fmtNum(ca.total_customers)}`} sub={`${fmtNum(ca.active_pct)}% সক্রিয়`} onClick={() => setDetail('customers_top')} />}
+          {cc && <Tile label="শীর্ষ ৫ দোকানের অংশ" value={`${fmtNum(cc.top5_pct)}%`} tone={cc.risk ? 'bad' : undefined}
+            sub={cc.risk ? 'একজনের ওপর নির্ভরতা বেশি' : `শীর্ষ ১: ${fmtNum(cc.top1_pct)}%`} onClick={() => setDetail('customers_top')} />}
+          {sc && <Tile label="আজ উপস্থিত" value={`${fmtNum(sc.present)}/${fmtNum(sc.total)}`} tone={sc.absent > 0 ? 'bad' : undefined}
+            sub={`দেরি ${fmtNum(sc.late)} · অনুপস্থিত ${fmtNum(sc.absent)}`} onClick={() => setDetail('sr_today')} />}
+          {st && <Tile label="মাসিক টার্গেট অর্জন" value={st.team_achieved_pct === null ? 'টার্গেট নেই' : `${fmtNum(st.team_achieved_pct)}%`}
+            tone={st.team_achieved_pct !== null && st.team_achieved_pct < st.expected_pct * 0.7 ? 'bad' : undefined}
+            sub={st.team_target > 0 ? `টার্গেট ${fmtMoney(st.team_target)}` : 'SR-এর টার্গেট সেট করুন'} onClick={() => setDetail('sr_today')} />}
+        </div>
+        <div>
+          {seatSummary && <Row title="সিট ব্যবহার" sub={seatSummary} onClick={() => navigate('/admin/employees')} />}
+          {flagged[0] && (
+            <Row title={`নজর দিন: ${flagged[0].name}`} sub={flagged[0].flags?.[0]?.message || flagged[0].flags?.[0]?.label}
+              tone="warn" onClick={() => setDetail('sr_integrity')} />
+          )}
+        </div>
+      </Section>
+
+      {/* ৬ · আজকের ভিজিট */}
+      {vs && (
+        <Section step="৬" title="আজকের ভিজিট" state={visit} onRetry={refresh} hideOnFail>
+          <div className="grid grid-cols-2 gap-2">
+            <Tile label="যাওয়া দরকার" value={`${fmtNum(vs.total)}টি দোকান`} />
+            <Tile label="অর্ডারের সময় হয়েছে" value={fmtNum(vs.reorder + vs.both)} sub={vs.due_total > 0 ? `বকেয়া আদায় ${fmtMoney(vs.due_total)}` : undefined} />
+          </div>
+          {vRows.length === 0 ? (
+            <p className="text-sm text-gray-500 dark:text-gray-400">আজ বিশেষ কোনো দোকান নেই 👍</p>
           ) : (
-            <div className="space-y-3">
-              {notices.map(n => (
-                <div key={n.id} className="pb-3 border-b last:border-0 border-gray-100 last:pb-0">
-                  <p className="text-sm font-medium text-gray-700">{n.title}</p>
-                  <p className="text-xs text-gray-400 mt-0.5">
-                    {new Date(n.created_at).toLocaleDateString('bn-BD', { day: 'numeric', month: 'short' })}
-                  </p>
-                </div>
+            <div>
+              {vRows.map(r => (
+                <Row key={r.customer_id} title={r.name} sub={`${V_LABEL[r.category] || ''}${r.due > 0 ? ` · বকেয়া ${fmtMoney(r.due)}` : ''}`}
+                  value={r.due > 0 ? fmtMoney(r.due) : undefined} tone="bad" onClick={() => setDetail('visit_plan')} />
               ))}
             </div>
           )}
-        </Card>
-      </div>
+          {vs.total > 0 && (
+            <button type="button" onClick={() => setDetail('visit_plan')}
+              className="w-full min-h-[44px] rounded-xl bg-primary/10 text-primary text-sm font-semibold hover:bg-primary/15">সব ভিজিট দেখুন</button>
+          )}
+        </Section>
+      )}
 
-      {/* সেরা পারফরমার */}
+      {/* ৭ · দ্রুত কাজ */}
       <div>
-        <p className="text-xs font-semibold text-gray-500 mb-2 px-0.5">সেরা পারফরমার — {meta.label}</p>
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <Card title="🏅 শীর্ষ SR" action={<button onClick={() => navigate('/admin/reports')} className="text-xs text-primary hover:underline">সব →</button>}>
-            {topSR.length === 0 ? (
-              <p className="text-sm text-gray-400 text-center py-4">এই সময়ে কোনো বিক্রয় নেই।</p>
-            ) : (
-              <div className="space-y-2">
-                {topSR.map((s, i) => (
-                  <RankRow key={i} rank={i + 1} name={s.worker_name} sub={`${s.employee_code} · ${s.invoice_count} Invoice`} value={`৳${parseInt(s.total_sales || 0).toLocaleString()}`} />
-                ))}
-              </div>
-            )}
-          </Card>
-
-          <Card title="🏆 শীর্ষ পণ্য" action={<button onClick={() => navigate('/admin/reports')} className="text-xs text-primary hover:underline">সব →</button>}>
-            {topProds.length === 0 ? (
-              <p className="text-sm text-gray-400 text-center py-4">এই সময়ে কোনো বিক্রয় নেই।</p>
-            ) : (
-              <div className="space-y-2">
-                {topProds.map((p, i) => (
-                  <RankRow key={i} rank={i + 1} name={p.product_name} sub={`${parseInt(p.total_qty || 0)} পিস`} value={`৳${parseInt(p.total_revenue || 0).toLocaleString()}`} />
-                ))}
-              </div>
-            )}
-          </Card>
-
-          <Card title="🏪 শীর্ষ দোকান" action={<button onClick={() => navigate('/admin/reports')} className="text-xs text-primary hover:underline">সব →</button>}>
-            {topShops.length === 0 ? (
-              <p className="text-sm text-gray-400 text-center py-4">এই সময়ে কোনো ক্রয় নেই।</p>
-            ) : (
-              <div className="space-y-2">
-                {topShops.map((s, i) => (
-                  <RankRow key={i} rank={i + 1} name={s.shop_name} sub={`${s.route_name || '—'} · ${s.order_count} অর্ডার`} value={`৳${parseInt(s.total_purchase || 0).toLocaleString()}`} />
-                ))}
-              </div>
-            )}
-          </Card>
+        <p className="text-xs font-bold text-primary dark:text-blue-300 tracking-wide mb-2 px-0.5">৭ · দ্রুত কাজ</p>
+        <div className="grid grid-cols-3 gap-2">
+          {quickActions.map(a => (
+            <button key={a.label} type="button" onClick={() => a.action ? a.action() : navigate(a.path)}
+              className="min-h-[64px] flex flex-col items-center justify-center gap-1 bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 rounded-xl text-gray-700 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-slate-700 transition-colors">
+              <span className="text-lg text-primary dark:text-blue-300">{a.icon}</span>
+              <span className="text-xs font-semibold text-center leading-tight">{a.label}</span>
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Commission Summary + Quick Actions */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-1">
-          <CommissionSummaryCard />
-        </div>
-        <div className="lg:col-span-2">
-          <Card title="দ্রুত কার্যক্রম" className="h-full">
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-              {quickActions.map(action => (
-                <button
-                  key={action.label}
-                  onClick={() => action.action ? action.action() : navigate(action.path)}
-                  className={`flex flex-col items-center gap-2 p-4 rounded-xl ${action.color} hover:opacity-80 transition-opacity`}
-                >
-                  <span className="text-xl">{action.icon}</span>
-                  <span className="text-xs font-semibold text-center">{action.label}</span>
-                </button>
-              ))}
-            </div>
-          </Card>
-        </div>
+      {/* ভাঁজ: ট্রেন্ড ও র‍্যাঙ্কিং */}
+      <Fold title="ট্রেন্ড ও র‍্যাঙ্কিং" hint="বিক্রয় চার্ট, AI ইনসাইট, নোটিশ, শীর্ষ SR/পণ্য/দোকান, কমিশন" open={moreOpen} onToggle={() => setMoreOpen(o => !o)}>
+        <MoreSection range={range} meta={meta} kpi={kpi} nonce={nonce} promo={promo} navigate={navigate} />
+      </Fold>
+
+      {/* ভাঁজ: বিস্তারিত বিশ্লেষণ (আগের কার্ডগুলো) */}
+      <div ref={legacyRef}>
+        <Fold title="বিস্তারিত বিশ্লেষণ" hint="আয়-ব্যয়, ইনভেন্টরি ও রিটার্ন, কাস্টমার চিত্র, SR নজর, ক্রয় পরামর্শ, মৌসুম, টার্গেট প্রয়োগ" open={legacyOpen} onToggle={() => setLegacyOpen(o => !o)}>
+          <div className="space-y-4" key={nonce}>
+            <ActionListCard />
+            <SeatUsage />
+            <TargetPlanCard />
+            <FinanceHealthCard from={rangeDates('month').from} to={rangeDates('month').to} />
+            <InventoryHealthCard from={rangeDates('month').from} to={rangeDates('month').to} />
+            <ReceivablesHealthCard />
+            <PayablesCard />
+            <PurchasePlanCard />
+            <CustomerInsightsCard />
+            <SrPerformanceCard />
+            <SrIntegrityCard />
+            <VisitPlanCard />
+            <SeasonalityCard />
+          </div>
+        </Fold>
       </div>
 
+      {detail && <DetailModal type={detail} from={rangeDates('month').from} to={rangeDates('month').to} onClose={() => setDetail(null)} />}
       <BroadcastEmailModal isOpen={broadcastOpen} onClose={() => setBroadcastOpen(false)} />
     </div>
   )
 }
 
 // ============================================================
-// ছোট লোকাল কম্পোনেন্ট — শুধু এই পেজেই ব্যবহৃত (SeatUsage.jsx-এর
-// ভেতরের SeatCard-এর মতোই প্যাটার্ন — আলাদা shared ফাইল বানানো হয়নি)
+// "ট্রেন্ড ও র‍্যাঙ্কিং" — ভাঁজ খুললে তবেই এই ডেটা ফেচ হয়
 // ============================================================
+function MoreSection({ range, meta, kpi, nonce, promo, navigate }) {
+  const { from, to } = rangeDates(range)
+  const c = chartDates(range)
+  const sales    = useEndpoint('/reports/sales', { group_by: 'day', from: c.from, to: c.to }, nonce)
+  const insights = useEndpoint('/ai/insights', { unread_only: false, limit: 5 }, nonce)
+  const prods    = useEndpoint('/reports/top-products', { limit: 5, from, to }, nonce)
+  const shops    = useEndpoint('/reports/top-shops', { limit: 5, from, to }, nonce)
+  const noticeRs = useEndpoint('/notices/all', null, nonce)
 
-function AttentionCard({ item, onClick }) {
-  const Icon = item.icon
-  const sev = item.severity === 'critical'
-    ? { wrap: 'bg-red-50 border-red-200 hover:bg-red-100', text: 'text-red-700', iconBg: 'bg-red-600' }
-    : { wrap: 'bg-amber-50 border-amber-200 hover:bg-amber-100', text: 'text-amber-700', iconBg: 'bg-amber-500' }
+  const chartData = [...(sales.data?.records || [])].reverse().map(s => ({
+    date: new Date(s.date).toLocaleDateString('bn-BD', { month: 'short', day: 'numeric' }),
+    total: num(s.total_sales),
+  }))
+  const notices = (Array.isArray(noticeRs.data) ? noticeRs.data : [])
+    .filter(n => n.is_active && (!n.expires_at || new Date(n.expires_at) > new Date())).slice(0, 3)
+  const insightList = insights.data?.insights || []
+  const topSR = kpi?.top_workers || []
+  const topProds = Array.isArray(prods.data) ? prods.data : []
+  const topShops = Array.isArray(shops.data) ? shops.data : []
+
+  const attendanceLabel = range === 'today' ? 'আজকের হাজিরা' : range === 'week' ? 'এই সপ্তাহের হাজিরা' : 'এই মাসের হাজিরা (সারসংক্ষেপ)'
+  const seeAll = (path) => <button onClick={() => navigate(path)} className="text-xs text-primary hover:underline min-h-[32px]">সব →</button>
+
   return (
-    <button
-      onClick={onClick}
-      className={`min-w-[250px] flex-shrink-0 rounded-2xl border p-4 flex items-start gap-3 text-left transition-colors ${sev.wrap}`}
-    >
-      <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-white flex-shrink-0 ${sev.iconBg}`}>
-        <Icon size={18} />
+    <div className="space-y-4">
+      {promo && (
+        <KPICard title="এই মাসে প্রমোশন ছাড়" value={fmtMoney(promo.discount_this_month)}
+          subtitle={`${fmtNum(promo.active_count || 0)}টি সক্রিয় অফার · ${fmtNum(promo.redemptions_this_month || 0)}বার ব্যবহৃত`} color="secondary" />
+      )}
+
+      <Card title="বিক্রয় ট্রেন্ড" subtitle={`সাম্প্রতিক ${fmtNum(chartData.length)} দিন`}>
+        {sales.failed ? <Failed /> : <SalesChart data={chartData} />}
+      </Card>
+
+      <Card title={attendanceLabel}>
+        <AttendancePieChart data={{ present: parseInt(kpi?.attendance?.present || 0), late: parseInt(kpi?.attendance?.late || 0), absent: parseInt(kpi?.attendance?.absent || 0) }} />
+      </Card>
+
+      <Card title="AI ইনসাইটস" action={insightList.length > 0 && <button onClick={() => navigate('/admin/ai-insights')} className="text-sm text-primary hover:underline">সব দেখুন →</button>}>
+        {insights.failed ? <Failed /> : insightList.length === 0 ? (
+          <p className="text-sm text-gray-400 text-center py-4">এই মুহূর্তে কোনো নতুন ইনসাইট নেই।</p>
+        ) : (
+          <div className="space-y-3">
+            {insightList.slice(0, 3).map(i => (
+              <div key={i.id} className={`p-4 rounded-xl border-l-4 ${i.severity === 'critical' ? 'bg-red-50 dark:bg-red-900/20 border-red-500' : i.severity === 'warning' ? 'bg-amber-50 dark:bg-amber-900/20 border-amber-500' : 'bg-blue-50 dark:bg-blue-900/20 border-blue-500'}`}>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="font-semibold text-gray-800 dark:text-white text-sm">{i.title}</p>
+                    <p className="text-xs text-gray-600 dark:text-gray-300 mt-1">{i.description}</p>
+                  </div>
+                  <Badge variant={i.severity} />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <Card title="নোটিশ বোর্ড" action={seeAll('/admin/notices')}>
+        {notices.length === 0 ? (
+          <p className="text-sm text-gray-400 text-center py-4">কোনো সক্রিয় নোটিশ নেই।</p>
+        ) : notices.map(n => (
+          <div key={n.id} className="py-2 border-b last:border-0 border-gray-100 dark:border-slate-700">
+            <p className="text-sm font-medium text-gray-700 dark:text-gray-200">{n.title}</p>
+            <p className="text-xs text-gray-400 mt-0.5">{new Date(n.created_at).toLocaleDateString('bn-BD', { day: 'numeric', month: 'short' })}</p>
+          </div>
+        ))}
+      </Card>
+
+      <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 px-0.5">সেরা পারফরমার — {meta.label}</p>
+      <Card title="🏅 শীর্ষ SR" action={seeAll('/admin/reports')}>
+        {topSR.length === 0 ? <p className="text-sm text-gray-400 text-center py-3">এই সময়ে কোনো বিক্রয় নেই।</p> :
+          topSR.map((s, i) => <RankRow key={i} rank={i + 1} name={s.worker_name} sub={`${s.employee_code} · ${fmtNum(s.invoice_count)} Invoice`} value={fmtMoney(s.total_sales)} />)}
+      </Card>
+      <Card title="🏆 শীর্ষ পণ্য" action={seeAll('/admin/reports')}>
+        {prods.failed ? <Failed /> : topProds.length === 0 ? <p className="text-sm text-gray-400 text-center py-3">এই সময়ে কোনো বিক্রয় নেই।</p> :
+          topProds.map((p, i) => <RankRow key={i} rank={i + 1} name={p.product_name} sub={`${fmtNum(p.total_qty)} পিস`} value={fmtMoney(p.total_revenue)} />)}
+      </Card>
+      <Card title="🏪 শীর্ষ দোকান" action={seeAll('/admin/reports')}>
+        {shops.failed ? <Failed /> : topShops.length === 0 ? <p className="text-sm text-gray-400 text-center py-3">এই সময়ে কোনো ক্রয় নেই।</p> :
+          topShops.map((s, i) => <RankRow key={i} rank={i + 1} name={s.shop_name} sub={`${s.route_name || '—'} · ${fmtNum(s.order_count)} অর্ডার`} value={fmtMoney(s.total_purchase)} />)}
+      </Card>
+
+      <CommissionSummaryCard />
+    </div>
+  )
+}
+
+// ============================================================
+// ছোট UI অংশ
+// ============================================================
+function Section({ step, title, right, state, onRetry, hideOnFail = false, children }) {
+  const loadingFirst = state?.loading && !state?.data
+  const failed = state?.failed && !state?.data
+  if (failed && hideOnFail) return null
+  return (
+    <section className="space-y-2">
+      <p className="text-xs font-bold text-primary dark:text-blue-300 tracking-wide px-0.5">{step} · {title}</p>
+      <div className="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-gray-100 dark:border-slate-700 space-y-3">
+        {right && <div className="flex items-center justify-end">{right}</div>}
+        {loadingFirst ? (
+          <div className="space-y-2">{[0, 1].map(i => <div key={i} className="h-16 bg-gray-100 dark:bg-slate-700 rounded-xl animate-pulse" />)}</div>
+        ) : failed ? (
+          <Failed onRetry={onRetry} />
+        ) : children}
       </div>
-      <div className="flex-1 min-w-0">
-        <p className={`text-sm font-semibold ${sev.text}`}>{item.title}</p>
-        {item.sub && <p className="text-xs text-gray-500 mt-0.5">{item.sub}</p>}
-        <p className={`text-xs font-semibold mt-1.5 flex items-center gap-0.5 ${sev.text}`}>
-          {item.cta} <FiChevronRight size={12} />
-        </p>
-      </div>
-    </button>
+    </section>
+  )
+}
+
+function Failed({ onRetry }) {
+  return (
+    <div className="flex items-center justify-between gap-3 text-sm text-gray-500 dark:text-gray-400 py-2">
+      <span className="flex items-center gap-2"><FiAlertTriangle className="text-amber-500" /> ডেটা আনা যায়নি</span>
+      {onRetry && <button type="button" onClick={onRetry} className="min-h-[44px] px-3 text-primary font-semibold">আবার চেষ্টা</button>}
+    </div>
+  )
+}
+
+const TONE = { bad: 'text-red-600 dark:text-red-400', good: 'text-green-600 dark:text-green-400', warn: 'text-amber-700 dark:text-amber-400' }
+
+function Tile({ label, value, sub, tone, trend, trendLabel, invert = false, onClick }) {
+  const good = invert ? trend < 0 : trend > 0
+  const body = (
+    <>
+      <span className="text-xs text-gray-500 dark:text-gray-400 flex items-center justify-between gap-1">
+        <span>{label}</span>{onClick && <FiChevronRight className="flex-shrink-0 text-gray-400" />}
+      </span>
+      <span className={`block text-xl font-bold mt-0.5 ${TONE[tone] || 'text-gray-800 dark:text-white'}`}>{value}</span>
+      {sub && <span className="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">{sub}</span>}
+      {trend ? (
+        <span className={`block text-xs font-medium mt-1 ${good ? 'text-green-600 dark:text-green-400' : 'text-red-500'}`}>
+          {trend > 0 ? '↑' : '↓'} {fmtNum(Math.abs(trend))}% {trendLabel}
+        </span>
+      ) : null}
+    </>
+  )
+  const cls = 'text-left w-full bg-gray-50 dark:bg-slate-700/50 rounded-xl px-3 py-2.5'
+  return onClick
+    ? <button type="button" onClick={onClick} className={`${cls} hover:bg-gray-100 dark:hover:bg-slate-700 transition-colors`}>{body}</button>
+    : <div className={cls}>{body}</div>
+}
+
+function Row({ title, sub, value, tone, badge, badgeTone, onClick }) {
+  const Tag = onClick ? 'button' : 'div'
+  return (
+    <Tag type={onClick ? 'button' : undefined} onClick={onClick}
+      className={`w-full flex items-center gap-3 py-2 text-left border-t first:border-t-0 border-gray-100 dark:border-slate-700 ${onClick ? 'min-h-[48px] hover:bg-gray-50 dark:hover:bg-slate-700/40 rounded-lg' : ''}`}>
+      {badge !== undefined && (
+        <span className={`min-w-[34px] h-[34px] px-1.5 rounded-[10px] flex items-center justify-center text-sm font-bold ${badgeTone === 'bad' ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300' : 'bg-primary/10 text-primary dark:text-blue-300'}`}>{badge}</span>
+      )}
+      <span className="flex-1 min-w-0">
+        <span className="block text-sm font-semibold text-gray-800 dark:text-white">{title}</span>
+        {sub && <span className="block text-xs text-gray-500 dark:text-gray-400">{sub}</span>}
+      </span>
+      {value !== undefined && <span className={`flex-shrink-0 text-sm font-bold ${TONE[tone] || 'text-gray-800 dark:text-white'}`}>{value}</span>}
+      {onClick && value === undefined && <FiChevronRight className="flex-shrink-0 text-gray-400" />}
+    </Tag>
+  )
+}
+
+function Bar({ parts, total = 100, label }) {
+  return (
+    <div className="flex h-2.5 rounded-full overflow-hidden bg-gray-100 dark:bg-slate-700" role="img" aria-label={label}>
+      {parts.map((p, i) => <div key={i} className={p.cls} style={{ width: `${(p.w / total) * 100}%` }} />)}
+    </div>
+  )
+}
+
+function Fold({ title, hint, open, onToggle, children }) {
+  return (
+    <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-slate-700">
+      <button type="button" onClick={onToggle} aria-expanded={open}
+        className="w-full min-h-[56px] flex items-center justify-between gap-3 px-4 py-3 text-left">
+        <span>
+          <span className="block text-sm font-bold text-gray-800 dark:text-white">{title}</span>
+          <span className="block text-xs text-gray-500 dark:text-gray-400">{hint}</span>
+        </span>
+        <FiChevronDown className={`flex-shrink-0 text-gray-500 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && <div className="px-3 pb-3">{children}</div>}
+    </div>
   )
 }
 
 function RankRow({ rank, name, sub, value }) {
   return (
-    <div className="flex items-center gap-3">
-      <span className="w-6 h-6 rounded-full bg-primary/10 text-primary text-xs font-bold flex items-center justify-center flex-shrink-0">{rank}</span>
+    <div className="flex items-center gap-3 py-1.5">
+      <span className="w-6 h-6 rounded-full bg-primary/10 text-primary dark:text-blue-300 text-xs font-bold flex items-center justify-center flex-shrink-0">{fmtNum(rank)}</span>
       <div className="flex-1 min-w-0">
-        <p className="text-sm font-semibold text-gray-800 truncate">{name}</p>
+        <p className="text-sm font-semibold text-gray-800 dark:text-white truncate">{name}</p>
         <p className="text-xs text-gray-400">{sub}</p>
       </div>
-      <span className="text-sm font-bold text-secondary flex-shrink-0">{value}</span>
+      <span className="text-sm font-bold text-secondary dark:text-emerald-400 flex-shrink-0">{value}</span>
     </div>
   )
 }
