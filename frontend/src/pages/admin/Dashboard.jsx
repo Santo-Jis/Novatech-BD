@@ -46,7 +46,10 @@ import {
 // ============================================================
 
 // ---------- তারিখ হেল্পার ----------
-const toISO = (d) => d.toISOString().split('T')[0]
+// ⚠️ toISOString() UTC দেয় — ঢাকায় (UTC+6) রাত ১২টা–ভোর ৬টায় তারিখ এক দিন পিছিয়ে যেত
+// (যেমন মাসের ১ তারিখ → আগের মাসের ৩০)। তাই ডিভাইসের স্থানীয় তারিখ নেওয়া হয়।
+const pad2 = (n) => String(n).padStart(2, '0')
+const toISO = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
 
 function rangeDates(range) {
   const t = new Date()
@@ -148,8 +151,9 @@ export default function AdminDashboard() {
   const srInt    = useEndpoint('/reports/sr-integrity', null, nonce)
   const visit    = useEndpoint('/reports/visit-plan', null, nonce)
   const cashBal  = useEndpoint('/admin/cash-balance', null, nonce)
+  const wallet   = useEndpoint('/admin/wallet', { page: 1, limit: 1 }, nonce)
 
-  const refreshing = [stats, prevStat, seatsRes, promoRes, recv, pay, inv, plan, target, cust, srPerf, srInt, visit, cashBal].some(x => x.loading)
+  const refreshing = [stats, prevStat, seatsRes, promoRes, recv, pay, inv, plan, target, cust, srPerf, srInt, visit, cashBal, wallet].some(x => x.loading)
   const refresh = () => { if (!refreshing) setNonce(n => n + 1) }
 
   const openLegacy = () => {
@@ -194,7 +198,21 @@ export default function AdminDashboard() {
   const pt  = pay.data?.totals
   const promo = promoRes.data
 
+  const walletBal = wallet.data ? Number(wallet.data.balance_paisa || 0) / 100 : null
+  const cashBalance = cashBal.data ? num(cashBal.data.balance) : null
+  const pendingReturnsValue = num(pending.pending_returns_value)
+
   const urgent = [
+    wallet.data?.low_balance && {
+      key: 'wallet', sev: walletBal <= 0 ? 'critical' : 'warning', badge: fmtMoney(walletBal),
+      title: walletBal <= 0 ? 'SMS/Email ওয়ালেট শেষ — SMS/OTP বন্ধ' : 'SMS/Email ওয়ালেটে ব্যালেন্স কম',
+      sub: 'শেষ হলে SMS/OTP যাবে না · রিচার্জ করুন', path: '/admin/billing',
+    },
+    cashBalance !== null && cashBalance < 0 && {
+      key: 'cashneg', sev: 'critical', badge: '!',
+      title: `ক্যাশ ব্যালেন্স ঋণাত্মক: −${fmtMoney(Math.abs(cashBalance))}`,
+      sub: 'খরচ বা আদায়ের এন্ট্রি মিলিয়ে দেখুন', path: '/admin/company-expenses',
+    },
     outOfStock > 0 && {
       key: 'oos', sev: 'critical', badge: fmtNum(outOfStock),
       title: `${fmtNum(outOfStock)}টি পণ্যের স্টক নেই`, sub: 'নতুন অর্ডার দিন', modal: 'stock_out',
@@ -224,7 +242,8 @@ export default function AdminDashboard() {
     },
     pendingReturns > 0 && {
       key: 'returns', sev: 'warning', badge: fmtNum(pendingReturns),
-      title: `${fmtNum(pendingReturns)}টি রিটার্ন রিকোয়েস্ট`, sub: 'পর্যালোচনার অপেক্ষায়', path: '/admin/portal-returns',
+      title: `${fmtNum(pendingReturns)}টি রিটার্ন রিকোয়েস্ট`,
+      sub: `পর্যালোচনার অপেক্ষায়${pendingReturnsValue > 0 ? ` · মোট ${fmtMoney(pendingReturnsValue)}` : ''}`, path: '/admin/portal-returns',
     },
     promo?.pending_approval_count > 0 && {
       key: 'promo', sev: 'warning', badge: fmtNum(promo.pending_approval_count),
@@ -373,9 +392,9 @@ export default function AdminDashboard() {
       >
         <div className="grid grid-cols-2 gap-2">
           <Tile label={`${range === 'today' ? 'আজ' : range === 'week' ? 'সপ্তাহের' : 'মাসের'} বিক্রি`} value={fmtMoney(curSales)}
-            sub={`নগদ ${fmtMoney(cashSales)} · বাকি ${fmtMoney(creditSales)}`} trend={salesTrend} trendLabel={meta.trendLabel} />
-          <Tile label="নীট আয় (বিক্রি − খরচ)" value={fmtMoney(curNet)} tone={curNet < 0 ? 'bad' : 'good'}
-            sub={`খরচ ${fmtMoney(curExpense)} বাদে`} trend={netTrend} trendLabel={meta.trendLabel} />
+            sub={`${fmtNum(parseInt(kpi?.sales?.invoice_count || 0))}টি ইনভয়েস · নগদ ${fmtMoney(cashSales)} · বাকি ${fmtMoney(creditSales)}`} trend={salesTrend} trendLabel={meta.trendLabel} />
+          <Tile label="বিক্রি − খরচ" value={fmtMoney(curNet)} tone={curNet < 0 ? 'bad' : 'good'}
+            sub={`খরচ ${fmtMoney(curExpense)} বাদে · পণ্যের ক্রয়মূল্য ধরা হয়নি`} trend={netTrend} trendLabel={meta.trendLabel} />
           <Tile label="মোট বকেয়া (আমি পাবো)" value={fmtMoney(curDues)} tone="warn"
             sub={`${fmtNum(kpi?.customers?.customers_with_dues || 0)}টি দোকান`} trend={duesTrend} trendLabel={meta.trendLabel} invert />
           <Tile label="সাপ্লায়ারকে দেনা" value={pay.data && !pay.data.restricted ? fmtMoney(pt?.total) : '—'} tone="bad"

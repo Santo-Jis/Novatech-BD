@@ -512,7 +512,8 @@ const getAuditLogs = async (req, res) => {
 const getSystemStats = async (req, res) => {
     try {
         // ── তারিখ নির্ধারণ ──────────────────────────────────────────────
-        const from     = req.query.from || new Date().toISOString().split('T')[0];
+        // ঢাকা সময়ের আজকের তারিখ (UTC নয়) — ভোর ৬টার আগে UTC তারিখ আগের দিন দেখাতো
+        const from     = req.query.from || new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
         const to       = req.query.to   || from;
         const tenantId = req.tenantId;
 
@@ -585,7 +586,8 @@ const getSystemStats = async (req, res) => {
                         JOIN users u ON u.id = ea.user_id
                         WHERE ea.status = 'pending' AND u.tenant_id = $1)                                   AS pending_edits,
                     (SELECT COUNT(*) FROM users              WHERE status = 'pending' AND tenant_id = $1)  AS pending_employees,
-                    (SELECT COUNT(*) FROM customer_return_requests WHERE status = 'pending' AND tenant_id = $1) AS pending_returns
+                    (SELECT COUNT(*) FROM customer_return_requests WHERE status = 'pending' AND tenant_id = $1) AS pending_returns,
+                    (SELECT COALESCE(SUM(total_return_value), 0) FROM customer_return_requests WHERE status = 'pending' AND tenant_id = $1) AS pending_returns_value
             `, [tenantId]),
 
             // ── হাজিরা (নির্বাচিত দিনের) ────────────────────────────────
