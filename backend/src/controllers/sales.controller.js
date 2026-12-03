@@ -249,7 +249,7 @@ const createSale = async (req, res) => {
         ])];
 
         const prodResult = await query(
-            'SELECT id, name, price, vat, tax FROM products WHERE id = ANY($1::uuid[])',
+            'SELECT id, name, price, vat, tax, discount, discount_type FROM products WHERE id = ANY($1::uuid[])',
             [allProductIds]
         );
         const productMap = Object.fromEntries(prodResult.rows.map(p => [p.id, p]));
@@ -265,7 +265,8 @@ const createSale = async (req, res) => {
             productIds: items.map(i => i.product_id)
         });
         for (const pid of Object.keys(resolvedPrices)) {
-            if (productMap[pid]) productMap[pid] = { ...productMap[pid], price: resolvedPrices[pid] };
+            // প্রাইস-লিস্টের দাম স্পষ্ট নির্ধারিত দাম — তার উপর পণ্যের ছাড় আবার বসবে না
+            if (productMap[pid]) productMap[pid] = { ...productMap[pid], price: resolvedPrices[pid], discount: 0 };
         }
 
         // মোট হিসাব
@@ -277,7 +278,7 @@ const createSale = async (req, res) => {
             const product = productMap[item.product_id];
             if (!product) continue;
 
-            const { unitPrice, vatRate, taxRate,
+            const { unitPrice, listPrice, discountAmount, vatRate, taxRate,
                     vatAmount, taxAmount, finalPrice, subtotal } =
                 calcFromProduct(product, item.qty);
             totalAmount += subtotal;
@@ -286,7 +287,9 @@ const createSale = async (req, res) => {
                 product_id:   item.product_id,
                 product_name: product.name,
                 qty:          item.qty,
-                price:        unitPrice,
+                price:        unitPrice,          // ছাড়ের পরের (VAT-এর আগের) একক দাম
+                list_price:   listPrice,          // ছাড়ের আগের দাম
+                discount_per_unit: discountAmount, // প্রতি ইউনিটে ছাড়
                 vat_rate:     vatRate,
                 tax_rate:     taxRate,
                 vat_amount:   vatAmount,
@@ -2239,7 +2242,7 @@ const uploadReceipt = async (req, res) => {
             });
         }
 
-        const workerId  = req.user.id;
+        const workerId  = req.us
         const timestamp = Date.now();
 
         const url = await uploadToCloudinary(
