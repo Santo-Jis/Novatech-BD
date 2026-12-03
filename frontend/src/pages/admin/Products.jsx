@@ -135,22 +135,32 @@ const EMPTY_FORM = {
 }
 
 // ─── মার্জিন সারাংশ (শুধু admin/manager cost_price দেখতে পাবে) ──
-function MarginSummary({ price, costPrice }) {
+function MarginSummary({ price, costPrice, discount = 0, discountType = 'flat' }) {
   const p = parseFloat(price)     || 0
   const c = parseFloat(costPrice) || 0
   if (!p || !c) return null
 
-  const margin    = p - c
-  const marginPct = (margin / p) * 100
+  // ছাড় বাদ দিয়ে আসল বিক্রয়মূল্য ধরে লাভ হিসাব (VAT/Tax সরকারের টাকা, লাভে ধরা হয় না)
+  const d         = parseFloat(discount) || 0
+  const discAmt   = discountType === 'percent' ? (p * d) / 100 : d
+  const sellPrice = Math.max(0, p - discAmt)
+
+  const margin    = sellPrice - c
+  const marginPct = sellPrice > 0 ? (margin / sellPrice) * 100 : 0
 
   return (
     <div className="p-3 bg-purple-50 dark:bg-purple-900/20 rounded-xl text-xs space-y-1 border border-purple-100 dark:border-purple-800">
       <p className="font-semibold text-purple-700 dark:text-purple-300 text-sm mb-1">মার্জিন সারাংশ (শুধু আপনি দেখছেন)</p>
+      {discAmt > 0 && (
+        <div className="flex justify-between text-gray-600 dark:text-gray-300">
+          <span>ছাড়ের পর বিক্রয়মূল্য</span><span>৳{sellPrice.toLocaleString('en', { maximumFractionDigits: 2 })}</span>
+        </div>
+      )}
       <div className="flex justify-between text-gray-600 dark:text-gray-300">
         <span>ক্রয়মূল্য</span><span>৳{c.toLocaleString()}</span>
       </div>
       <div className="flex justify-between font-bold text-gray-800 dark:text-gray-100 pt-1 border-t border-purple-200 dark:border-purple-700">
-        <span>লাভ / ইউনিট</span>
+        <span>লাভ / ইউনিট{discAmt > 0 ? ' (ছাড়ের পর)' : ''}</span>
         <span className={margin >= 0 ? 'text-green-600' : 'text-red-600'}>
           ৳{margin.toLocaleString('en', { maximumFractionDigits: 2 })} ({marginPct.toFixed(1)}%)
         </span>
@@ -680,7 +690,7 @@ export default function AdminProducts() {
                 onChange={e => setField('cost_price', e.target.value)}
                 hint="এটা শুধু Admin/Manager দেখতে পাবে — worker বা customer দেখবে না"
               />
-              <MarginSummary price={form.price} costPrice={form.cost_price} />
+              <MarginSummary price={form.price} costPrice={form.cost_price} discount={form.discount} discountType={form.discount_type} />
             </div>
 
             {/* Discount */}
@@ -917,7 +927,7 @@ export default function AdminProducts() {
             />
 
             {/* মার্জিন সারাংশ */}
-            <MarginSummary price={selected.price} costPrice={selected.cost_price} />
+            <MarginSummary price={selected.price} costPrice={selected.cost_price} discount={selected.discount} discountType={selected.discount_type} />
 
             {/* সাপ্লায়ার তুলনা */}
             <div className="pt-1">
