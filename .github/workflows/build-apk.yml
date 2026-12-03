@@ -88,12 +88,9 @@ jobs:
       - name: Install all frontend dependencies
         working-directory: frontend
         run: |
+          # version package.json থেকেই আসবে — এখানে আলাদা করে @capacitor/* install করবে না,
+          # করলে নতুন major (যেমন CLI 9) ঢুকে build ভেঙে যায়।
           npm install
-          npm install --legacy-peer-deps \
-            @capacitor/core \
-            @capacitor/cli \
-            @capacitor/android \
-            @capacitor/push-notifications
 
       # ── index.html Patch (দুই build-এ shared — একবারই করতে হবে)
       - name: Patch index.html for Android (Google Fonts non-blocking)
