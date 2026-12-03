@@ -335,9 +335,12 @@ export default function SalesForm() {
       // Online হলে fresh data নাও + cache আপডেট করো
       if (navigator.onLine) {
         try {
+          // কাস্টমার/পণ্য আলাদাভাবে আনা হয় — একটা ব্যর্থ হলেও অন্যটার নতুন ডেটা বসবে
+          // (আগে যেকোনো একটা ব্যর্থ হলে পুরো ব্লক বাদ যেত, ফলে পুরনো ক্যাশের দাম —
+          // যেমন ছাড় ছাড়া ২২০ — আটকে থাকত)
           const [custRes, prodRes, stockRes] = await Promise.all([
-            api.get(`/customers/${customerId}`),
-            api.get('/products?is_active=true'),
+            api.get(`/customers/${customerId}`).catch(() => null),
+            api.get('/products?is_active=true').catch(() => null),
             // স্টক আনতে ব্যর্থ হলে বাকি লোড যেন না আটকায় — তাই আলাদা catch
             api.get('/ledger/stock').catch(() => null),
           ])
@@ -351,11 +354,15 @@ export default function SalesForm() {
             setStockKnown(true)
             saveCache('sr_stock', map)
           }
-          setCustomer(custRes.data.data)
-          setProducts(prodRes.data.data)
-          saveCache(`customer_${customerId}`, custRes.data.data)
-          saveCache('products_active', prodRes.data.data)
-          saveCache('products_catalog', prodRes.data.data)
+          if (custRes?.data?.data) {
+            setCustomer(custRes.data.data)
+            saveCache(`customer_${customerId}`, custRes.data.data)
+          }
+          if (prodRes?.data?.data) {
+            setProducts(prodRes.data.data)
+            saveCache('products_active', prodRes.data.data)
+            saveCache('products_catalog', prodRes.data.data)
+          }
           // অফলাইন প্রমোশন হিসাবের জন্য snapshot ক্যাশ করো
           fetchAndCachePromoSnapshot(customerId).then(snap => { if (snap) setPromoSnapshot(snap) })
         } catch { /* cache দিয়েই চলবে */ }
@@ -1381,7 +1388,8 @@ export default function SalesForm() {
             boxRef={stockAlertRef}
           />
 
-          <div className="flex gap-3">
+          {/* সবসময় নিচে দেখা যাবে (স্ক্রল করতে হবে না) — বটম নেভের ঠিক উপরে আটকে থাকে */}
+          <div className="sticky bottom-[4.25rem] z-30 -mx-4 px-4 py-3 bg-white/95 backdrop-blur border-t border-gray-100 flex gap-3">
             <button onClick={() => setStep('replacement')} className="flex-1 py-3 border border-gray-200 rounded-2xl text-gray-600 font-semibold">← পিছনে</button>
             <button onClick={submit} disabled={submitting}
               className={`flex-1 py-3 rounded-2xl font-bold disabled:opacity-60 flex items-center justify-center gap-2 text-white ${navigator.onLine ? 'bg-secondary' : 'bg-amber-500'}`}>
