@@ -48,7 +48,7 @@ export default function DeliveryAssign() {
       const params = new URLSearchParams()
       if (statusFilter) params.set('status', statusFilter)
       const res = await api.get(`/deliveries?${params.toString()}`)
-      setDeliveries(res.data.data)
+      setDeliveries(Array.isArray(res.data.data) ? res.data.data : [])
     } catch {
       toast.error('ডেলিভারি তালিকা আনতে সমস্যা হয়েছে।')
     } finally {
@@ -60,12 +60,14 @@ export default function DeliveryAssign() {
     try {
       const [custRes, workerRes, prodRes] = await Promise.all([
         api.get('/customers'),
-        api.get('/employees?role=worker&status=active'),
+        api.get('/employees?role=worker&status=active&limit=100'),
         api.get('/products?is_active=true'),
       ])
-      setCustomers(custRes.data.data)
-      setWorkers(workerRes.data.data)
-      setProducts(prodRes.data.data)
+      // /employees paginated object ফেরত দেয় ({ employees, total, ... }), বাকিগুলো সরাসরি array
+      const toArray = (d) => Array.isArray(d) ? d : (d?.employees || [])
+      setCustomers(toArray(custRes.data.data))
+      setWorkers(toArray(workerRes.data.data))
+      setProducts(toArray(prodRes.data.data))
     } catch {
       // ফর্মের ড্রপডাউন খালি থাকবে, কিন্তু পেজ ভাঙবে না — PurchaseOrders.jsx-এর
       // একই defensive প্যাটার্ন অনুসরণ করা হলো
