@@ -29,7 +29,7 @@ function calcFinalPrice(p) {
 
 // ─── একটি পণ্য কার্ড ──────────────────────────────────────
 // ডিজাইন: বড় (৪৪px) + / − বাটন, বাছাই করা পণ্য নীল বর্ডারে আলাদা, মোট টাকা সাথেই দেখায়।
-function ProductCard({ p, qty, onUpdate, onSetQty }) {
+function ProductCard({ p, qty, inHand, onUpdate, onSetQty }) {
   const [expanded, setExpanded] = useState(false)
   const breakdown    = getPriceBreakdown(p)
   const finalPrice   = breakdown.final
@@ -81,6 +81,12 @@ function ProductCard({ p, qty, onUpdate, onSetQty }) {
               <span className="text-[11px] bg-red-100 text-red-800 px-1.5 py-0.5 rounded-full">Tax {p.tax}%</span>
             )}
           </div>
+          {/* ✅ SR-এর হাতে এখন কতটি আছে — অর্ডারের আগে দেখে নেওয়ার জন্য */}
+          {inHand !== null && (
+            <p className={`text-sm font-semibold mt-0.5 ${inHand > 0 ? 'text-emerald-700' : 'text-gray-400'}`}>
+              {inHand > 0 ? `আপনার হাতে আছে: ${inHand} ${p.unit || 'pcs'}` : 'আপনার হাতে নেই'}
+            </p>
+          )}
           {selected && (
             <p className="text-sm font-semibold text-primary mt-0.5">মোট ৳{money(qty * finalPrice)}</p>
           )}
@@ -192,6 +198,7 @@ export default function OrderForm() {
   const [products,   setProducts]   = useState([])
   const productFilter = useProductFilter(products)   // ক্যাটাগরি / কোম্পানি / সার্চ ফিল্টার
   const [quantities, setQuantities] = useState({})
+  const [stockMap,   setStockMap]   = useState(null)   // { product_id: in_hand_qty } — null = এখনো জানা নেই
   const [loading,    setLoading]    = useState(true)
   const [submitting, setSubmitting] = useState(false)
 
@@ -199,7 +206,26 @@ export default function OrderForm() {
   // (এটা ছাড়া অফলাইনে Order পেজ খুললে পণ্য তালিকা খালি থাকতো, queue করার মতো কিছুই বাছাই করা যেত না)
   useEffect(() => {
     loadProducts()
+    loadMyStock()
   }, [])
+
+  // SR-এর নিজের হাতের স্টক (sr_stock_ledger) — না পেলে চুপচাপ বাদ, অর্ডার আটকাবে না
+  const loadMyStock = async () => {
+    try {
+      if (!navigator.onLine) {
+        const cached = await getCache('my_stock_in_hand')
+        if (cached?.isToday) setStockMap(cached.data)
+        return
+      }
+      const res  = await api.get('/ledger/stock')
+      const map  = {}
+      for (const it of (res.data?.items || [])) map[String(it.product_id)] = Number(it.in_hand_qty) || 0
+      setStockMap(map)
+      saveCache('my_stock_in_hand', map)
+    } catch {
+      setStockMap(null)
+    }
+  }
 
   const loadProducts = async () => {
     if (!navigator.onLine) {
@@ -329,6 +355,7 @@ export default function OrderForm() {
             key={p.id}
             p={p}
             qty={quantities[p.id] || 0}
+            inHand={stockMap ? (stockMap[String(p.id)] || 0) : null}
             onUpdate={updateQty}
             onSetQty={setQty}
           />
