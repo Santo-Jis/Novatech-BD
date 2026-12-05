@@ -21,6 +21,7 @@ export default function PurchasePlanCard() {
   const [open, setOpen] = useState(false)
   const [lead, setLead] = useState(null)
   const [buffer, setBuffer] = useState(null)
+  const [noSales, setNoSales] = useState(null)
   const [busy, setBusy] = useState(false)
   const { data, loading, failed } = useHealth('/reports/purchase-plan', { _r: rev })
 
@@ -28,13 +29,15 @@ export default function PurchasePlanCard() {
   if (failed || !data || data.restricted) return null
 
   const { window: w, settings: cfg, rows = [], summary: s } = data
-  const leadV = lead ?? cfg.lead, bufV = buffer ?? cfg.buffer
+  const fromPolicy = cfg.cover_source === 'policy'
+  const noSalesV = noSales ?? !!cfg.include_no_sales
+  const leadV = lead ?? (cfg.stored_lead ?? cfg.lead), bufV = buffer ?? (cfg.stored_buffer ?? cfg.buffer)
 
   const save = async () => {
     setBusy(true)
     try {
-      await api.post('/reports/purchase-plan/settings', { lead_days: Number(leadV), buffer_days: Number(bufV) })
-      toast.success('সেভ হয়েছে'); setLead(null); setBuffer(null); setRev(v => v + 1)
+      await api.post('/reports/purchase-plan/settings', { lead_days: Number(leadV), buffer_days: Number(bufV), include_no_sales: noSalesV })
+      toast.success('সেভ হয়েছে'); setLead(null); setBuffer(null); setNoSales(null); setRev(v => v + 1)
     } catch (e) { toast.error(e.response?.data?.message || 'সেভ করা যায়নি') } finally { setBusy(false) }
   }
 
@@ -79,13 +82,22 @@ export default function PurchasePlanCard() {
             </div>
           )}
 
+          <label className="flex items-start gap-2 text-[11px] text-gray-500 dark:text-gray-400">
+            <input type="checkbox" className="mt-0.5" checked={noSalesV} disabled={user?.role !== 'admin'} onChange={e => setNoSales(e.target.checked)} />
+            <span>বিক্রি নেই এমন পণ্যও রাখুন (গত ৬০ দিনে বিক্রি ০, কিন্তু হাতে লেখা সীমার নিচে)। বন্ধ থাকলে শুধু যা বিক্রি হচ্ছে সেটাই কেনার তালিকায় আসে ও খরচ আসল চাহিদার কাছাকাছি দেখায়।</span>
+          </label>
+          {fromPolicy && (
+            <p className="text-[11px] text-primary font-semibold">
+              লক্ষ্য = গড় বিক্রি × {cfg.cover_days} দিন — "ইনভেন্টরি ও রিটার্ন" কার্ডের পুনঃঅর্ডার নীতি (অটো) অনুযায়ী; সীমাও একই N দিন থেকে আসে।
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-2 text-[11px] text-gray-500 dark:text-gray-400">
-            সাপ্লাইয়ারের ডেলিভারি
+            {fromPolicy ? 'ম্যানুয়াল মোডের জন্য সংরক্ষিত: ' : ''}সাপ্লাইয়ারের ডেলিভারি
             <input type="number" min="1" max="120" value={leadV} disabled={user?.role !== 'admin'} onChange={e => setLead(e.target.value)}
                    className="w-14 px-2 py-1 rounded-lg border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-700 text-gray-800 dark:text-white" /> দিন, নিরাপত্তা
             <input type="number" min="0" max="120" value={bufV} disabled={user?.role !== 'admin'} onChange={e => setBuffer(e.target.value)}
                    className="w-14 px-2 py-1 rounded-lg border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-700 text-gray-800 dark:text-white" /> দিন
-            {user?.role === 'admin' && (lead !== null || buffer !== null) && (
+            {user?.role === 'admin' && (lead !== null || buffer !== null || noSales !== null) && (
               <button type="button" disabled={busy} onClick={save} className="font-semibold px-3 py-1 rounded-lg bg-primary text-white disabled:opacity-50">সেভ</button>
             )}
           </div>

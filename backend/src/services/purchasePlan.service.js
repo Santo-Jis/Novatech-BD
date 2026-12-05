@@ -9,7 +9,7 @@
 //   কেনা দরকার      = লক্ষ্য − (হাতে আছে + পথে আছে)         (ওপরে রাউন্ড, ০ হলে তালিকায় নেই)
 //   জরুরিতা         = স্টক শেষ > ডেলিভারি দিনের আগেই শেষ হবে > নিরাপত্তা-সীমার মধ্যে
 // বিক্রি নেই এমন পণ্য কেনার তালিকায় আসে না (আটকে থাকা স্টক আলাদা কার্ডে)।
-// ব্যতিক্রম: বিক্রি নেই কিন্তু পুনঃঅর্ডার সীমা সেট করা ও স্টক সীমার নিচে → "সীমার নিচে" হিসেবে সবার শেষে।
+// ব্যতিক্রম (ঐচ্ছিক, ডিফল্ট বন্ধ — purchase_include_no_sales): বিক্রি নেই কিন্তু পুনঃঅর্ডার সীমা সেট করা ও স্টক সীমার নিচে → "সীমার নিচে" হিসেবে সবার শেষে।
 // মৌসুম-গুণক (seasonality.service.js): পুরো বছরের ডেটা জমলে আগামী মাসের চাহিদা অনুযায়ী লক্ষ্য বাড়ে/কমে; আগে ১.০।
 // ডেলিভারি/নিরাপত্তা দিন system_settings (purchase_lead_days / purchase_buffer_days), ডিফল্ট ৭ ও ৭।
 // ============================================================
@@ -17,6 +17,7 @@
 const { query } = require('../config/db');
 const { analysisWindow, getDataStart } = require('./planning.service');
 const { getSeasonFactors } = require('./seasonality.service');
+const { getReorderPolicy } = require('./reorderPolicy.service');
 
 const num = (v) => parseFloat(v || 0) || 0;
 const round2 = (v) => Math.round(v * 100) / 100;
@@ -27,7 +28,7 @@ const URGENCY_LABEL = { out: 'স্টক শেষ', urgent: 'জরুরি'
 
 // ── PURE ──
 // seasonFactors: { map: Map(pid→গুণক), defaultFactor } (ধাপ ৪); না দিলে seasonFactor (সংখ্যা, ডিফল্ট ১)
-const planPurchase = ({ products, sold, srHand, onOrder, windowDays, lead, buffer, seasonFactor = 1, seasonFactors = null }) => {
+const planPurchase = ({ products, sold, srHand, onOrder, windowDays, lead, buffer, seasonFactor = 1, seasonFactors = null, includeNoSales = false }) => {
     const rows = [];
     for (const p of products) {
         const sf = seasonFactors ? (seasonFactors.map.has(p.id) ? seasonFactors.map.get(p.id) : seasonFactors.defaultFactor) : seasonFactor;
@@ -42,7 +43,7 @@ const planPurchase = ({ products, sold, srHand, onOrder, windowDays, lead, buffe
             need = Math.ceil(Math.max(velocity * (lead + buffer) * sf - supply, 0));
             if (need <= 0) continue;
             urgency = onhand <= 0 ? 'out' : cover < lead ? 'urgent' : 'soon';
-        } else if (num(p.reorder_point) > 0 && warehouse <= num(p.reorder_point)) {
+        } else if (includeNoSales && num(p.reorder_point) > 0 && warehouse <= num(p.reorder_point)) {   // বিক্রি-নেই পণ্য: Admin চালু করলেই (ডিফল্ট বন্ধ)
             need = Math.ceil(Math.max(num(p.reorder_point) * 2 - supply, 0));
             if (need <= 0) continue;
             urgency = 'reorder';
@@ -71,16 +72,22 @@ const summarize = (rows) => ({
 
 // ── DB ──
 const getSettings = async (tenant) => {
-    const r = await query(`SELECT key, value FROM system_settings WHERE tenant_id = $1 AND key IN ('purchase_lead_days','purchase_buffer_days')`, [tenant]);
+    const r = await query(`SELECT key, value FROM system_settings WHERE tenant_id = $1 AND key IN ('purchase_lead_days','purchase_buffer_days','purchase_include_no_sales')`, [tenant]);
     const m = {}; r.rows.forEach(x => { m[x.key] = parseInt(x.value, 10); });
     const ok = (v, d, lo, hi) => (Number.isFinite(v) && v >= lo && v <= hi ? v : d);
-    return { lead: ok(m.purchase_lead_days, DEFAULTS.lead, 1, 120), buffer: ok(m.purchase_buffer_days, DEFAULTS.buffer, 0, 120) };
+    return { lead: ok(m.purchase_lead_days, DEFAULTS.lead, 1, 120), buffer: ok(m.purchase_buffer_days, DEFAULTS.buffer, 0, 120), include_no_sales: String(r.rows.find(x => x.key === 'purchase_include_no_sales')?.value) === '1' };
 };
 
 const getPurchasePlan = async (req) => {
     const tenant = req.tenantId, today = todayBD();
     if (req.teamFilter) return { restricted: true };
-    const [dataStart, cfg] = await Promise.all([getDataStart(tenant), getSettings(tenant)]);
+    const [dataStart, cfg0, policy] = await Promise.all([getDataStart(tenant), getSettings(tenant), getReorderPolicy(tenant)]);
+    // একটাই "N দিন": পুনঃঅর্ডার নীতি 'অটো' হলে কেনার লক্ষ্যও সেই N দিনের স্টক; নইলে আগের মতো ডেলিভারি + নিরাপত্তা।
+    // জরুরিতার ভিত্তি (ডেলিভারি দিন) কভারের বেশি হতে পারে না।
+    const auto = policy.mode === 'auto';
+    const cover = auto ? policy.cover_days : cfg0.lead + cfg0.buffer;
+    const lead = Math.min(cfg0.lead, cover);
+    const cfg = { ...cfg0, lead, buffer: cover - lead, cover_days: cover, cover_source: auto ? 'policy' : 'delivery', stored_lead: cfg0.lead, stored_buffer: cfg0.buffer };
     const win = analysisWindow({ today, dataStart });
     if (!win.ready) return { window: win, settings: cfg, rows: [], summary: summarize([]) };
 
@@ -98,7 +105,7 @@ const getPurchasePlan = async (req) => {
     ]);
     const toMap = (r) => new Map(r.rows.map(x => [x.pid, num(x.q)]));
     const seasonFactors = await getSeasonFactors(tenant, { today, coverDays: cfg.lead + cfg.buffer, windowFrom: win.from, windowTo: win.to });
-    const rows = planPurchase({ products: prods.rows, sold: toMap(soldR), srHand: toMap(srR), onOrder: toMap(poR), windowDays: win.window_days, lead: cfg.lead, buffer: cfg.buffer, seasonFactors: seasonFactors.active ? seasonFactors : null });
+    const rows = planPurchase({ products: prods.rows, sold: toMap(soldR), srHand: toMap(srR), onOrder: toMap(poR), windowDays: win.window_days, lead: cfg.lead, buffer: cfg.buffer, seasonFactors: seasonFactors.active ? seasonFactors : null, includeNoSales: cfg.include_no_sales });
     return { window: win, settings: cfg, rows, summary: { ...summarize(rows), season_active: seasonFactors.active } };
 };
 
@@ -106,12 +113,13 @@ const getPurchasePlan = async (req) => {
 const savePurchaseSettings = async (req) => {
     const lead = parseInt(req.body && req.body.lead_days, 10), buffer = parseInt(req.body && req.body.buffer_days, 10);
     if (!Number.isInteger(lead) || lead < 1 || lead > 120 || !Number.isInteger(buffer) || buffer < 0 || buffer > 120) { const e = new Error('invalid'); e.status = 400; throw e; }
-    for (const [k, v] of [['purchase_lead_days', lead], ['purchase_buffer_days', buffer]]) {
+    const includeNoSales = !!(req.body && (req.body.include_no_sales === true || req.body.include_no_sales === '1' || req.body.include_no_sales === 1));
+    for (const [k, v] of [['purchase_lead_days', lead], ['purchase_buffer_days', buffer], ['purchase_include_no_sales', includeNoSales ? 1 : 0]]) {
         await query(`INSERT INTO system_settings (key, value, updated_by, updated_at, tenant_id) VALUES ($1, $2, $3, NOW(), $4)
                      ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
             [k, String(v), req.user && req.user.id, req.tenantId]);
     }
-    return { lead, buffer };
+    return { lead, buffer, include_no_sales: includeNoSales };
 };
 
 module.exports = { getPurchasePlan, savePurchaseSettings, planPurchase, summarize, URGENCY_LABEL, DEFAULTS };
