@@ -87,7 +87,7 @@ const getPurchasePlan = async (req) => {
     const auto = policy.mode === 'auto';
     const cover = auto ? policy.cover_days : cfg0.lead + cfg0.buffer;
     const lead = Math.min(cfg0.lead, cover);
-    const cfg = { ...cfg0, lead, buffer: cover - lead, cover_days: cover, cover_source: auto ? 'policy' : 'delivery', stored_lead: cfg0.lead, stored_buffer: cfg0.buffer };
+    const cfg = { ...cfg0, lead, buffer: cover - lead, cover_days: cover, reorder_mode: policy.mode, cover_source: auto ? 'policy' : 'delivery', stored_lead: cfg0.lead, stored_buffer: cfg0.buffer };
     const win = analysisWindow({ today, dataStart });
     if (!win.ready) return { window: win, settings: cfg, rows: [], summary: summarize([]) };
 

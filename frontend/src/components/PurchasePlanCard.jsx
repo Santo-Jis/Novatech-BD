@@ -33,6 +33,15 @@ export default function PurchasePlanCard() {
   const noSalesV = noSales ?? !!cfg.include_no_sales
   const leadV = lead ?? (cfg.stored_lead ?? cfg.lead), bufV = buffer ?? (cfg.stored_buffer ?? cfg.buffer)
 
+  // ম্যানুয়াল মোডে সীমা (হাতে লেখা) ও কেনার পরিমাণ (বিক্রির গতি × দিন) আলাদা ভিত্তিতে চলে — এক ট্যাপে অটো করে একই N দিনে আনা
+  const switchAuto = async () => {
+    setBusy(true)
+    try {
+      await api.post('/reports/reorder-policy', { mode: 'auto', cover_days: cfg.cover_days })
+      toast.success(`অটো চালু — সীমা ও কেনা দুটোই এখন ${cfg.cover_days} দিনের বিক্রি`); setRev(v => v + 1)
+    } catch (e) { toast.error(e.response?.data?.message || 'সেভ করা যায়নি') } finally { setBusy(false) }
+  }
+
   const save = async () => {
     setBusy(true)
     try {
@@ -86,6 +95,14 @@ export default function PurchasePlanCard() {
             <input type="checkbox" className="mt-0.5" checked={noSalesV} disabled={user?.role !== 'admin'} onChange={e => setNoSales(e.target.checked)} />
             <span>বিক্রি নেই এমন পণ্যও রাখুন (গত ৬০ দিনে বিক্রি ০, কিন্তু হাতে লেখা সীমার নিচে)। বন্ধ থাকলে শুধু যা বিক্রি হচ্ছে সেটাই কেনার তালিকায় আসে ও খরচ আসল চাহিদার কাছাকাছি দেখায়।</span>
           </label>
+          {!fromPolicy && user?.role === 'admin' && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-700 p-3 text-[11px] text-amber-800 dark:text-amber-200 space-y-2">
+              <p><b>দুই রকম হিসাব চলছে:</b> পুনঃঅর্ডার সীমা এখন ম্যানুয়াল (পণ্যে হাতে লেখা সংখ্যা), আর "কিনুন" সংখ্যা বিক্রির গতি × {cfg.cover_days} দিন ধরে হিসাব হয়। তাই দুই জায়গার সংখ্যা মেলে না।</p>
+              <button type="button" disabled={busy} onClick={switchAuto} className="font-semibold px-3 py-1.5 rounded-lg bg-primary text-white disabled:opacity-50">
+                অটো করুন — সীমা ও কেনা দুটোই {cfg.cover_days} দিনের বিক্রি
+              </button>
+            </div>
+          )}
           {fromPolicy && (
             <p className="text-[11px] text-primary font-semibold">
               লক্ষ্য = গড় বিক্রি × {cfg.cover_days} দিন — "ইনভেন্টরি ও রিটার্ন" কার্ডের পুনঃঅর্ডার নীতি (অটো) অনুযায়ী; সীমাও একই N দিন থেকে আসে।
