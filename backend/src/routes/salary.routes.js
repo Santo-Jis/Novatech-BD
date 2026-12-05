@@ -10,6 +10,9 @@ const {
     getMySalaryHistory,
     cancelSalaryPayment
 } = require('../controllers/salary.controller');
+const {
+    listAdvances, createAdvance, deleteAdvance
+} = require('../controllers/salaryAdvance.controller');
 
 // ============================================================
 // SALARY ROUTES
@@ -49,5 +52,10 @@ router.delete('/payment/:id',
     allowRoles('admin'),
     cancelSalaryPayment
 );
+
+// অগ্রিম বেতন (Admin/Accountant)
+router.get('/advances',     auth, allowRoles('admin', 'accountant'), listAdvances);
+router.post('/advances',    auth, allowRoles('admin', 'accountant'), createAdvance);
+router.delete('/advances/:id', auth, allowRoles('admin', 'accountant'), deleteAdvance);
 
 module.exports = router;

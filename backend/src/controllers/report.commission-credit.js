@@ -1,3 +1,4 @@
+const { settleSalary, advanceSumSql } = require('../services/salaryAdvance.service');
 const logger = require('../config/logger');
 // ============================================================
 // COMMISSION & CREDIT REPORT CONTROLLERS
@@ -47,7 +48,8 @@ const getCommissionReport = async (req, res) => {
                     COALESCE(SUM(CASE WHEN c.type='daily' THEN c.commission_amount END), 0)            AS commission,
                     COALESCE(SUM(CASE WHEN c.type='attendance_bonus' THEN c.commission_amount END), 0) AS bonus,
                     COALESCE(att.attendance_deduction, 0) AS attendance_deduction,
-                    u.outstanding_dues
+                    u.outstanding_dues,
+                    ${advanceSumSql('u.id', '$2', '$1')} AS advance_total
              FROM users u
              LEFT JOIN commission c ON u.id = c.user_id
                 AND EXTRACT(YEAR FROM c.date) = $1
@@ -68,13 +70,13 @@ const getCommissionReport = async (req, res) => {
 
         const enriched = result.rows.map(row => ({
             ...row,
-            net_payable: Math.max(0,
-                parseFloat(row.basic_salary         || 0) +
-                parseFloat(row.commission           || 0) +
-                parseFloat(row.bonus                || 0) -
-                parseFloat(row.attendance_deduction || 0) -
-                parseFloat(row.outstanding_dues     || 0)
-            )
+            net_payable: settleSalary({
+                basic: row.basic_salary,
+                commission: parseFloat(row.commission || 0) + parseFloat(row.bonus || 0),
+                attendanceDeduction: row.attendance_deduction,
+                advance: row.advance_total,
+                dues: row.outstanding_dues,
+            }).netPayable
         }));
 
         if (exportType === 'excel') {

@@ -1,5 +1,7 @@
 const logger = require('../config/logger');
 const { query, withTransaction } = require('../config/db');
+const { addDuesLedgerEntry } = require('../services/dues.service');
+const { settleSalary, advanceSumSql } = require('../services/salaryAdvance.service');
 
 // ============================================================
 // GET SALARY SHEET (Admin/Accountant)
@@ -42,15 +44,19 @@ const getSalarySheet = async (req, res) => {
                 u.outstanding_dues,
 
                 -- উপস্থিতি
-                COUNT(CASE WHEN a.status IN ('present','late') THEN 1 END) AS present_days,
-                COUNT(CASE WHEN a.status = 'absent'            THEN 1 END) AS absent_days,
-                COUNT(CASE WHEN a.status = 'late'              THEN 1 END) AS late_days,
-                COALESCE(SUM(a.salary_deduction), 0)                       AS attendance_deduction,
+                a.present_days,
+                a.absent_days,
+                a.late_days,
+                a.attendance_deduction,
 
                 -- কমিশন
-                COALESCE(SUM(CASE WHEN c.type='daily'            THEN c.commission_amount END), 0) AS sales_commission,
-                COALESCE(SUM(CASE WHEN c.type='attendance_bonus' THEN c.commission_amount END), 0) AS attendance_bonus,
-                COALESCE(SUM(c.commission_amount), 0)                      AS total_commission,
+                c.sales_commission,
+                c.attendance_bonus,
+                c.total_commission,
+
+                -- অগ্রিম
+                ${advanceSumSql('u.id', '$2', '$1')} AS advance_total,
+                sp.advance_deducted,
 
                 -- বেতন পরিশোধ ইতিহাস
                 sp.id                         AS payment_id,
@@ -65,15 +71,27 @@ const getSalarySheet = async (req, res) => {
 
              FROM users u
 
-             LEFT JOIN attendance a
-                ON u.id = a.user_id
-                AND EXTRACT(YEAR  FROM a.date) = $1
-                AND EXTRACT(MONTH FROM a.date) = $2
+             -- আলাদা আলাদা যোগফল: একসাথে join করলে সারি গুণ হয়ে কর্তন বেশি দেখাত
+             LEFT JOIN LATERAL (
+                SELECT COUNT(*) FILTER (WHERE status IN ('present','late')) AS present_days,
+                       COUNT(*) FILTER (WHERE status = 'absent')            AS absent_days,
+                       COUNT(*) FILTER (WHERE status = 'late')              AS late_days,
+                       COALESCE(SUM(salary_deduction), 0)                   AS attendance_deduction
+                FROM attendance
+                WHERE user_id = u.id
+                  AND EXTRACT(YEAR  FROM date) = $1
+                  AND EXTRACT(MONTH FROM date) = $2
+             ) a ON true
 
-             LEFT JOIN commission c
-                ON u.id = c.user_id
-                AND EXTRACT(YEAR  FROM c.date) = $1
-                AND EXTRACT(MONTH FROM c.date) = $2
+             LEFT JOIN LATERAL (
+                SELECT COALESCE(SUM(commission_amount) FILTER (WHERE type = 'daily'), 0)            AS sales_commission,
+                       COALESCE(SUM(commission_amount) FILTER (WHERE type = 'attendance_bonus'), 0) AS attendance_bonus,
+                       COALESCE(SUM(commission_amount), 0)                                          AS total_commission
+                FROM commission
+                WHERE user_id = u.id
+                  AND EXTRACT(YEAR  FROM date) = $1
+                  AND EXTRACT(MONTH FROM date) = $2
+             ) c ON true
 
              LEFT JOIN salary_payments sp
                 ON u.id = sp.worker_id
@@ -86,11 +104,6 @@ const getSalarySheet = async (req, res) => {
                AND u.status = 'active'
                AND u.tenant_id = $5${managerFilter}
 
-             GROUP BY
-                u.id, u.name_bn, u.employee_code, u.basic_salary, u.outstanding_dues,
-                sp.id, sp.status, sp.net_payable, sp.outstanding_dues_deducted,
-                sp.paid_at, sp.payment_reference, sp.payment_method, sp.note, approver.name_bn
-
              ORDER BY u.name_bn ASC
              LIMIT $3 OFFSET $4`,
             queryParams
@@ -102,13 +115,14 @@ const getSalarySheet = async (req, res) => {
             const commission = parseFloat(row.total_commission      || 0);
             const attDed     = parseFloat(row.attendance_deduction  || 0);
 
-            // ✅ FIX: paid হলে salary_payments থেকে actual deducted dues নাও,
-            //         না হলে users.outstanding_dues (current) দেখাও
-            const dues = row.payment_id
-                ? parseFloat(row.outstanding_dues_deducted || 0)
-                : parseFloat(row.outstanding_dues          || 0);
-
-            const net = Math.max(0, basic + commission - attDed - dues);
+            // paid হলে salary_payments-এর আসল কর্তন, না হলে বর্তমান হিসাব
+            const calc = settleSalary({
+                basic, commission, attendanceDeduction: attDed,
+                advance: row.advance_total, dues: row.outstanding_dues,
+            });
+            const dues = row.payment_id ? parseFloat(row.outstanding_dues_deducted || 0) : calc.duesDeducted;
+            const advanceDeduction = row.payment_id ? parseFloat(row.advance_deducted || 0) : calc.advanceDeducted;
+            const net = calc.netPayable;
 
             return {
                 ...row,
@@ -116,6 +130,8 @@ const getSalarySheet = async (req, res) => {
                 total_commission:      commission,
                 attendance_deduction:  attDed,
                 outstanding_dues:      dues,
+                advance_total:         parseFloat(row.advance_total || 0),
+                advance_deduction:     advanceDeduction,
                 net_payable:           row.payment_id ? parseFloat(row.paid_amount || 0) : net,
                 calculated_net:        net,
                 is_paid:               !!row.payment_id && row.payment_status === 'paid'
@@ -158,10 +174,11 @@ const getWorkerSalaryDetail = async (req, res) => {
 
         // Worker info
         const workerRes = await query(
-            `SELECT id, name_bn, employee_code, basic_salary, outstanding_dues, phone
+            `SELECT id, name_bn, employee_code, basic_salary, outstanding_dues, phone,
+                    ${advanceSumSql('users.id', '$3', '$4')} AS advance_total
              FROM users WHERE id = $1
              AND tenant_id = $2`,
-            [workerId, req.tenantId]
+            [workerId, req.tenantId, currentMonth, currentYear]
         );
         if (!workerRes.rows.length) {
             return res.status(404).json({ success: false, message: 'কর্মী পাওয়া যায়নি।' });
@@ -219,13 +236,14 @@ const getWorkerSalaryDetail = async (req, res) => {
                                .reduce((s, c) => s + parseFloat(c.commission_amount || 0), 0);
         const basic       = parseFloat(worker.basic_salary    || 0);
 
-        // ✅ FIX: paid হলে salary_payments থেকে actual deducted dues নাও,
-        //         না হলে users.outstanding_dues (current) দেখাও
-        const dues        = payment
-                               ? parseFloat(payment.outstanding_dues_deducted || 0)
-                               : parseFloat(worker.outstanding_dues            || 0);
-
-        const netPayable  = Math.max(0, basic + salesComm + bonus - attDed - dues);
+        // paid হলে salary_payments-এর আসল কর্তন, না হলে বর্তমান হিসাব
+        const calc = settleSalary({
+            basic, commission: salesComm + bonus, attendanceDeduction: attDed,
+            advance: worker.advance_total, dues: worker.outstanding_dues,
+        });
+        const dues = payment ? parseFloat(payment.outstanding_dues_deducted || 0) : calc.duesDeducted;
+        const advanceDeduction = payment ? parseFloat(payment.advance_deducted || 0) : calc.advanceDeducted;
+        const netPayable = payment?.net_payable != null ? parseFloat(payment.net_payable) : calc.netPayable;
 
         return res.status(200).json({
             success: true,
@@ -252,6 +270,7 @@ const getWorkerSalaryDetail = async (req, res) => {
                     attendance_bonus:     bonus,
                     attendance_deduction: attDed,
                     outstanding_dues:     dues,
+                    advance_deduction:    advanceDeduction,
                     net_payable:          netPayable
                 },
                 payment: payment
@@ -303,9 +322,11 @@ const paySalary = async (req, res) => {
 
         // Worker ও হিসাব
         const workerRes = await query(
-            `SELECT name_bn, basic_salary, outstanding_dues FROM users WHERE id = $1
+            `SELECT name_bn, basic_salary, outstanding_dues,
+                    ${advanceSumSql('users.id', '$3', '$4')} AS advance_total
+             FROM users WHERE id = $1
              AND tenant_id = $2`,
-            [worker_id, req.tenantId]
+            [worker_id, req.tenantId, parseInt(month), parseInt(year)]
         );
         if (!workerRes.rows.length) {
             return res.status(404).json({ success: false, message: 'কর্মী পাওয়া যায়নি।' });
@@ -342,26 +363,46 @@ const paySalary = async (req, res) => {
         const salesComm  = parseFloat(commRes.rows[0]?.sales_commission  || 0);
         const attBonus   = parseFloat(commRes.rows[0]?.attendance_bonus  || 0);
         const totalComm  = parseFloat(commRes.rows[0]?.total_commission  || 0);
-        const dues       = deduct_dues ? parseFloat(worker.outstanding_dues || 0) : 0;
-        const netPayable = Math.max(0, basic + totalComm - attDed - dues);
+        const advanceTotal = parseFloat(worker.advance_total || 0);
+        // যতটুকু বেতনে কুলায় ততটুকুই বকেয়া কাটে — বাকিটা বকেয়া হিসেবেই থাকে
+        const {
+            duesDeducted: dues, advanceDeducted, advanceCarried, netPayable,
+        } = settleSalary({
+            basic, commission: totalComm, attendanceDeduction: attDed,
+            advance: advanceTotal,
+            dues: deduct_dues ? worker.outstanding_dues : 0,
+        });
 
         // payment reference
         const ref = payment_reference?.trim() ||
             `SAL-${year}-${String(month).padStart(2,'0')}-${Date.now().toString().slice(-5)}`;
 
         await withTransaction(async (client) => {
+            // হিসাবের পর কেউ অগ্রিম যোগ/বাতিল করে থাকলে পরিশোধ থামাও
+            await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [worker_id]);
+            const check = await client.query(
+                `SELECT ${advanceSumSql('$1', '$2', '$3')} AS advance_check`,
+                [worker_id, parseInt(month), parseInt(year)]
+            );
+            const latest = check?.rows?.[0]?.advance_check;
+            if (latest !== undefined && parseFloat(latest) !== advanceTotal) {
+                throw new Error('অগ্রিমের হিসাব বদলেছে');
+            }
+
             // salary_payments এ রেকর্ড সংরক্ষণ
             await client.query(
                 `INSERT INTO salary_payments (worker_id, month, year, basic_salary, sales_commission,
                      attendance_bonus, total_commission, attendance_deduction,
                      outstanding_dues_deducted, net_payable, payment_method,
-                     payment_reference, note, approved_by, paid_at, status, tenant_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW(),'paid',$15)`,
+                     payment_reference, note, approved_by, paid_at, status, tenant_id,
+                     advance_deducted, advance_carried_to_dues) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW(),'paid',$15,$16,$17)`,
                 [
                     worker_id, parseInt(month), parseInt(year),
                     basic, salesComm, attBonus, totalComm,
                     attDed, dues, netPayable,
                     payment_method, ref,
-                    note || null, req.user.id, req.tenantId  // $15 tenant_id
+                    note || null, req.user.id, req.tenantId, // $15 tenant_id
+                    advanceDeducted, advanceCarried
                 ]
             );
 
@@ -388,12 +429,25 @@ const paySalary = async (req, res) => {
                 );
             }
 
+            // অগ্রিমের যে অংশ এই বেতনে কুলায়নি সেটা বকেয়ায় যায়
+            if (advanceCarried > 0) {
+                await addDuesLedgerEntry(client, {
+                    workerId:  worker_id,
+                    dueType:   'other',
+                    amount:    advanceCarried,
+                    note:      `অগ্রিম বেতনের বাকি অংশ (${ref})`,
+                    createdBy: req.user.id,
+                    tenantId:  req.tenantId,
+                });
+            }
+
             // Audit log
             await client.query(
                 `INSERT INTO audit_logs (user_id, action, table_name, new_value, tenant_id) VALUES ($1, 'PAY_SALARY', 'salary_payments', $2, $3)`,
                 [req.user.id, JSON.stringify({
                     worker_id, month, year,
                     basic, salesComm, attBonus, attDed, dues,
+                    advance_deducted: advanceDeducted, advance_carried: advanceCarried,
                     net_payable: netPayable,
                     payment_reference: ref,
                     payment_method
@@ -501,6 +555,20 @@ const cancelSalaryPayment = async (req, res) => {
                      WHERE id = $2
              AND tenant_id = $3`,
                     [pay.outstanding_dues_deducted, pay.worker_id, req.tenantId]
+                );
+            }
+
+            // পরিশোধের সময় বকেয়ায় নেওয়া অগ্রিম ফিরিয়ে নাও
+            if (parseFloat(pay.advance_carried_to_dues) > 0) {
+                await client.query(
+                    `UPDATE users SET outstanding_dues = GREATEST(0, outstanding_dues - $1)
+                     WHERE id = $2 AND tenant_id = $3`,
+                    [pay.advance_carried_to_dues, pay.worker_id, req.tenantId]
+                );
+                await client.query(
+                    `DELETE FROM dues_ledger
+                     WHERE worker_id = $1 AND tenant_id = $2 AND due_type = 'other' AND note = $3`,
+                    [pay.worker_id, req.tenantId, `অগ্রিম বেতনের বাকি অংশ (${pay.payment_reference})`]
                 );
             }
 

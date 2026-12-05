@@ -1,5 +1,6 @@
 const logger = require('../config/logger');
 const { query, withTransaction } = require('../config/db');
+const { settleSalary, advanceSumSql } = require('../services/salaryAdvance.service');
 
 // ============================================================
 // Commission হিসাব Helper
@@ -53,8 +54,10 @@ const getMyCommission = async (req, res) => {
         // হতো — ফলে সবসময় undefined→০ হতো, আর product_dues সবসময় পুরো
         // outstanding_dues-এর সমান দেখাত (নগদ/পণ্য ঘাটতির ব্রেকডাউন ভুল থাকত)।
         const worker = await query(
-            'SELECT basic_salary, outstanding_dues, cash_dues FROM users WHERE id = $1',
-            [req.user.id]
+            `SELECT basic_salary, outstanding_dues, cash_dues,
+                    ${advanceSumSql('users.id', '$2', '$3')} AS advance_total
+             FROM users WHERE id = $1`,
+            [req.user.id, currentMonth, currentYear]
         );
 
         // ✅ P0 FIX (Bug #6): এই মাসের attendance deduction — salary.controller.js
@@ -76,7 +79,10 @@ const getMyCommission = async (req, res) => {
         const cashDues          = parseFloat(worker.rows[0]?.cash_dues         || 0);
         const productDues       = Math.max(0, outstandingDues - cashDues);
         const attendanceDeduction = parseFloat(attendanceRes.rows[0]?.attendance_deduction || 0);
-        const netPayable        = basicSalary + totalCommission - attendanceDeduction - outstandingDues;
+        const { netPayable, advanceDeducted } = settleSalary({
+            basic: basicSalary, commission: totalCommission, attendanceDeduction,
+            advance: worker.rows[0]?.advance_total, dues: outstandingDues,
+        });
 
         return res.status(200).json({
             success: true,
@@ -92,7 +98,8 @@ const getMyCommission = async (req, res) => {
                     outstanding_dues:     outstandingDues,
                     cash_dues:            cashDues,
                     product_dues:         productDues,
-                    net_payable:          Math.max(0, netPayable)
+                    advance_deduction:    advanceDeducted,
+                    net_payable:          netPayable
                 }
             }
         });

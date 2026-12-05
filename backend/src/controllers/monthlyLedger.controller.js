@@ -1,5 +1,6 @@
 const logger = require('../config/logger');
 const { query } = require('../config/db');
+const { settleSalary, advanceSumSql } = require('../services/salaryAdvance.service');
 
 // ============================================================
 // SR মাসিক লেজার — সারসংক্ষেপ কার্ড (বিভাগ ১)
@@ -25,9 +26,10 @@ const getSummaryCard = async (req, res) => {
 
             // মূল বেতন, বকেয়া, মাসিক টার্গেট
             query(
-                `SELECT basic_salary, outstanding_dues, monthly_target
+                `SELECT basic_salary, outstanding_dues, monthly_target,
+                        ${advanceSumSql('users.id', '$2', '$3')} AS advance_total
                  FROM users WHERE id = $1`,
-                [workerId]
+                [workerId, targetMonth, targetYear]
             ),
 
             // মোট মাসিক বিক্রি
@@ -87,11 +89,11 @@ const getSummaryCard = async (req, res) => {
         const attendanceDed   = parseFloat(attRes.rows[0]?.attendance_deduction || 0);
         const totalCommission = parseFloat(commRes.rows[0]?.total_commission || 0);
 
-        // নেট পাওনা = মূল বেতন + মোট কমিশন − উপস্থিতি কর্তন − বকেয়া
-        const netPayable = Math.max(
-            0,
-            basicSalary + totalCommission - attendanceDed - outstandingDues
-        );
+        // নেট পাওনা = মূল বেতন + মোট কমিশন − উপস্থিতি কর্তন − অগ্রিম − বকেয়া
+        const { netPayable } = settleSalary({
+            basic: basicSalary, commission: totalCommission, attendanceDeduction: attendanceDed,
+            advance: user.advance_total, dues: outstandingDues,
+        });
 
         const targetPercent = monthlyTarget > 0
             ? Math.round((totalSales / monthlyTarget) * 100)
@@ -377,8 +379,10 @@ const getMySalarySlip = async (req, res) => {
         const [userRes, attRes, commRes, salesRes, payRes] = await Promise.all([
 
             query(
-                `SELECT basic_salary, outstanding_dues FROM users WHERE id = $1`,
-                [workerId]
+                `SELECT basic_salary, outstanding_dues,
+                        ${advanceSumSql('users.id', '$2', '$3')} AS advance_total
+                 FROM users WHERE id = $1`,
+                [workerId, targetMonth, targetYear]
             ),
 
             query(
@@ -407,6 +411,7 @@ const getMySalarySlip = async (req, res) => {
             query(
                 `SELECT sp.status, sp.paid_at::text, sp.payment_reference,
                         sp.payment_method, sp.outstanding_dues_deducted,
+                        sp.advance_deducted, sp.net_payable,
                         approver.name_bn AS approved_by_name
                  FROM salary_payments sp
                  LEFT JOIN users approver ON sp.approved_by = approver.id
@@ -425,15 +430,14 @@ const getMySalarySlip = async (req, res) => {
 
         const payment = payRes.rows[0] || null;
 
-        // পরিশোধ হয়ে থাকলে সেই সময়ের কাটা বকেয়া দেখাও, না হলে বর্তমান বকেয়া
-        const duesDeduction = payment
-            ? parseFloat(payment.outstanding_dues_deducted || 0)
-            : parseFloat(user.outstanding_dues || 0);
-
-        const netPayable = Math.max(
-            0,
-            basicSalary + salesCommission + attendanceBonus - attendanceDeduction - duesDeduction
-        );
+        // পরিশোধ হয়ে থাকলে সেই সময়ের কর্তন দেখাও, না হলে বর্তমান হিসাব
+        const calc = settleSalary({
+            basic: basicSalary, commission: salesCommission + attendanceBonus,
+            attendanceDeduction, advance: user.advance_total, dues: user.outstanding_dues,
+        });
+        const duesDeduction = payment ? parseFloat(payment.outstanding_dues_deducted || 0) : calc.duesDeducted;
+        const advanceDeduction = payment ? parseFloat(payment.advance_deducted || 0) : calc.advanceDeducted;
+        const netPayable = payment?.net_payable != null ? parseFloat(payment.net_payable) : calc.netPayable;
 
         return res.status(200).json({
             success: true,
@@ -447,6 +451,7 @@ const getMySalarySlip = async (req, res) => {
                 attendance_bonus:     attendanceBonus,
                 attendance_deduction: attendanceDeduction,
                 dues_deduction:       duesDeduction,
+                advance_deduction:    advanceDeduction,
                 net_payable:          netPayable,
 
                 payment: payment ? {

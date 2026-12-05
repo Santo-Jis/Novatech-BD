@@ -49,6 +49,7 @@ export default function SalarySlipCard() {
     { key: 'comm',   label: 'বিক্রয় কমিশন',       value: data.sales_commission,     sign: '+' },
     { key: 'bonus',  label: 'উপস্থিতি বোনাস',     value: data.attendance_bonus,     sign: '+' },
     { key: 'attded', label: 'উপস্থিতি কর্তন',     value: data.attendance_deduction, sign: '−' },
+    { key: 'adv',    label: 'অগ্রিম কর্তন',       value: data.advance_deduction,    sign: '−' },
     { key: 'dues',   label: 'বকেয়া কর্তন',        value: data.dues_deduction,       sign: '−' },
   ] : []
 

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import api from '../../api/axios'
 import toast from 'react-hot-toast'
+import AdvanceModal from './SalaryAdvanceModal'
 import {
   FiChevronLeft, FiChevronRight, FiSearch, FiX, FiUser,
   FiCheckCircle, FiClock, FiEye, FiDollarSign, FiHash,
@@ -78,6 +79,12 @@ function PayModal({ worker, month, year, onClose, onSuccess }) {
                 <span style={{ fontSize:12, fontWeight:600, color }}>{value}</span>
               </div>
             ))}
+            {parseFloat(worker.advance_deduction) > 0 && (
+              <div style={{ display:'flex', justifyContent:'space-between' }}>
+                <span style={{ fontSize:12, color:'#64748b' }}>অগ্রিম কর্তন</span>
+                <span style={{ fontSize:12, fontWeight:600, color:'#dc2626' }}>− {taka(worker.advance_deduction)}</span>
+              </div>
+            )}
             {dues > 0 && (
               <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', borderTop:'1px dashed #e2e8f0', paddingTop:5, marginTop:3 }}>
                 <div style={{ display:'flex', alignItems:'center', gap:6 }}>
@@ -200,6 +207,7 @@ function SlipModal({ worker, month, year, onClose, onCancel, isAdmin }) {
                 { label:'বিক্রয় কমিশন',   value: taka(detail.salary.sales_commission),      plus:true,  color:'#1d4ed8' },
                 { label:'উপস্থিতি বোনাস',  value: taka(detail.salary.attendance_bonus),      plus:true,  color:'#15803d' },
                 { label:'উপস্থিতি কর্তন',  value: taka(detail.salary.attendance_deduction),  plus:false, color:'#dc2626' },
+                { label:'অগ্রিম কর্তন',     value: taka(detail.salary.advance_deduction),     plus:false, color:'#dc2626' },
                 { label:'বকেয়া কর্তন',     value: taka(detail.salary.outstanding_dues),      plus:false, color:'#b45309' },
               ].map(({ label, value, plus, color }) => (
                 <div key={label} style={{ display:'flex', justifyContent:'space-between', marginBottom:5 }}>
@@ -280,6 +288,7 @@ export default function SalaryPayment() {
   const [search, setSearch]   = useState('')
   const [payTarget, setPayTarget]   = useState(null)
   const [slipTarget, setSlipTarget] = useState(null)
+  const [advanceTarget, setAdvanceTarget] = useState(null)
 
   const fetchData = () => {
     setLoading(true)
@@ -397,6 +406,9 @@ export default function SalaryPayment() {
                     {parseFloat(worker.attendance_deduction) > 0 && (
                       <span style={{ color:'#dc2626' }}> · কর্তন: {taka(worker.attendance_deduction)}</span>
                     )}
+                    {parseFloat(worker.advance_total) > 0 && (
+                      <span style={{ color:'#b45309' }}> · অগ্রিম: {taka(worker.advance_total)}</span>
+                    )}
                   </div>
                 </div>
 
@@ -412,7 +424,15 @@ export default function SalaryPayment() {
                     >
                       <FiEye size={11} /> স্লিপ
                     </button>
-                    {!worker.is_paid && net > 0 && (
+                    {!worker.is_paid && (
+                      <button
+                        onClick={() => setAdvanceTarget(worker)}
+                        style={{ background:'#fef3c7', color:'#b45309', border:'none', borderRadius:8, padding:'5px 10px', fontSize:11, fontWeight:600, cursor:'pointer' }}
+                      >
+                        অগ্রিম
+                      </button>
+                    )}
+                    {!worker.is_paid && (net > 0 || parseFloat(worker.advance_total) > 0) && (
                       <button
                         onClick={() => setPayTarget(worker)}
                         style={{ background:'#1d4ed8', color:'#fff', border:'none', borderRadius:8, padding:'5px 10px', fontSize:11, fontWeight:600, cursor:'pointer' }}
@@ -440,6 +460,13 @@ export default function SalaryPayment() {
           worker={payTarget} month={month} year={year}
           onClose={() => setPayTarget(null)}
           onSuccess={() => { setPayTarget(null); fetchData() }}
+        />
+      )}
+      {advanceTarget && (
+        <AdvanceModal
+          worker={advanceTarget} month={month} year={year}
+          onClose={() => setAdvanceTarget(null)}
+          onChanged={fetchData}
         />
       )}
       {slipTarget && (

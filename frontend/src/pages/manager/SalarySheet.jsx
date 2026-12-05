@@ -60,6 +60,7 @@ function WorkerSalaryCard({ row }) {
             { label: 'বিক্রয় কমিশন',    value: taka(row.sales_commission),      plus: true  },
             { label: 'উপস্থিতি বোনাস',   value: taka(row.attendance_bonus),      plus: true  },
             { label: 'উপস্থিতি কর্তন',   value: taka(row.attendance_deduction),  plus: false },
+            { label: 'অগ্রিম কর্তন',      value: taka(row.advance_deduction),     plus: false },
             { label: 'বকেয়া কর্তন',      value: taka(row.outstanding_dues_deducted || row.outstanding_dues), plus: false },
           ].map(item => (
             <div key={item.label} className="flex justify-between items-center">

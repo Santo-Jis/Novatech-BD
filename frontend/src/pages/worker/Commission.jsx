@@ -153,6 +153,12 @@ export default function Commission() {
                 <span className="text-sm opacity-85">মোট কমিশন</span>
                 <span className="text-sm font-semibold text-blue-300">+ {taka(preview.total_commission)}</span>
               </div>
+              {preview.advance_deduction > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-sm opacity-80">অগ্রিম কর্তন</span>
+                  <span className="text-sm font-semibold text-red-300">− {taka(preview.advance_deduction)}</span>
+                </div>
+              )}
               {preview.outstanding_dues > 0 && (
                 <>
                   <div className="flex justify-between mb-1">
