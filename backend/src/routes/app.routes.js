@@ -12,8 +12,8 @@ const router  = express.Router()
 const GITHUB_APK_URL = 'https://github.com/Santo-Jis/Novatech-BD/releases/latest/download/app-release.apk'
 
 const APP_VERSION = {
-  versionCode: 385,
-  versionName: '1.0.385',
+  versionCode: 387,
+  versionName: '1.0.387',
   apkUrl: 'https://zovorix.onrender.com/api/app/download',
   forceUpdate: false,
   changelog: 'প্রথম সংস্করণ। সব ফিচার যোগ করা হয়েছে।',
@@ -24,9 +24,9 @@ const APP_VERSION = {
 // GitHub Actions (build-customer-apk.yml) auto-update করবে
 // ─────────────────────────────────────────────────────────────
 // CUSTOMER_VERSION_CODE — এই comment টি রাখো, workflow grep করে এটা দিয়ে
-const CUSTOMER_VERSION_CODE = 476
-const CUSTOMER_VERSION_NAME = '1.0.476'
-const CUSTOMER_GITHUB_APK_URL = 'https://github.com/Santo-Jis/Novatech-BD/releases/download/customer-v1.0.476/customer-release.apk'
+const CUSTOMER_VERSION_CODE = 479
+const CUSTOMER_VERSION_NAME = '1.0.479'
+const CUSTOMER_GITHUB_APK_URL = 'https://github.com/Santo-Jis/Novatech-BD/releases/download/customer-v1.0.479/customer-release.apk'
 
 const CUSTOMER_APP_VERSION = {
   versionCode: CUSTOMER_VERSION_CODE,
@@ -43,9 +43,9 @@ const CUSTOMER_APP_VERSION = {
 // SR_VERSION_CODE — এই comment টি রাখো, workflow grep করে এটা দিয়ে
 // (baseline 0 রাখা হয়েছে — build-sr-apk.yml প্রথমবার চললে ১-এ bump হয়ে
 //  versionName '1.0.1' হবে; Customer-এর মতোই versionCode == versionName-এর শেষ অংশ)
-const SR_VERSION_CODE = 38
-const SR_VERSION_NAME = '1.0.38'
-const SR_GITHUB_APK_URL = 'https://github.com/Santo-Jis/Novatech-BD/releases/download/sr-v1.0.38/sr-release.apk'
+const SR_VERSION_CODE = 39
+const SR_VERSION_NAME = '1.0.39'
+const SR_GITHUB_APK_URL = 'https://github.com/Santo-Jis/Novatech-BD/releases/download/sr-v1.0.39/sr-release.apk'
 
 const SR_APP_VERSION = {
   versionCode: SR_VERSION_CODE,
