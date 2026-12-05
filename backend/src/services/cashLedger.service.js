@@ -1,0 +1,169 @@
+// ক্যাশ লেজারে লেখা ও পড়ার একমাত্র জায়গা।
+// নতুন কোনো নগদ লেনদেন যেখানেই হোক, postCash() দিয়ে লিখতে হবে — কোনো কন্ট্রোলার
+// নিজে cash_ledger-এ INSERT করবে না। মূল লেনদেনের transaction-এর client-ই পাস করতে হবে,
+// যাতে মূল রেকর্ড আর লেজার এন্ট্রি একসাথে সফল হয় বা একসাথে ফেরত যায়।
+//
+// ভুল হলে সারি বদলানো/মোছা হয় না (DB trigger আটকায়):
+//   reverseCash()  → উল্টো এন্ট্রি
+//   postCash()     → উল্টানোর পর একই উৎসের নতুন সঠিক এন্ট্রি (revision + 1)
+const { query } = require('../config/db');
+
+const DIRECTIONS = ['in', 'out'];
+const CATEGORIES = [
+    'cash_sale', 'collection', 'credit_payment', 'shortage_payment',
+    'expense', 'supplier_payment', 'salary', 'salary_advance',
+    'opening', 'adjustment',
+];
+
+const todayBD = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
+const round2  = (v) => Math.round((parseFloat(v) || 0) * 100) / 100;
+const isYmd   = (s) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s || '')) return false;
+    const d = new Date(`${s}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+};
+const fail = (message, code) => Object.assign(new Error(message), { code });
+
+// একই উৎসের সর্বশেষ মূল (উল্টো নয়) এন্ট্রি এবং সেটা উল্টানো কিনা
+const LATEST_SQL = `
+    SELECT o.id, o.revision, o.direction, o.amount, o.category, o.account,
+           EXISTS (SELECT 1 FROM cash_ledger r WHERE r.reverses_id = o.id) AS reversed
+      FROM cash_ledger o
+     WHERE o.tenant_id = $1 AND o.source_table = $2 AND o.source_id = $3
+       AND o.reverses_id IS NULL
+     ORDER BY o.revision DESC
+     LIMIT 1`;
+
+const INSERT_SQL = `
+    INSERT INTO cash_ledger
+        (tenant_id, entry_date, account, direction, amount, category,
+         source_table, source_id, revision, reverses_id, note, created_by)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+    RETURNING *`;
+
+/**
+ * নতুন নগদ এন্ট্রি লেখে।
+ * - একই উৎস (sourceTable + sourceId) আগে একই দিক ও অঙ্কে লেখা থাকলে নতুন সারি না লিখে
+ *   আগেরটাই ফেরত দেয় (duplicate: true) — তাই retry করলে দুইবার গোনা হয় না।
+ * - একই উৎস আগে ভিন্ন অঙ্কে লেখা থাকলে এবং উল্টানো না হলে ভুল (CASH_LEDGER_CONFLICT):
+ *   আগে reverseCash() করে তারপর postCash() করতে হবে।
+ * - amount ০ বা তার কম হলে কিছু লেখে না, null ফেরত দেয়।
+ *
+ * @param {object} client - withTransaction()-এর client (বা { query })
+ * @returns {{ entry: object, duplicate: boolean } | null}
+ */
+const postCash = async (client, {
+    tenantId, entryDate, direction, amount, category,
+    sourceTable = null, sourceId = null, account = 'cash',
+    note = null, createdBy = null,
+}) => {
+    if (!tenantId) throw fail('tenantId দরকার', 'CASH_LEDGER_INVALID');
+    if (!DIRECTIONS.includes(direction)) throw fail('direction শুধু in বা out', 'CASH_LEDGER_INVALID');
+    if (!CATEGORIES.includes(category)) throw fail(`অজানা category: ${category}`, 'CASH_LEDGER_INVALID');
+    const date = entryDate || todayBD();
+    if (!isYmd(date)) throw fail('সঠিক তারিখ দিন (YYYY-MM-DD)', 'CASH_LEDGER_INVALID');
+    if ((sourceTable === null) !== (sourceId === null || sourceId === undefined)) {
+        throw fail('sourceTable ও sourceId একসাথে দিতে হবে', 'CASH_LEDGER_INVALID');
+    }
+    const amt = round2(amount);
+    if (amt <= 0) return null;
+
+    let revision = 1;
+    if (sourceTable) {
+        const latest = (await client.query(LATEST_SQL, [tenantId, sourceTable, String(sourceId)])).rows[0];
+        if (latest) {
+            if (!latest.reversed) {
+                if (latest.direction === direction && round2(latest.amount) === amt) {
+                    return { entry: latest, duplicate: true };
+                }
+                throw fail(
+                    `এই উৎস (${sourceTable}/${sourceId}) আগেই লেজারে আছে — আগে reverseCash() করুন`,
+                    'CASH_LEDGER_CONFLICT'
+                );
+            }
+            revision = latest.revision + 1;
+        }
+    }
+
+    const inserted = await client.query(INSERT_SQL, [
+        tenantId, date, account, direction, amt, category,
+        sourceTable, sourceId === null || sourceId === undefined ? null : String(sourceId),
+        revision, null, note, createdBy,
+    ]);
+    return { entry: inserted.rows[0], duplicate: false };
+};
+
+/**
+ * উৎসের সর্বশেষ এন্ট্রি উল্টায় (উল্টো দিকে একই অঙ্ক)। উল্টো এন্ট্রির তারিখ ডিফল্টে আজ —
+ * যাতে বন্ধ হয়ে যাওয়া পুরনো দিনের হিসাব না বদলায়।
+ * লেজারে এন্ট্রি না থাকলে বা আগেই উল্টানো থাকলে null ফেরত দেয় (বারবার ডাকলেও নিরাপদ)।
+ */
+const reverseCash = async (client, {
+    tenantId, sourceTable, sourceId, reason = null, createdBy = null, entryDate = null,
+}) => {
+    if (!tenantId || !sourceTable || sourceId === null || sourceId === undefined) {
+        throw fail('tenantId, sourceTable, sourceId দরকার', 'CASH_LEDGER_INVALID');
+    }
+    const date = entryDate || todayBD();
+    if (!isYmd(date)) throw fail('সঠিক তারিখ দিন (YYYY-MM-DD)', 'CASH_LEDGER_INVALID');
+
+    const latest = (await client.query(LATEST_SQL, [tenantId, sourceTable, String(sourceId)])).rows[0];
+    if (!latest || latest.reversed) return null;
+
+    const inserted = await client.query(INSERT_SQL, [
+        tenantId, date, latest.account, latest.direction === 'in' ? 'out' : 'in',
+        round2(latest.amount), latest.category,
+        sourceTable, String(sourceId), latest.revision, latest.id,
+        reason ? `উল্টো এন্ট্রি: ${reason}` : 'উল্টো এন্ট্রি', createdBy,
+    ]);
+    return inserted.rows[0];
+};
+
+/**
+ * ব্যালেন্স = Σ in − Σ out।
+ * @param {object} opts
+ * @param {string} [opts.upTo]  - এই তারিখ পর্যন্ত (সহ)
+ * @param {string} [opts.from]  - এই তারিখ থেকে (সহ)
+ */
+const getBalance = async (tenantId, { account = 'cash', from = null, upTo = null } = {}, runner = { query }) => {
+    if (!tenantId) throw fail('tenantId দরকার', 'CASH_LEDGER_INVALID');
+    if (from && !isYmd(from)) throw fail('from তারিখ সঠিক নয়', 'CASH_LEDGER_INVALID');
+    if (upTo && !isYmd(upTo)) throw fail('upTo তারিখ সঠিক নয়', 'CASH_LEDGER_INVALID');
+
+    const r = await runner.query(
+        `SELECT COALESCE(SUM(amount) FILTER (WHERE direction = 'in'),  0) AS total_in,
+                COALESCE(SUM(amount) FILTER (WHERE direction = 'out'), 0) AS total_out
+           FROM cash_ledger
+          WHERE tenant_id = $1 AND account = $2
+            AND ($3::date IS NULL OR entry_date >= $3::date)
+            AND ($4::date IS NULL OR entry_date <= $4::date)`,
+        [tenantId, account, from, upTo]
+    );
+    const totalIn  = round2(r.rows[0]?.total_in);
+    const totalOut = round2(r.rows[0]?.total_out);
+    return { balance: round2(totalIn - totalOut), total_in: totalIn, total_out: totalOut };
+};
+
+/** ক্যাটাগরি অনুযায়ী ঢোকা/বেরোনোর যোগফল (উল্টো এন্ট্রি নিজ নিজ দিকে ধরা হয়, তাই নেট ঠিক থাকে) */
+const getBalanceByCategory = async (tenantId, { account = 'cash', from = null, upTo = null } = {}, runner = { query }) => {
+    if (!tenantId) throw fail('tenantId দরকার', 'CASH_LEDGER_INVALID');
+    const r = await runner.query(
+        `SELECT category,
+                COALESCE(SUM(amount) FILTER (WHERE direction = 'in'),  0) AS total_in,
+                COALESCE(SUM(amount) FILTER (WHERE direction = 'out'), 0) AS total_out
+           FROM cash_ledger
+          WHERE tenant_id = $1 AND account = $2
+            AND ($3::date IS NULL OR entry_date >= $3::date)
+            AND ($4::date IS NULL OR entry_date <= $4::date)
+          GROUP BY category`,
+        [tenantId, account, from, upTo]
+    );
+    return r.rows.map(row => ({
+        category: row.category,
+        total_in: round2(row.total_in),
+        total_out: round2(row.total_out),
+        net: round2(round2(row.total_in) - round2(row.total_out)),
+    }));
+};
+
+module.exports = { postCash, reverseCash, getBalance, getBalanceByCategory, CATEGORIES, DIRECTIONS };
