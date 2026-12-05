@@ -11,6 +11,7 @@
 // ============================================================
 
 const { query } = require('../config/db');
+const { getReorderPolicy, reorderPointSql } = require('./reorderPolicy.service');
 
 const num = (v) => parseFloat(v || 0) || 0;
 const round2 = (v) => Math.round(v * 100) / 100;
@@ -181,6 +182,9 @@ const getInventoryHealth = async (req) => {
     const teamJoinRR = req.teamFilter ? 'AND u.manager_id = $4' : '';
     const rParams = req.teamFilter ? [tenant, from, to, req.teamFilter] : [tenant, from, to];
 
+    const policy = companyWide ? await getReorderPolicy(tenant) : null;   // পুনঃঅর্ডার নীতি (ম্যানুয়াল / N দিন)
+    const rp = reorderPointSql(policy, 'p.reorder_point', 'COALESCE(s.qty,0)');
+
     const [prodAgg, srRows, flagged, batches, reasonRows, pending, customer, repl, srRet] = await Promise.all([
         companyWide ? query(
             `SELECT COALESCE(SUM(GREATEST(stock,0)),0)                                         AS qty,
@@ -217,9 +221,9 @@ const getInventoryHealth = async (req) => {
                  WHERE st.tenant_id = $1 AND st.date >= $2
                  GROUP BY 1)
              SELECT * FROM (
-                SELECT p.name, p.stock, p.reorder_point, COALESCE(p.cost_price,0) AS cost, COALESCE(s.qty,0) AS sold,
+                SELECT p.name, p.stock, ${rp} AS reorder_point, COALESCE(p.cost_price,0) AS cost, COALESCE(s.qty,0) AS sold,
                        (p.stock <= 0 AND COALESCE(s.qty,0) > 0)                                          AS is_out,
-                       (p.stock > 0 AND COALESCE(p.reorder_point,0) > 0 AND p.stock <= p.reorder_point) AS is_low,
+                       (p.stock > 0 AND ${rp} > 0 AND p.stock <= ${rp}) AS is_low,
                        (p.stock > 0 AND s.pid IS NULL)                                                   AS is_dead
                   FROM products p LEFT JOIN sold s ON s.pid = p.id::text
                  WHERE p.tenant_id = $1 AND COALESCE(p.is_active, true)) x
@@ -298,6 +302,7 @@ const getInventoryHealth = async (req) => {
             returned_stock:  { qty: num(pa.return_stock_qty), cost_value: round2(num(pa.return_stock_value)) },     // ফেরত এসে জমা
             defective_stock: { qty: num(pa.defective_qty),    cost_value: round2(num(pa.defective_value)) },       // ত্রুটিপূর্ণ
             products,
+            reorder_policy: policy,                // { mode, cover_days, velocity_days, cover_days_is_default }
             expiry: {
                 soon_days: EXPIRY_SOON_DAYS,
                 expired: { count: parseInt(b.expired_count) || 0, value: round2(num(b.expired_value)) },

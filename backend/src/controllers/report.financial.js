@@ -12,6 +12,7 @@ const ops = require('../services/opsHealth.service');
 const { getHealthDetail: buildHealthDetail } = require('../services/healthDetail.service');
 const planning = require('../services/planning.service');
 const purchasePlan = require('../services/purchasePlan.service');
+const reorderPolicy = require('../services/reorderPolicy.service');
 const visitPlan = require('../services/visitPlan.service');
 const seasonality = require('../services/seasonality.service');
 const payables = require('../services/payablesHealth.service');
@@ -502,6 +503,31 @@ const savePurchaseSettings = async (req, res) => {
 };
 
 // ============================================================
+// REORDER POLICY: Admin-এর বাছা "N দিনের স্টক" নীতি
+// GET  /api/reports/reorder-policy
+// POST /api/reports/reorder-policy { mode: 'manual'|'auto', cover_days: 1–365 } (শুধু অ্যাডমিন)
+// ============================================================
+const getReorderPolicy = async (req, res) => {
+    try {
+        const data = await reorderPolicy.getReorderPolicy(req.tenantId);
+        return res.status(200).json({ success: true, data });
+    } catch (error) {
+        logger.error('❌ Reorder Policy Error:', error.message);
+        return res.status(500).json({ success: false, message: 'পুনঃঅর্ডার নীতি আনতে সমস্যা হয়েছে।' });
+    }
+};
+const saveReorderPolicy = async (req, res) => {
+    try {
+        const data = await reorderPolicy.saveReorderPolicy(req);
+        return res.status(200).json({ success: true, data, message: 'সেভ হয়েছে।' });
+    } catch (error) {
+        if (error.status === 400) return res.status(400).json({ success: false, message: 'মোড manual/auto এবং দিন ১–৩৬৫ হতে হবে।' });
+        logger.error('❌ Save Reorder Policy Error:', error.message);
+        return res.status(500).json({ success: false, message: 'সেভ করতে সমস্যা হয়েছে।' });
+    }
+};
+
+// ============================================================
 // VISIT PLAN: আজ কোন কাস্টমারের কাছে যেতে হবে
 // GET /api/reports/visit-plan     (অ্যাডমিন/ম্যানেজার ইত্যাদি — SR অনুযায়ী ভাগ)
 // GET /api/reports/my-visit-plan  (SR — শুধু নিজের দোকান)
@@ -652,4 +678,4 @@ const getLedger = async (req, res) => {
 };
 
 module.exports = { getPLStatement, getLedger, getFinanceHealth, getInventoryHealth,
-    getReceivablesHealth, getSrPerformanceHealth, getActionList, getHealthDetail, getTargetPlan, applySrTargets, getPurchasePlan, savePurchaseSettings, getVisitPlan, getSeasonality, getPayablesHealth, getSrIntegrity, getCustomerInsights };
+    getReceivablesHealth, getSrPerformanceHealth, getActionList, getHealthDetail, getTargetPlan, applySrTargets, getPurchasePlan, savePurchaseSettings, getReorderPolicy, saveReorderPolicy, getVisitPlan, getSeasonality, getPayablesHealth, getSrIntegrity, getCustomerInsights };

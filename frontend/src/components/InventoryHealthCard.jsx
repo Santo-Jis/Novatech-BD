@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import api from '../api/axios'
 import { FiPackage } from 'react-icons/fi'
 import { Stat, MiniList, AlertList, DetailModal } from './healthUi'
+import ReorderPolicyBar from './ReorderPolicyBar'
 
 // ইনভেন্টরি ও রিটার্ন: স্টক মূল্য (গুদাম + SR-এর হাতে), মৃত/কম স্টক, মেয়াদ, রিটার্ন-রিপ্লেসমেন্ট, সতর্কতা
 // ডেটা: GET /reports/inventory-health  (backend: inventoryHealth.service.js)
@@ -14,6 +15,7 @@ export default function InventoryHealthCard({ from, to }) {
   const [loading, setLoading] = useState(true)
   const [failed, setFailed]   = useState(false)
   const [detail, setDetail]   = useState(null)
+  const [rev, setRev]         = useState(0)   // নীতি সেভের পর রিফ্রেশ
 
   useEffect(() => {
     let alive = true
@@ -23,9 +25,9 @@ export default function InventoryHealthCard({ from, to }) {
       .catch(() => { if (alive) setFailed(true) })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [from, to])
+  }, [from, to, rev])
 
-  if (loading) return <div className="h-48 bg-white dark:bg-slate-800 rounded-2xl animate-pulse" />
+  if (loading && !data) return <div className="h-48 bg-white dark:bg-slate-800 rounded-2xl animate-pulse" />
   if (failed || !data) return null   // ড্যাশবোর্ডের বাকি অংশ আটকাবে না
 
   const { inventory: inv, returns: ret, sr_returns: srRet = [], alerts = [] } = data
@@ -66,6 +68,8 @@ export default function InventoryHealthCard({ from, to }) {
             <MiniList onMore={() => setDetail('stock_dead')} title="সবচেয়ে বেশি আটকে থাকা স্টক" empty="কোনোটি নেই 👍"
                       rows={inv.products.dead_stock.items.map(p => ({ left: p.name, right: fmt(p.value) }))} />
           </div>
+
+          <ReorderPolicyBar policy={inv.reorder_policy} onSaved={() => setRev(v => v + 1)} />
         </>
       )}
 
