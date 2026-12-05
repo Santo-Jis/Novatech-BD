@@ -215,7 +215,7 @@ export default function AdminDashboard() {
     },
     outOfStock > 0 && {
       key: 'oos', sev: 'critical', badge: fmtNum(outOfStock),
-      title: `${fmtNum(outOfStock)}টি পণ্যের স্টক নেই`, sub: 'নতুন অর্ডার দিন', modal: 'stock_out',
+      title: `${fmtNum(outOfStock)}টি পণ্যের স্টক নেই`, sub: 'নতুন অর্ডার দিন', modal: 'stock_zero',
     },
     tr?.total > 0 && {
       key: 'transit', sev: tr.oldest_days >= 3 ? 'critical' : 'warning', badge: fmtNum(tr.count),

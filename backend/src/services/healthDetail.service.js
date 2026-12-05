@@ -19,6 +19,7 @@ const { getSeasonProductRows, MONTHS_BN } = require('./seasonality.service');
 const { getPayableRows, getPayablePoRows } = require('./payablesHealth.service');
 const { getSrIntegrityRows } = require('./srIntegrity.service');
 const { getCustomerRows, getRouteRows, getLapsedRows } = require('./customerInsights.service');
+const { getReorderPolicy, reorderPointSql } = require('./reorderPolicy.service');
 
 const LIMIT = 500;
 const num = (v) => parseFloat(v || 0) || 0;
@@ -54,12 +55,14 @@ const SOLD_CTE = `
          WHERE st.tenant_id = $1 AND st.date >= $3
          GROUP BY 1)`;
 
+// where/select/order স্ট্রিং বা (ctx) => স্ট্রিং — পুনঃঅর্ডার নীতি (ctx.policy) নির্ভর হলে ফাংশন দেওয়া হয়
+const resolve = (x, ctx) => (typeof x === 'function' ? x(ctx) : x);
 const productFlagQuery = (where, select, order) => (ctx) => query(
     `WITH ${SOLD_CTE}
-     SELECT ${select}
+     SELECT ${resolve(select, ctx)}
        FROM products p LEFT JOIN sold s ON s.pid = p.id::text
-      WHERE p.tenant_id = $1 AND COALESCE(p.is_active, true) AND ${where}
-      ORDER BY ${order} LIMIT ${LIMIT + 1}`,
+      WHERE p.tenant_id = $1 AND COALESCE(p.is_active, true) AND ${resolve(where, ctx)}
+      ORDER BY ${resolve(order, ctx)} LIMIT ${LIMIT + 1}`,
     [ctx.tenant, addDays(ctx.today, -60), addDays(ctx.today, -365)]);
 
 // ── রিটার্ন-আইটেম কুয়েরি (completed) ──
@@ -108,16 +111,27 @@ const TYPES = {
               ORDER BY stock * COALESCE(price,0) DESC LIMIT ${LIMIT + 1}`, [ctx.tenant]).then(r => r.rows),
     },
     stock_out: {
-        scope: 'company', title: 'স্টক শেষ, কিন্তু চলছে', note: 'স্টক ০ বা কম, অথচ গত ৬০ দিনে বিক্রি হয়েছে — বিক্রি হারানোর ঝুঁকি।',
+        scope: 'company', title: 'স্টক শেষ, কিন্তু চলছে', note: 'স্টক ০ বা কম, অথচ গত ৬০ দিনে বিক্রি হয়েছে — বিক্রি হারানোর ঝুঁকি। সীমা = আপনার বাছা পুনঃঅর্ডার নীতি অনুযায়ী (সেটিংস: ইনভেন্টরি কার্ড)।',
         columns: [C.text('name', 'পণ্য'), C.num('stock', 'স্টক'), C.num('sold60', '৬০ দিনে বিক্রি'), C.date('last_sale', 'শেষ বিক্রি'), C.num('reorder_point', 'পুনঃঅর্ডার সীমা')],
         run: (ctx) => productFlagQuery('p.stock <= 0 AND COALESCE(s.q60,0) > 0',
-            `p.name, p.stock, COALESCE(s.q60,0) AS sold60, to_char(s.last_sale,'YYYY-MM-DD') AS last_sale, p.reorder_point`, 'COALESCE(s.q60,0) DESC')(ctx).then(r => r.rows),
+            (c) => `p.name, p.stock, COALESCE(s.q60,0) AS sold60, to_char(s.last_sale,'YYYY-MM-DD') AS last_sale, ${reorderPointSql(c.policy, 'p.reorder_point', 'COALESCE(s.q60,0)')} AS reorder_point`, 'COALESCE(s.q60,0) DESC')(ctx).then(r => r.rows),
+    },
+    // ড্যাশবোর্ডের "এখনই করতে হবে" ব্যানারের সংখ্যার সাথে হুবহু মেলে: স্টক ০ বা কম — সব সক্রিয় পণ্য (বিক্রি থাকুক বা না থাকুক)
+    stock_zero: {
+        scope: 'company', title: 'স্টক নেই — সব পণ্য', note: 'গুদামে স্টক ০ বা কম এমন সব সক্রিয় পণ্য। গত ৬০ দিনে যেগুলো বিক্রি হয়েছে সেগুলো আগে (এগুলোই বিক্রি হারানোর ঝুঁকিতে)।',
+        columns: [C.text('name', 'পণ্য'), C.num('stock', 'স্টক'), C.num('sold60', '৬০ দিনে বিক্রি'), C.date('last_sale', 'শেষ বিক্রি'), C.num('reorder_point', 'পুনঃঅর্ডার সীমা')],
+        run: (ctx) => productFlagQuery('p.stock <= 0',
+            (c) => `p.name, p.stock, COALESCE(s.q60,0) AS sold60, to_char(s.last_sale,'YYYY-MM-DD') AS last_sale, ${reorderPointSql(c.policy, 'p.reorder_point', 'COALESCE(s.q60,0)')} AS reorder_point`,
+            'COALESCE(s.q60,0) DESC, p.name')(ctx).then(r => r.rows),
     },
     stock_low: {
-        scope: 'company', title: 'পুনঃঅর্ডার দরকার', note: 'স্টক পুনঃঅর্ডার সীমার সমান বা নিচে। বেশি ঘাটতি আগে।',
+        scope: 'company', title: 'পুনঃঅর্ডার দরকার', note: 'স্টক পুনঃঅর্ডার সীমার সমান বা নিচে। সীমা = আপনার বাছা পুনঃঅর্ডার নীতি অনুযায়ী (ম্যানুয়াল, অথবা বিক্রির গতি × N দিন)। বেশি ঘাটতি আগে।',
         columns: [C.text('name', 'পণ্য'), C.num('stock', 'স্টক'), C.num('reorder_point', 'সীমা'), C.num('shortage', 'ঘাটতি'), C.num('sold60', '৬০ দিনে বিক্রি')],
-        run: (ctx) => productFlagQuery('p.stock > 0 AND COALESCE(p.reorder_point,0) > 0 AND p.stock <= p.reorder_point',
-            `p.name, p.stock, p.reorder_point, (p.reorder_point - p.stock) AS shortage, COALESCE(s.q60,0) AS sold60`, '(p.reorder_point - p.stock) DESC')(ctx).then(r => r.rows),
+        run: (ctx) => {
+            const rp = reorderPointSql(ctx.policy, 'p.reorder_point', 'COALESCE(s.q60,0)');
+            return productFlagQuery(`p.stock > 0 AND ${rp} > 0 AND p.stock <= ${rp}`,
+                `p.name, p.stock, ${rp} AS reorder_point, (${rp} - p.stock) AS shortage, COALESCE(s.q60,0) AS sold60`, `(${rp} - p.stock) DESC`)(ctx).then(r => r.rows);
+        },
     },
     stock_dead: {
         scope: 'company', title: '৬০ দিনে বিক্রি হয়নি — আটকে থাকা স্টক', note: 'ক্রয়মূল্যে আটকে থাকা টাকা বেশি থেকে কম ক্রমে। "শেষ বিক্রি" ফাঁকা মানে গত ১ বছরে বিক্রি নেই।',
@@ -432,7 +446,9 @@ const getHealthDetail = async (req, type) => {
         // টিম-ভিউ: ম্যানেজারের নিজের SR-দের সারি। `$N` = base প্যারামিটার সংখ্যা + ১ (PARAM_COUNT), শেষ প্যারামিটার = manager id
         tc: team ? `AND u.manager_id = $${PARAM_COUNT[type] || 2}` : '',
         p: (base) => (team ? [...base, req.teamFilter] : base),
+        policy: null,
     };
+    if (!team && (type === 'stock_low' || type === 'stock_out' || type === 'stock_zero')) ctx.policy = await getReorderPolicy(req.tenantId);
 
     if (team && def.scope === 'company') {
         return { type, title: def.title, note: 'এই তালিকা শুধু অ্যাডমিন/অ্যাকাউন্ট্যান্ট দেখতে পারেন (কোম্পানি-ব্যাপী তথ্য)।', columns: def.columns, rows: [], truncated: false };

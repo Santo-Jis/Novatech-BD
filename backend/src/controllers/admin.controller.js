@@ -553,7 +553,7 @@ const getSystemStats = async (req, res) => {
                 SELECT
                     COUNT(*) FILTER (WHERE is_active = true) AS active,
                     COALESCE(SUM(stock), 0)                   AS total_stock,
-                    COUNT(*) FILTER (WHERE stock = 0 AND is_active = true) AS out_of_stock
+                    COUNT(*) FILTER (WHERE stock <= 0 AND is_active = true) AS out_of_stock
                 FROM products WHERE tenant_id = $1
             `, [tenantId]),
 
