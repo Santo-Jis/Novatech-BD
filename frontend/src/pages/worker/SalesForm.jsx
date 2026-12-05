@@ -1040,6 +1040,56 @@ export default function SalesForm() {
                 className="flex-1 border rounded-lg px-3 py-2 text-sm uppercase"
               />
             </div>
+            {/* ✅ কী কী পণ্য কত পিস করে দিচ্ছেন — পেমেন্টের আগে শেষবার মিলিয়ে নেওয়ার জন্য */}
+            {(() => {
+              const soldLines = products.filter(p => selected[p.id] > 0)
+              const replLines = products.filter(p => replacements[p.id] > 0)
+              const fmt = (n) => n.toLocaleString('en', { maximumFractionDigits: 2 })
+              const soldPieces = soldLines.reduce((sum, p) => sum + selected[p.id], 0)
+              const replPieces = replLines.reduce((sum, p) => sum + replacements[p.id], 0)
+              return (
+                <>
+                  {soldLines.length > 0 && (
+                    <div className="pb-2 border-b border-gray-50">
+                      <div className="flex justify-between items-center mb-1">
+                        <span className="font-semibold text-gray-800">📦 বিক্রির পণ্য</span>
+                        <span className="text-xs text-gray-500">{soldLines.length} টি পণ্য · {soldPieces} পিস</span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {soldLines.map(p => (
+                          <div key={p.id} className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-gray-800 break-words leading-snug">{p.name}</p>
+                              <p className="text-xs text-gray-500">{selected[p.id]} {p.unit || 'pcs'} × ৳{fmt(calcFinalPrice(p))}</p>
+                            </div>
+                            <span className="font-semibold text-gray-800 whitespace-nowrap">৳{fmt(calcFinalPrice(p) * selected[p.id])}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {replLines.length > 0 && (
+                    <div className="pb-2 border-b border-gray-50">
+                      <div className="flex justify-between items-center mb-1">
+                        <span className="font-semibold text-orange-700">🔄 রিপ্লেসমেন্ট (ফেরত)</span>
+                        <span className="text-xs text-gray-500">{replLines.length} টি পণ্য · {replPieces} পিস</span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {replLines.map(p => (
+                          <div key={p.id} className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-gray-800 break-words leading-snug">{p.name}</p>
+                              <p className="text-xs text-gray-500">{replacements[p.id]} {p.unit || 'pcs'} × ৳{fmt(calcFinalPrice(p))}</p>
+                            </div>
+                            <span className="font-semibold text-orange-600 whitespace-nowrap">-৳{fmt(calcFinalPrice(p) * replacements[p.id])}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )
+            })()}
             <div className="flex justify-between"><span className="text-gray-500">পণ্যের মোট</span><span className="font-semibold">৳{totalAmount.toLocaleString('en', { maximumFractionDigits: 2 })}</span></div>
             {promotionDiscount > 0 && <div className="flex justify-between text-pink-600"><span>🎁 প্রমোশন ছাড়</span><span>-৳{promotionDiscount.toFixed(2)}</span></div>}
             {promoPreview?.free_items?.length > 0 && (
