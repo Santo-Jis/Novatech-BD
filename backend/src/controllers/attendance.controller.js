@@ -785,7 +785,7 @@ const reviewLeaveRequest = async (req, res) => {
                 await query(
                     `INSERT INTO attendance (user_id, date, status, leave_approved, tenant_id) VALUES ($1, $2, 'leave', TRUE, $3)
                      ON CONFLICT (user_id, date)
-                     DO UPDATE SET status = 'leave', leave_approved = TRUE`,
+                     DO UPDATE SET status = 'leave', leave_approved = TRUE, salary_deduction = 0`,
                     [leave.user_id, dateStr, req.tenantId]
                 );
             }
