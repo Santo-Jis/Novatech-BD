@@ -20,4 +20,11 @@ const advanceSumSql = (worker, month, year) =>
     `(SELECT COALESCE(SUM(sa.amount), 0) FROM salary_advances sa
        WHERE sa.worker_id = ${worker} AND sa.month = ${month} AND sa.year = ${year})`;
 
-module.exports = { settleSalary, advanceSumSql };
+// মাস শেষ হওয়ার পরেই বেতন পাওনা হয় (Asia/Dhaka হিসাবে)।
+// চলতি বা ভবিষ্যৎ মাসে শুধু অগ্রিম দেওয়া যায়, বেতন পরিশোধ করা যায় না।
+const isMonthClosed = (month, year, now = new Date()) => {
+    const [y, m] = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' }).split('-').map(Number);
+    return year < y || (year === y && month < m);
+};
+
+module.exports = { settleSalary, advanceSumSql, isMonthClosed };

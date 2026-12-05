@@ -739,7 +739,7 @@ const getPublicSettings = async (req, res) => {
 //             + SR-এর ঘাটতি পরিশোধ (shortage_payments, cash_paid)
 // ক্যাশ আউট : নগদ খরচ (expenses; payment_method ফাঁকা হলে নগদ ধরা হয়, যেমন SR খরচ রিপোর্ট)
 //             + সাপ্লায়ারকে নগদ পরিশোধ (void বাদে)
-//             + নগদে দেওয়া বেতন (status='paid')
+//             + নগদে দেওয়া বেতন (status='paid') + নগদে দেওয়া অগ্রিম বেতন
 // ক্যাশ ব্যালেন্স = ক্যাশ ইন − ক্যাশ আউট
 //
 // দ্রষ্টব্য: daily_settlements এখানে ধরা হয় না — নইলে একই টাকা দুইবার গোনা হতো।
@@ -754,7 +754,7 @@ const getCashBalance = async (req, res) => {
         const P = [tenantId, CASH_BALANCE_START];
         const DHAKA_TODAY = "(NOW() AT TIME ZONE 'Asia/Dhaka')::date";
 
-        const [cashSales, collections, directColl, shortage, expense, supplier, salary, today] = await Promise.all([
+        const [cashSales, collections, directColl, shortage, expense, supplier, salary, advances, today] = await Promise.all([
             query(
                 `SELECT COALESCE(SUM(CASE WHEN payment_method = 'cash'   THEN total_amount
                                           WHEN payment_method = 'credit' THEN COALESCE(cash_received, 0)
@@ -791,6 +791,13 @@ const getCashBalance = async (req, res) => {
                    FROM salary_payments
                   WHERE tenant_id = $1 AND status = 'paid' AND payment_method = 'cash'
                     AND (COALESCE(paid_at, created_at) AT TIME ZONE 'Asia/Dhaka')::date >= $2::date`, P),
+            // নগদে দেওয়া অগ্রিম বেতন — দেওয়ার দিনেই ক্যাশ থেকে বেরোয়।
+            // বেতন পরিশোধের net_payable-এ অগ্রিম আগেই বাদ, তাই দুইবার গোনা হয় না।
+            query(
+                `SELECT COALESCE(SUM(amount), 0) AS total
+                   FROM salary_advances
+                  WHERE tenant_id = $1 AND payment_method = 'cash'
+                    AND advance_date >= $2::date`, P),
             // আজকের (Asia/Dhaka) নগদ ঢোকা/বেরোনো
             query(
                 `SELECT
@@ -818,9 +825,10 @@ const getCashBalance = async (req, res) => {
         const expenseCash    = n(expense);
         const supplierCash   = n(supplier);
         const salaryCash     = n(salary);
+        const advanceCash    = n(advances);
 
         const totalIn  = salesCash + collectionCash + shortageCash;
-        const totalOut = expenseCash + supplierCash + salaryCash;
+        const totalOut = expenseCash + supplierCash + salaryCash + advanceCash;
 
         return res.status(200).json({
             success: true,
@@ -830,7 +838,7 @@ const getCashBalance = async (req, res) => {
                 total_in:  totalIn,
                 total_out: totalOut,
                 in_parts:  { cash_sales: salesCash, collections: collectionCash, shortage_payments: shortageCash },
-                out_parts: { expenses: expenseCash, supplier_payments: supplierCash, salaries: salaryCash },
+                out_parts: { expenses: expenseCash, supplier_payments: supplierCash, salaries: salaryCash, salary_advances: advanceCash },
                 collections_count: parseInt(collections.rows[0]?.cnt || 0) + parseInt(directColl.rows[0]?.cnt || 0),
                 today: {
                     cash_in: n(today, 'cash_in_today'),

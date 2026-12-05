@@ -1,7 +1,7 @@
 const logger = require('../config/logger');
 const { query, withTransaction } = require('../config/db');
 const { addDuesLedgerEntry } = require('../services/dues.service');
-const { settleSalary, advanceSumSql } = require('../services/salaryAdvance.service');
+const { settleSalary, advanceSumSql, isMonthClosed } = require('../services/salaryAdvance.service');
 
 // ============================================================
 // GET SALARY SHEET (Admin/Accountant)
@@ -109,6 +109,9 @@ const getSalarySheet = async (req, res) => {
             queryParams
         );
 
+        // চলতি মাস শেষ না হলে বেতন এখনো পাওনা হয়নি — শুধু আনুমানিক দেখানো হয়
+        const monthClosed = isMonthClosed(currentMonth, currentYear);
+
         // নেট বেতন হিসাব (পরিশোধ না হলে)
         const enriched = result.rows.map(row => {
             const basic      = parseFloat(row.basic_salary         || 0);
@@ -134,7 +137,8 @@ const getSalarySheet = async (req, res) => {
                 advance_deduction:     advanceDeduction,
                 net_payable:           row.payment_id ? parseFloat(row.paid_amount || 0) : net,
                 calculated_net:        net,
-                is_paid:               !!row.payment_id && row.payment_status === 'paid'
+                is_paid:               !!row.payment_id && row.payment_status === 'paid',
+                is_payable:            monthClosed
             };
         });
 
@@ -143,6 +147,7 @@ const getSalarySheet = async (req, res) => {
             data: {
                 month:      currentMonth,
                 year:       currentYear,
+                month_closed: monthClosed,
                 workers:    enriched,
                 pagination: {
                     total:       totalWorkers,
@@ -303,6 +308,14 @@ const paySalary = async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: 'worker_id, month এবং year দিন।'
+            });
+        }
+
+        // মাস শেষ হওয়ার আগে বেতন পরিশোধ নয় (অগ্রিম আলাদাভাবে দেওয়া যায়)
+        if (!isMonthClosed(parseInt(month), parseInt(year))) {
+            return res.status(400).json({
+                success: false,
+                message: 'মাস শেষ না হওয়া পর্যন্ত বেতন পরিশোধ করা যাবে না। এখন শুধু অগ্রিম দেওয়া যাবে।'
             });
         }
 

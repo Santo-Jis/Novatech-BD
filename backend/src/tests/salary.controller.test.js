@@ -282,6 +282,20 @@ describe('paySalary — বেতন পরিশোধ', () => {
         expect(res.status).toHaveBeenCalledWith(400);
     });
 
+    test('চলতি মাসের বেতন পরিশোধ করা যাবে না (400)', async () => {
+        const [y, m] = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' }).split('-').map(Number);
+        const res = mockRes();
+        await paySalary(
+            { body: { worker_id: 'w1', month: m, year: y }, user: adminUser },
+            res
+        );
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith(
+            expect.objectContaining({ message: expect.stringContaining('মাস শেষ') })
+        );
+        expect(query).not.toHaveBeenCalled();
+    });
+
     test('ইতিমধ্যে পরিশোধ হলে 400', async () => {
         query.mockResolvedValueOnce({ rows: [{ id: 'pay-1' }] }); // existing payment
 

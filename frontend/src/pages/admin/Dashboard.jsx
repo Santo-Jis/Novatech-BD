@@ -715,6 +715,7 @@ function CashBalanceCard({ state, onRetry }) {
                   <Row title="কোম্পানির নগদ খরচ" value={fmtMoney(num(d.out_parts?.expenses))} />
                   <Row title="সাপ্লায়ারকে নগদ পরিশোধ" value={fmtMoney(num(d.out_parts?.supplier_payments))} />
                   <Row title="নগদে বেতন" value={fmtMoney(num(d.out_parts?.salaries))} />
+                  <Row title="নগদে অগ্রিম বেতন" value={fmtMoney(num(d.out_parts?.salary_advances))} />
                 </div>
                 <p className="text-[11px] text-gray-400">
                   {d.since ? `${d.since} থেকে হিসাব শুরু; তার আগের লেনদেন ও শুরুর (opening) ব্যালেন্স ধরা হয়নি।` : 'শুরুর (opening) ব্যালেন্স ধরা হয়নি।'} শুধু নগদ — ব্যাংক/বিকাশ/চেক বাদ। প্রতিটা লেনদেন নিজের তারিখে ধরা হয়; SR-এর হাতে থাকা (এখনো জমা না দেওয়া) নগদও এতে ধরা।

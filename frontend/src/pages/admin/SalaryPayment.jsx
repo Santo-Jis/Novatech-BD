@@ -284,6 +284,7 @@ export default function SalaryPayment() {
   const [month, setMonth]     = useState(now.getMonth() + 1)
   const [year, setYear]       = useState(now.getFullYear())
   const [data, setData]       = useState([])
+  const [monthClosed, setMonthClosed] = useState(true)
   const [loading, setLoading] = useState(true)
   const [search, setSearch]   = useState('')
   const [payTarget, setPayTarget]   = useState(null)
@@ -293,7 +294,10 @@ export default function SalaryPayment() {
   const fetchData = () => {
     setLoading(true)
     api.get(`/salary/sheet?month=${month}&year=${year}`)
-      .then(res => setData(res.data.data?.workers || []))
+      .then(res => {
+        setData(res.data.data?.workers || [])
+        setMonthClosed(res.data.data?.month_closed !== false)
+      })
       .catch(() => setData([]))
       .finally(() => setLoading(false))
   }
@@ -331,9 +335,11 @@ export default function SalaryPayment() {
   )
 
   const totalPaid   = filtered.filter(w => w.is_paid).reduce((s, w) => s + parseFloat(w.net_payable || 0), 0)
-  const totalUnpaid = filtered.filter(w => !w.is_paid).reduce((s, w) => s + parseFloat(w.calculated_net || w.net_payable || 0), 0)
+  // চলতি মাসের বেতন এখনো পাওনা হয়নি — 'বাকি' যোগফলে ধরা হয় না
+  const totalUnpaid = !monthClosed ? 0 : filtered.filter(w => !w.is_paid).reduce((s, w) => s + parseFloat(w.calculated_net || w.net_payable || 0), 0)
   const paidCount   = filtered.filter(w => w.is_paid).length
-  const unpaidCount = filtered.filter(w => !w.is_paid).length
+  const unpaidCount = !monthClosed ? 0 : filtered.filter(w => !w.is_paid).length
+  const totalAdvance = filtered.reduce((s, w) => s + parseFloat(w.advance_total || 0), 0)
 
   return (
     <div style={{ padding:'16px', paddingBottom:80, background:'#f8fafc', minHeight:'100vh' }}>
@@ -347,13 +353,21 @@ export default function SalaryPayment() {
         <button onClick={nextMonth} disabled={isCurrentMonth} style={{ border:'none', background:'none', padding:4, cursor: isCurrentMonth ? 'default' : 'pointer', color: isCurrentMonth ? '#cbd5e1' : '#64748b' }}><FiChevronRight size={20} /></button>
       </div>
 
+      {!loading && !monthClosed && (
+        <div style={{ background:'#fffbeb', border:'1px solid #fde68a', borderRadius:12, padding:'10px 14px', marginBottom:14, fontSize:12, color:'#92400e', lineHeight:1.6 }}>
+          ⏳ এই মাস এখনো চলছে — বেতন মাস শেষে পাওনা হবে। এখন শুধু <b>অগ্রিম</b> দেওয়া যাবে।
+          {totalAdvance > 0 && <> এই মাসে অগ্রিম দেওয়া হয়েছে মোট <b>{taka(totalAdvance)}</b>।</>}
+          <br />নিচের অঙ্কগুলো আনুমানিক (এখন পর্যন্ত উপস্থিতি কর্তন ও অগ্রিম ধরে)।
+        </div>
+      )}
+
       {/* Summary */}
       {!loading && data.length > 0 && (
         <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10, marginBottom:14 }}>
           <div style={{ background:'#fff', borderRadius:14, padding:'12px 14px', boxShadow:'0 1px 4px rgba(0,0,0,0.06)' }}>
             <div style={{ display:'flex', alignItems:'center', gap:6, marginBottom:4 }}>
               <span style={{ background:'#fef3c7', color:'#b45309', padding:5, borderRadius:8, display:'flex' }}><FiClock size={14} /></span>
-              <span style={{ fontSize:11, color:'#64748b' }}>বাকি বেতন</span>
+              <span style={{ fontSize:11, color:'#64748b' }}>{monthClosed ? 'বাকি বেতন' : 'বাকি বেতন (মাস শেষে)'}</span>
             </div>
             <p style={{ fontWeight:800, fontSize:16, color:'#b45309', margin:0 }}>{taka(totalUnpaid)}</p>
             <p style={{ fontSize:11, color:'#94a3b8', margin:'2px 0 0' }}>{unpaidCount}জন SR</p>
@@ -414,7 +428,8 @@ export default function SalaryPayment() {
 
                 {/* ডান */}
                 <div style={{ display:'flex', flexDirection:'column', alignItems:'flex-end', gap:5, marginLeft:10 }}>
-                  <span style={{ fontWeight:800, fontSize:15, color: worker.is_paid ? '#15803d' : '#b45309' }}>
+                  <span style={{ fontWeight:800, fontSize:15, color: worker.is_paid ? '#15803d' : (monthClosed ? '#b45309' : '#94a3b8') }}>
+                    {!worker.is_paid && !monthClosed && <span style={{ fontSize:10, fontWeight:500, marginRight:4 }}>আনুমানিক</span>}
                     {taka(worker.is_paid ? worker.net_payable : net)}
                   </span>
                   <div style={{ display:'flex', gap:6 }}>
@@ -432,7 +447,7 @@ export default function SalaryPayment() {
                         অগ্রিম
                       </button>
                     )}
-                    {!worker.is_paid && (net > 0 || parseFloat(worker.advance_total) > 0) && (
+                    {!worker.is_paid && monthClosed && (net > 0 || parseFloat(worker.advance_total) > 0) && (
                       <button
                         onClick={() => setPayTarget(worker)}
                         style={{ background:'#1d4ed8', color:'#fff', border:'none', borderRadius:8, padding:'5px 10px', fontSize:11, fontWeight:600, cursor:'pointer' }}
