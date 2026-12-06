@@ -111,19 +111,28 @@ const getTopProducts = async (req, res) => {
         const fromDate = from || new Date(new Date().setDate(1)).toISOString().split('T')[0];
         const toDate   = to   || today;
 
+        // sale_items টেবিল ব্যবহার হয় না (খালি); বিক্রির আইটেম sales_transactions.items JSON-এ থাকে।
         const result = await query(
             `SELECT
                 p.name AS product_name,
                 p.sku,
-                SUM(si.quantity)           AS total_qty,
-                SUM(si.subtotal)           AS total_revenue,
-                COUNT(DISTINCT si.sale_id) AS order_count,
-                AVG(si.unit_price)         AS avg_price
-             FROM sale_items si
-             JOIN products p ON si.product_id = p.id
-             JOIN sales_transactions st ON si.sale_id = st.id
-             WHERE st.date BETWEEN $1 AND $2
-             AND si.tenant_id = $4
+                SUM(x.qty)                 AS total_qty,
+                SUM(x.subtotal)            AS total_revenue,
+                COUNT(DISTINCT x.sale_id)  AS order_count,
+                CASE WHEN SUM(x.qty) > 0 THEN SUM(x.subtotal) / SUM(x.qty) ELSE 0 END AS avg_price
+             FROM (
+                SELECT st.id AS sale_id,
+                       NULLIF(i->>'product_id', '')::uuid          AS product_id,
+                       COALESCE((i->>'qty')::numeric, 0)            AS qty,
+                       COALESCE((i->>'subtotal')::numeric,
+                                (i->>'qty')::numeric * (i->>'price')::numeric, 0) AS subtotal
+                FROM sales_transactions st
+                CROSS JOIN LATERAL jsonb_array_elements(
+                    CASE WHEN jsonb_typeof(st.items) = 'array' THEN st.items ELSE '[]'::jsonb END) i
+                WHERE st.date BETWEEN $1 AND $2
+                  AND st.tenant_id = $4
+             ) x
+             JOIN products p ON p.id = x.product_id
              GROUP BY p.id, p.name, p.sku
              ORDER BY total_revenue DESC
              LIMIT $3`,

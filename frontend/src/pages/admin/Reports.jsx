@@ -278,6 +278,12 @@ export default function AdminReports() {
         { title: 'মোট বিক্রয়', dataIndex: 'total_sales', render: v => `৳${parseInt(v).toLocaleString()}` },
         { title: 'নগদ', dataIndex: 'cash', render: v => `৳${parseInt(v).toLocaleString()}` },
         { title: 'বাকি', dataIndex: 'credit', render: v => `৳${parseInt(v).toLocaleString()}` },
+      ] : groupBy === 'day' ? [
+        { title: 'তারিখ', dataIndex: 'date', render: v => new Date(v).toLocaleDateString('bn-BD') },
+        { title: 'Invoice', dataIndex: 'total_invoices' },
+        { title: 'মোট বিক্রয়', dataIndex: 'total_sales', render: v => `৳${parseInt(v || 0).toLocaleString()}` },
+        { title: 'নগদ', dataIndex: 'cash', render: v => `৳${parseInt(v || 0).toLocaleString()}` },
+        { title: 'বাকি', dataIndex: 'credit', render: v => `৳${parseInt(v || 0).toLocaleString()}` },
       ] : [
         { title: 'তারিখ', dataIndex: 'date', render: v => new Date(v).toLocaleDateString('bn-BD') },
         { title: 'Invoice', dataIndex: 'invoice_number' },
@@ -287,15 +293,23 @@ export default function AdminReports() {
         { title: 'পেমেন্ট', dataIndex: 'payment_method', render: v => <Badge variant={v} /> },
         { title: 'OTP', dataIndex: 'otp_verified', render: v => v ? '✅' : '❌' },
       ]
+      // দিন/SR গ্রুপে ব্যাকএন্ড summary পাঠায় না — records থেকে হিসাব
+      const sumField = k => data.records.reduce((a, r) => a + parseFloat(r[k] || 0), 0)
+      const summary = data.summary || (data.records.length ? {
+        total_sales:    sumField('total_sales'),
+        total_cash:     sumField('cash'),
+        total_credit:   sumField('credit'),
+        total_invoices: sumField('total_invoices'),
+      } : null)
       return (
         <div className="space-y-4">
-          {data.summary && (
+          {summary && (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               {[
-                ['মোট বিক্রয়', `৳${parseInt(data.summary.total_sales || 0).toLocaleString()}`, 'text-primary'],
-                ['নগদ', `৳${parseInt(data.summary.total_cash || 0).toLocaleString()}`, 'text-secondary'],
-                ['বাকি', `৳${parseInt(data.summary.total_credit || 0).toLocaleString()}`, 'text-amber-600'],
-                ['Invoice', data.summary.total_invoices || 0, 'text-gray-700 dark:text-gray-200'],
+                ['মোট বিক্রয়', `৳${parseInt(summary.total_sales || 0).toLocaleString()}`, 'text-primary'],
+                ['নগদ', `৳${parseInt(summary.total_cash || 0).toLocaleString()}`, 'text-secondary'],
+                ['বাকি', `৳${parseInt(summary.total_credit || 0).toLocaleString()}`, 'text-amber-600'],
+                ['Invoice', summary.total_invoices || 0, 'text-gray-700 dark:text-gray-200'],
               ].map(([l, v, c]) => (
                 <Card key={l} className="text-center">
                   <p className="text-xs text-gray-500 dark:text-gray-400">{l}</p>
@@ -308,7 +322,7 @@ export default function AdminReports() {
             <Card title="চার্ট">
               <SalesChart data={data.records.slice(0, 14).map(s => ({
                 date: new Date(s.date).toLocaleDateString('bn-BD', { month: 'short', day: 'numeric' }),
-                total: parseFloat(s.total_amount || 0)
+                total: parseFloat(s.total_sales ?? s.total_amount ?? 0)
               })).reverse()} />
             </Card>
           )}
@@ -441,7 +455,10 @@ export default function AdminReports() {
     if (!data || !Array.isArray(data)) return null
     const totalDiscount = data.reduce((s, p) => s + Number(p.total_discount_given || 0), 0)
     const totalUses     = data.reduce((s, p) => s + Number(p.use_count || 0), 0)
-    const activeCount   = data.filter(p => p.is_active).length
+    // মেয়াদ শেষ হলে "সক্রিয়" ধরা হবে না
+    const startOfToday  = new Date(); startOfToday.setHours(0, 0, 0, 0)
+    const isExpired     = p => !!p.end_date && new Date(p.end_date) < startOfToday
+    const activeCount   = data.filter(p => p.is_active && !isExpired(p) && p.approval_status !== 'pending').length
     const pendingCount  = data.filter(p => p.approval_status === 'pending').length
 
     return (
@@ -460,11 +477,12 @@ export default function AdminReports() {
               { title: 'অবস্থা', dataIndex: 'is_active', render: (v, r) =>
                   r.approval_status === 'pending'
                     ? <span className="text-amber-600 font-medium">অনুমোদনের অপেক্ষায়</span>
+                    : v && isExpired(r) ? <span className="text-red-500 font-medium">মেয়াদ শেষ</span>
                     : v ? <span className="text-green-600 font-medium">সক্রিয়</span> : <span className="text-gray-400">বন্ধ</span>
               },
               { title: 'ব্যবহার', dataIndex: 'use_count', render: v => v || 0 },
               { title: 'মোট ছাড়', dataIndex: 'total_discount_given', render: v => `৳${Number(v || 0).toLocaleString('bn-BD')}` },
-              { title: 'মেয়াদ',  dataIndex: 'end_date', render: v => new Date(v).toLocaleDateString('bn-BD') },
+              { title: 'মেয়াদ',  dataIndex: 'end_date', render: v => v ? new Date(v).toLocaleDateString('bn-BD') : '—' },
             ]}
             data={data}
             compact

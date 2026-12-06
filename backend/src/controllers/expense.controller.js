@@ -564,47 +564,83 @@ const getExpenseReport = async (req, res) => {
         );
 
         // Summary তৈরি করো
+        // বাতিল (rejected) খরচ মোটে ধরা হয় না।
         const byWorker = {};
         let total_amount    = 0;
         let approved_amount = 0;
+        let pending_amount  = 0;
+        const by_status = { pending: 0, approved: 0, rejected: 0 };
+
+        const records = result.rows.map(r => ({
+            ...r,
+            category: 'SR খরচ (যাতায়াত/খাবার/বিবিধ)',
+            amount:   r.total_amount
+        }));
 
         result.rows.forEach(r => {
             const amt = parseFloat(r.total_amount || 0);
-            total_amount += amt;
-            if (r.status === 'approved') approved_amount += amt;
+            by_status[r.status] = (by_status[r.status] || 0) + 1;
 
             if (!byWorker[r.worker_id]) {
                 byWorker[r.worker_id] = {
-                    worker_id:    r.worker_id,
-                    worker_name:  r.worker_name,
-                    employee_code:r.employee_code,
-                    manager_name: r.manager_name,
-                    total:        0,
-                    approved:     0,
-                    count:        0
+                    worker_id:       r.worker_id,
+                    name_bn:         r.worker_name,
+                    worker_name:     r.worker_name,
+                    employee_code:   r.employee_code,
+                    manager_name:    r.manager_name,
+                    transport_total: 0,
+                    food_total:      0,
+                    misc_total:      0,
+                    total:           0,
+                    approved:        0,
+                    count:           0,
+                    approved_count:  0,
+                    pending_count:   0,
+                    rejected_count:  0
                 };
             }
-            byWorker[r.worker_id].total   += amt;
-            byWorker[r.worker_id].count   += 1;
-            if (r.status === 'approved') byWorker[r.worker_id].approved += amt;
+            const w = byWorker[r.worker_id];
+            w.count += 1;
+            if (r.status === 'approved') w.approved_count += 1;
+            if (r.status === 'pending')  w.pending_count  += 1;
+            if (r.status === 'rejected') w.rejected_count += 1;
+
+            if (r.status === 'rejected') return;   // বাতিল — টাকার হিসাবে নয়
+
+            total_amount += amt;
+            w.total           += amt;
+            w.transport_total += parseFloat(r.transport_cost || 0);
+            w.food_total      += parseFloat(r.food_cost || 0);
+            w.misc_total      += parseFloat(r.misc_cost || 0);
+            if (r.status === 'approved') { approved_amount += amt; w.approved += amt; }
+            else if (r.status === 'pending') pending_amount += amt;
         });
+
+        const workers = Object.values(byWorker);
 
         const summary = {
             total_amount,
             approved_amount,
-            pending_amount:  total_amount - approved_amount,
+            pending_amount,
+            // manager রিপোর্ট পেজের জন্য (আগের নাম)
+            total_approved:  approved_amount,
+            total_pending:   pending_amount,
             total_count:     result.rows.length,
-            approved_count:  result.rows.filter(r => r.status === 'approved').length,
-            pending_count:   result.rows.filter(r => r.status === 'pending').length,
-            rejected_count:  result.rows.filter(r => r.status === 'rejected').length,
-            by_worker:       Object.values(byWorker)
+            approved_count:  by_status.approved,
+            pending_count:   by_status.pending,
+            rejected_count:  by_status.rejected,
+            by_worker:       workers
         };
+
+        // frontend (admin + manager রিপোর্ট পেজ) res.data.data-র ভেতর থেকে পড়ে,
+        // তাই সবকিছু data-র ভেতরেই দেওয়া হলো।
+        const payload = { records, summary, workers, by_status };
 
         // Excel export request হলে data পাঠাও (frontend নিজে generate করবে)
         if (exportType === 'excel') {
             return res.json({
                 success: true,
-                data: result.rows,
+                data: payload,
                 summary,
                 meta: { year: y, month: m, export: true }
             });
@@ -612,7 +648,7 @@ const getExpenseReport = async (req, res) => {
 
         return res.json({
             success: true,
-            data: result.rows,
+            data: payload,
             summary,
             meta: { year: y, month: m }
         });

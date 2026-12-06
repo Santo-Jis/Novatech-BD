@@ -599,7 +599,7 @@ const getLedger = async (req, res) => {
         if (includeSale) {
             unions.push(`
                 SELECT st.id::text, 'বিক্রয়' AS type, st.date,
-                       st.total_amount AS amount, st.payment_method,
+                       st.total_amount AS amount, st.payment_method::text AS payment_method,
                        c.shop_name AS party, u.name_bn AS worker_name,
                        st.invoice_number AS ref, 'income' AS entry_type
                 FROM sales_transactions st
