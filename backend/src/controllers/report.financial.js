@@ -107,12 +107,32 @@ const getPLStatement = async (req, res) => {
                 params
             ),
             // ── ৩. পরিচালন খরচ (SR রিপোর্ট + কোম্পানির খরচ + ব্যাচ রাইট-অফ) ──
+            // মাসিক ধরনের খরচ (ভাড়া, কিস্তি, বিল; এবং source = recurring/prepaid) এন্ট্রির
+            // তারিখের মাসের দিন সংখ্যা দিয়ে সমানভাবে ভাগ হয়ে দিন হিসেবে ধরা হয় —
+            // রিপোর্টের সময়ের যত দিন ওই মাসের ভেতরে পড়ে তত দিনের অংশ। (বেতনের মতোই accrual)
+            // বাকি খরচ (জ্বালানি, মেরামত, SR খরচ ইত্যাদি) যেদিন হয়েছে সেদিনেই ধরা হয়।
             query(
-                `SELECT e.expense_type, COALESCE(SUM(e.amount), 0) AS amount
-                 FROM expenses e
-                 JOIN users u ON e.user_id = u.id
-                 WHERE e.date BETWEEN $1 AND $2 AND e.tenant_id = $3 ${teamCond}
-                 GROUP BY e.expense_type
+                `SELECT x.expense_type, COALESCE(SUM(x.part), 0) AS amount
+                 FROM (
+                    SELECT e.expense_type,
+                           CASE WHEN m.periodic
+                                THEN e.amount * GREATEST(0, LEAST($2::date, m.m_end) - GREATEST($1::date, m.m_start) + 1)
+                                              / (m.m_end - m.m_start + 1)
+                                ELSE e.amount END AS part
+                    FROM expenses e
+                    JOIN users u ON e.user_id = u.id
+                    CROSS JOIN LATERAL (
+                        SELECT date_trunc('month', e.date)::date AS m_start,
+                               (date_trunc('month', e.date) + interval '1 month')::date - 1 AS m_end,
+                               (COALESCE(e.source, 'manual') IN ('recurring', 'prepaid')
+                                OR e.expense_type IN ('অফিস ভাড়া', 'গুদাম ভাড়া', 'কিস্তি',
+                                                      'বিদ্যুৎ বিল', 'পানি/গ্যাস বিল', 'ইন্টারনেট/ফোন বিল')) AS periodic
+                    ) m
+                    WHERE e.tenant_id = $3 ${teamCond}
+                      AND ( (NOT m.periodic AND e.date BETWEEN $1 AND $2)
+                         OR (m.periodic AND m.m_start <= $2::date AND m.m_end >= $1::date) )
+                 ) x
+                 GROUP BY x.expense_type
                  ORDER BY amount DESC`,
                 params
             ),

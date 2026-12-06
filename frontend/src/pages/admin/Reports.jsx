@@ -166,6 +166,9 @@ export default function AdminReports() {
         )}
         <div className="text-xs text-gray-400 space-y-1">
           <p>
+            ভাড়া, কিস্তি ও বিলের মতো <b>মাসিক খরচ</b> মাসের দিন সংখ্যা দিয়ে ভাগ করে দিন হিসেবে ধরা হয়েছে — বেছে নেওয়া সময়ের যত দিন ওই মাসে পড়ে তত দিনের অংশই খরচে আসে।
+          </p>
+          <p>
             বেতন ও কমিশন <b>প্রাপ্য (accrual)</b> ভিত্তিতে ধরা হয়েছে — পরিশোধ না হলেও এই সময়ের বেতন খরচে আসে
             ({payroll.staff_count || 0} জন কর্মী ও ম্যানেজার; এই সময়ে আসলে পরিশোধিত ৳{parseInt(payroll.net_paid || 0).toLocaleString()})।
             {payroll.manager_cost > 0 && <> এর মধ্যে ম্যানেজারদের বেতন ৳{parseInt(payroll.manager_cost).toLocaleString()}।</>}
