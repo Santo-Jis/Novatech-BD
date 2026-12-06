@@ -8,7 +8,7 @@ const fs   = require('fs');
 const path = require('path');
 const { query } = require('../config/db');
 const {
-    postCash, reverseCash, getBalance, getBalanceByCategory, CATEGORIES,
+    postCash, reverseCash, getBalance, getBalancesByAccount, getBalanceByCategory, CATEGORIES, ACCOUNTS,
 } = require('../services/cashLedger.service');
 
 const T = 'tenant-1';
@@ -81,6 +81,7 @@ describe('postCash — নতুন এন্ট্রি', () => {
         await expect(postCash(client, { ...base, direction: 'sideways' })).rejects.toMatchObject({ code: 'CASH_LEDGER_INVALID' });
         await expect(postCash(client, { ...base, category: 'lunch' })).rejects.toMatchObject({ code: 'CASH_LEDGER_INVALID' });
         await expect(postCash(client, { ...base, entryDate: '2026-02-30' })).rejects.toMatchObject({ code: 'CASH_LEDGER_INVALID' });
+        await expect(postCash(client, { ...base, account: 'paypal' })).rejects.toMatchObject({ code: 'CASH_LEDGER_INVALID' });
         await expect(postCash(client, { ...base, tenantId: null })).rejects.toMatchObject({ code: 'CASH_LEDGER_INVALID' });
         await expect(postCash(client, { ...base, sourceId: null })).rejects.toMatchObject({ code: 'CASH_LEDGER_INVALID' });
         expect(client.query).not.toHaveBeenCalled();
@@ -161,6 +162,26 @@ describe('getBalance', () => {
     });
 });
 
+describe('একাধিক অ্যাকাউন্ট', () => {
+    test('বিকাশ অ্যাকাউন্টে এন্ট্রি লেখা যায়', async () => {
+        const client = makeClient(rows(), rows({ id: 'B1' }));
+        await postCash(client, { ...base, account: 'bkash', sourceTable: 'supplier_payments', sourceId: 'p1', category: 'supplier_payment' });
+        expect(client.query.mock.calls[1][1][2]).toBe('bkash');
+    });
+
+    test('getBalancesByAccount: লেনদেন না থাকা অ্যাকাউন্টও ০ দিয়ে আসে', async () => {
+        query.mockResolvedValueOnce(rows(
+            { account: 'cash',  total_in: '1000', total_out: '250' },
+            { account: 'bank',  total_in: '0',    total_out: '4000' },
+        ));
+        const r = await getBalancesByAccount(T);
+        expect(Object.keys(r)).toEqual(ACCOUNTS);
+        expect(r.cash.balance).toBe(750);
+        expect(r.bank.balance).toBe(-4000);
+        expect(r.bkash).toEqual({ balance: 0, total_in: 0, total_out: 0 });
+    });
+});
+
 describe('মাইগ্রেশন ফাইলের সুরক্ষা', () => {
     const sql = fs.readFileSync(path.join(__dirname, '../../../migration_cash_ledger.sql'), 'utf8');
 
@@ -173,6 +194,11 @@ describe('মাইগ্রেশন ফাইলের সুরক্ষা',
     test('বদলানো/মোছা আটকানোর trigger ও RLS আছে', () => {
         expect(sql).toMatch(/BEFORE UPDATE OR DELETE ON cash_ledger/);
         expect(sql).toMatch(/ALTER TABLE cash_ledger ENABLE ROW LEVEL SECURITY/);
+    });
+
+    test('সার্ভিসের সব account ধাপ ২-এর CHECK-এ আছে', () => {
+        const s2 = fs.readFileSync(path.join(__dirname, '../../../migration_cash_ledger_backfill.sql'), 'utf8');
+        ACCOUNTS.forEach(a => expect(s2).toContain(`'${a}'`));
     });
 
     test('সার্ভিসের সব category মাইগ্রেশনের CHECK-এও আছে', () => {

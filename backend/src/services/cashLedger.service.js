@@ -9,6 +9,8 @@
 const { query } = require('../config/db');
 
 const DIRECTIONS = ['in', 'out'];
+// প্রতিটা অ্যাকাউন্টের ব্যালেন্স আলাদা। (SR-এর হাতের নগদের জন্য 'sr_holding' ধাপ ৬-এর পরে যোগ হবে।)
+const ACCOUNTS = ['cash', 'bkash', 'nagad', 'rocket', 'bank'];
 const CATEGORIES = [
     'cash_sale', 'collection', 'credit_payment', 'shortage_payment',
     'expense', 'supplier_payment', 'salary', 'salary_advance',
@@ -60,6 +62,7 @@ const postCash = async (client, {
     if (!tenantId) throw fail('tenantId দরকার', 'CASH_LEDGER_INVALID');
     if (!DIRECTIONS.includes(direction)) throw fail('direction শুধু in বা out', 'CASH_LEDGER_INVALID');
     if (!CATEGORIES.includes(category)) throw fail(`অজানা category: ${category}`, 'CASH_LEDGER_INVALID');
+    if (!ACCOUNTS.includes(account)) throw fail(`অজানা account: ${account}`, 'CASH_LEDGER_INVALID');
     const date = entryDate || todayBD();
     if (!isYmd(date)) throw fail('সঠিক তারিখ দিন (YYYY-MM-DD)', 'CASH_LEDGER_INVALID');
     if ((sourceTable === null) !== (sourceId === null || sourceId === undefined)) {
@@ -144,6 +147,32 @@ const getBalance = async (tenantId, { account = 'cash', from = null, upTo = null
     return { balance: round2(totalIn - totalOut), total_in: totalIn, total_out: totalOut };
 };
 
+/** সব অ্যাকাউন্টের ব্যালেন্স একসাথে (লেনদেন না থাকলেও প্রতিটা অ্যাকাউন্ট ০ দিয়ে আসে) */
+const getBalancesByAccount = async (tenantId, { from = null, upTo = null } = {}, runner = { query }) => {
+    if (!tenantId) throw fail('tenantId দরকার', 'CASH_LEDGER_INVALID');
+    if (from && !isYmd(from)) throw fail('from তারিখ সঠিক নয়', 'CASH_LEDGER_INVALID');
+    if (upTo && !isYmd(upTo)) throw fail('upTo তারিখ সঠিক নয়', 'CASH_LEDGER_INVALID');
+    const r = await runner.query(
+        `SELECT account,
+                COALESCE(SUM(amount) FILTER (WHERE direction = 'in'),  0) AS total_in,
+                COALESCE(SUM(amount) FILTER (WHERE direction = 'out'), 0) AS total_out
+           FROM cash_ledger
+          WHERE tenant_id = $1
+            AND ($2::date IS NULL OR entry_date >= $2::date)
+            AND ($3::date IS NULL OR entry_date <= $3::date)
+          GROUP BY account`,
+        [tenantId, from, upTo]
+    );
+    const byAcc = Object.fromEntries(r.rows.map(x => [x.account, x]));
+    const out = {};
+    for (const a of ACCOUNTS) {
+        const totalIn  = round2(byAcc[a]?.total_in);
+        const totalOut = round2(byAcc[a]?.total_out);
+        out[a] = { balance: round2(totalIn - totalOut), total_in: totalIn, total_out: totalOut };
+    }
+    return out;
+};
+
 /** ক্যাটাগরি অনুযায়ী ঢোকা/বেরোনোর যোগফল (উল্টো এন্ট্রি নিজ নিজ দিকে ধরা হয়, তাই নেট ঠিক থাকে) */
 const getBalanceByCategory = async (tenantId, { account = 'cash', from = null, upTo = null } = {}, runner = { query }) => {
     if (!tenantId) throw fail('tenantId দরকার', 'CASH_LEDGER_INVALID');
@@ -166,4 +195,4 @@ const getBalanceByCategory = async (tenantId, { account = 'cash', from = null, u
     }));
 };
 
-module.exports = { postCash, reverseCash, getBalance, getBalanceByCategory, CATEGORIES, DIRECTIONS };
+module.exports = { postCash, reverseCash, getBalance, getBalancesByAccount, getBalanceByCategory, CATEGORIES, DIRECTIONS, ACCOUNTS };
