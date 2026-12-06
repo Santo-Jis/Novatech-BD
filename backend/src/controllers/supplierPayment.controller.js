@@ -13,6 +13,7 @@
 
 const logger = require('../config/logger');
 const { query, withTransaction } = require('../config/db');
+const { postCash, reverseCash, accountOf, todayBD } = require('../services/cashLedger.service');
 
 // বকেয়া = গৃহীত মালের মূল্য (quantity_received × unit_cost) − সাপ্লায়ারকে মাল ফেরত − সক্রিয় (বাতিল নয়) পেমেন্ট।
 // মাল আসার আগে শুধু "অর্ডার করা" PO বকেয়া হয় না।
@@ -168,6 +169,21 @@ const paySupplier = async (req, res) => {
                     req.user.id, idempotency_key
                 ]
             );
+
+            // ক্যাশ লেজার: পদ্ধতির অ্যাকাউন্ট থেকে টাকা বেরোয় (নগদ/ব্যাংক/বিকাশ/নগদ মোবাইল)।
+            // cheque ও 'অন্যান্য' কোন অ্যাকাউন্ট থেকে গেল জানা নেই — লেজারে ওঠে না, লগে সতর্কতা থাকে
+            // এবং cash_ledger_compare.sql-এর রিপোর্ট ৩-এ "অচেনা পদ্ধতি" হিসেবে দেখা যায়।
+            const ledgerAccount = accountOf(payment_method || 'cash');
+            if (ledgerAccount) {
+                await postCash(client, {
+                    tenantId: req.tenantId, entryDate: todayBD(), direction: 'out', amount: parsedAmount,
+                    category: 'supplier_payment', account: ledgerAccount,
+                    sourceTable: 'supplier_payments', sourceId: payIns.rows[0].id,
+                    note: `সাপ্লায়ার পেমেন্ট — ${sup.rows[0].name}`, createdBy: req.user.id,
+                });
+            } else {
+                logger.warn(`⚠️ সাপ্লায়ার পেমেন্ট ${payIns.rows[0].id} (${payment_method}) ক্যাশ লেজারে ওঠেনি — অচেনা পদ্ধতি`);
+            }
 
             await allocatePayment(client, {
                 tenantId: req.tenantId, supplierId, paymentId: payIns.rows[0].id,
@@ -421,6 +437,11 @@ const voidSupplierPayment = async (req, res) => {
                 `DELETE FROM supplier_payment_allocations WHERE payment_id = $1 AND tenant_id = $2`,
                 [req.params.paymentId, req.tenantId]
             );
+            // ক্যাশ লেজারে উল্টো এন্ট্রি — টাকা অ্যাকাউন্টে ফেরে (লেজারে না থাকলে কিছু হয় না)
+            await reverseCash(client, {
+                tenantId: req.tenantId, sourceTable: 'supplier_payments', sourceId: req.params.paymentId,
+                reason: `সাপ্লায়ার পেমেন্ট বাতিল: ${reason}`, createdBy: req.user.id,
+            });
         });
 
         return res.status(200).json({ success: true, message: `৳${amount.toLocaleString()} পেমেন্ট বাতিল করা হয়েছে।` });
