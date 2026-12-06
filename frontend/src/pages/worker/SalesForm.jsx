@@ -265,6 +265,11 @@ export default function SalesForm() {
   const [cashNow, setCashNow] = useState('')
   // নগদ বিক্রিতে কাস্টমার বিলের বেশি দিলে: মোট কত নগদ দিল (ঐচ্ছিক) — বাড়তিটা পুরনো বাকি থেকে কাটা হয়
   const [cashGiven, setCashGiven] = useState('')
+  // কাস্টমার বিলের চেয়ে কম দিলে: আসলে কত নগদ পেল, আর "ছাড়" দিতে চাইলে কারণ। (বাকি রাখলে 'আংশিক' পদ্ধতিতে চলে যায়)
+  const [shortCash,   setShortCash]   = useState('')
+  const [shortType,   setShortType]   = useState(null)   // null | 'discount'
+  const [shortReason, setShortReason] = useState('')
+  const [shortCfg, setShortCfg] = useState({ enabled: false, step: 50, max: 0, pct: 0 })  // অ্যাডমিনের সেটিং (০ = সেই সীমা নেই)
   const [useCreditBalance, setUseCreditBalance] = useState(false)
   const [promoPreview, setPromoPreview] = useState(null) // ← নতুন: /promotions/calculate-এর ফলাফল
   const [promoSnapshot, setPromoSnapshot] = useState(null)   // অফলাইন প্রমোশন হিসাবের ক্যাশ
@@ -310,6 +315,16 @@ export default function SalesForm() {
     window.addEventListener('online', on)
     window.addEventListener('offline', off)
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
+  }, [])
+
+  // সর্বোচ্চ কত ছাড় দেওয়া যায় — না পেলে ছাড়ের অপশন লুকানো থাকবে
+  useEffect(() => {
+    api.get('/short-discounts/limit')
+      .then(r => {
+        const d = r.data?.data || {}
+        setShortCfg({ enabled: !!d.enabled, step: Number(d.step) || 0, max: Number(d.max) || 0, pct: Number(d.pct) || 0 })
+      })
+      .catch(() => setShortCfg({ enabled: false, step: 50, max: 0, pct: 0 }))
   }, [])
 
   useEffect(() => {
@@ -558,11 +573,35 @@ export default function SalesForm() {
   // সার্ভারই চূড়ান্ত বিল ধরে বাড়তি বের করে (cash_given পাঠাই) — এটা শুধু SR-কে হিসাব দেখানোর জন্য।
   const existingDue    = parseFloat(customer?.current_credit || 0)
   const cashGivenNum   = paymentMethod === 'cash' ? (parseFloat(cashGiven) || 0) : 0
-  const hasCashGiven   = paymentMethod === 'cash' && cashGiven !== '' && cashGivenNum > 0
+  const shortDiscountOn = paymentMethod === 'cash' && shortType === 'discount'
+  const hasCashGiven   = paymentMethod === 'cash' && !shortDiscountOn && cashGiven !== '' && cashGivenNum > 0
   const extraCash      = hasCashGiven ? Math.max(0, cashGivenNum - netAmount) : 0
   const cashGivenShort = hasCashGiven && cashGivenNum + 0.009 < netAmount
   const extraTooMuch   = extraCash > existingDue + 0.009
   const cashGivenValid = !hasCashGiven || (!cashGivenShort && !extraTooMuch)
+
+  // ── কম নগদ: বাকি না ছাড়? ───────────────────────────────────
+  // সর্বোচ্চ ছাড় = ফ্ল্যাট ও বিলের %-এর ছোটটা। (লাভ-ভিত্তিক গোপন সীমা সার্ভারে — এখানে দেখানো হয় না)
+  // সর্বোচ্চ ছাড় = রাউন্ড-অঙ্ক সীমা, বিলের % সীমা ও ঐচ্ছিক ফ্ল্যাট সীমার ছোটটা (সার্ভারের shortDiscountRules-এর সাথে মিল রাখতে হবে)।
+  // রাউন্ড: ৪০৫০ → ০, ৪০৭০ → ২০। বিলের ১% হলে: ১০৪০ → ১০, ৪০৪০ → ৪০।
+  const roundCap = shortCfg.step > 0
+    ? (Math.round(netAmount * 100) % Math.round(shortCfg.step * 100)) / 100
+    : Infinity
+  const capList = [roundCap]
+  if (shortCfg.max > 0) capList.push(shortCfg.max)
+  if (shortCfg.pct > 0) capList.push(Math.floor(netAmount * shortCfg.pct) / 100)
+  const maxShort    = shortCfg.enabled ? Math.floor(Math.min(...capList) + 1e-9) : 0   // পূর্ণ টাকায় নিচে (সার্ভারের সাথে একই)
+  const isRoundBill = shortCfg.enabled && shortCfg.step > 0 && roundCap <= 0.009
+  // অফার/প্রমো কোড/ফ্রি গিফট থাকলে ছাড় নেওয়া যাবে না
+  const hasOffer    = !!promoCode || (promotionDiscount || 0) > 0 || (promoPreview?.free_items?.length || 0) > 0
+  const shortCashNum    = parseFloat(shortCash) || 0
+  const shortAmount     = (paymentMethod === 'cash' && shortCashNum > 0 && shortCashNum < netAmount)
+                            ? Math.round((netAmount - shortCashNum) * 100) / 100 : 0
+  const creditRoom      = Math.max(0, parseFloat(customer?.credit_limit || 0) - parseFloat(customer?.current_credit || 0))
+  const shortFitsCredit = shortAmount > 0 && shortAmount <= creditRoom + 0.009
+  const shortDiscountValid = !shortDiscountOn || (
+    !hasOffer && shortAmount > 0 && shortAmount <= maxShort + 0.009 && shortReason.trim().length > 0
+  )
 
   const canCredit = isCreditType &&
     parseFloat(customer?.current_credit || 0) + dueAmount <= parseFloat(customer?.credit_limit || 0)
@@ -624,6 +663,15 @@ export default function SalesForm() {
       return
     }
 
+    if (!shortDiscountValid) {
+      toast.error(shortAmount <= 0
+        ? 'কাস্টমার আসলে কত নগদ দিল তা লিখুন (বিলের কম হতে হবে)।'
+        : shortAmount > maxShort + 0.009
+          ? `ছাড় সর্বোচ্চ ৳${maxShort.toLocaleString()} পর্যন্ত দেওয়া যায়।`
+          : 'ছাড়ের কারণ লিখুন।')
+      return
+    }
+
     if (!cashGivenValid) {
       toast.error(cashGivenShort
         ? 'কাস্টমারের দেওয়া নগদ মোট বিলের কম। বিল পুরো দিলে ঘরটা ফাঁকা রাখুন, কম দিলে "আংশিক" পদ্ধতি নিন।'
@@ -665,6 +713,8 @@ export default function SalesForm() {
             payment_method:     paymentMethod === 'partial' ? 'credit' : paymentMethod,
             cash_received:      paymentMethod === 'partial' ? cashNowNum : undefined,
             cash_given:         hasCashGiven ? cashGivenNum : undefined, // বিলের বেশি নগদ → সার্ভার বাকি থেকে কাটে
+            short_discount:        shortDiscountOn ? shortAmount : undefined,          // কম নগদে ছাড় → ম্যানেজার অনুমোদন
+            short_discount_reason: shortDiscountOn ? shortReason.trim() : undefined,
             replacement_items:  replacementItems,
             use_credit_balance: useCreditBalance,
             promo_code:         promoCode || undefined, // অফলাইনে লেখা প্রমো কোড sync-এ যাবে
@@ -727,6 +777,8 @@ export default function SalesForm() {
         payment_method:     paymentMethod === 'partial' ? 'credit' : paymentMethod,
         cash_received:      paymentMethod === 'partial' ? cashNowNum : undefined,
         cash_given:         hasCashGiven ? cashGivenNum : undefined, // বিলের বেশি নগদ → সার্ভার বাকি থেকে কাটে
+        short_discount:        shortDiscountOn ? shortAmount : undefined,          // কম নগদে ছাড় → ম্যানেজার অনুমোদন
+        short_discount_reason: shortDiscountOn ? shortReason.trim() : undefined,
         replacement_items:  replacementItems,
         use_credit_balance: useCreditBalance,
         receipt_photo:      receiptPhotoUrl || undefined,
@@ -1396,6 +1448,90 @@ export default function SalesForm() {
                 )}
                 {extraTooMuch && (
                   <p className="text-[11px] text-red-600">বাড়তি ৳{extraCash.toLocaleString()} কাস্টমারের মোট বাকির (৳{existingDue.toLocaleString()}) চেয়ে বেশি।</p>
+                )}
+              </div>
+            )}
+
+            {paymentMethod === 'cash' && (
+              <div className="rounded-2xl border-2 border-amber-200 bg-amber-50/60 p-4 space-y-2">
+                <label className="text-xs font-semibold text-gray-700">
+                  📉 কাস্টমার বিলের চেয়ে কম দিলে — আসলে কত নগদ পেলেন? (ঐচ্ছিক)
+                </label>
+                <input
+                  type="number" inputMode="decimal" min="0" value={shortCash}
+                  onChange={e => { setShortCash(e.target.value); if (!e.target.value) setShortType(null) }}
+                  placeholder={`বিল ৳${netAmount.toLocaleString('en', { maximumFractionDigits: 2 })} — কম দিলে পাওয়া অঙ্কটা লিখুন`}
+                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm bg-white"
+                />
+                {shortCfg.enabled && !hasOffer && maxShort > 0 && (
+                  <button type="button"
+                    onClick={() => setShortCash(String(Math.round((netAmount - maxShort) * 100) / 100))}
+                    className="text-[11px] font-semibold text-primary underline">
+                    ৳{(netAmount - maxShort).toLocaleString('en', { maximumFractionDigits: 2 })} (রাউন্ড) নিয়ে ছাড় দিতে চাই
+                  </button>
+                )}
+                {shortCash !== '' && shortAmount <= 0 && (
+                  <p className="text-[11px] text-red-600">নগদ ০-এর বেশি এবং মোট বিলের কম হতে হবে।</p>
+                )}
+                {shortAmount > 0 && (
+                  <>
+                    <p className="text-xs text-gray-700">
+                      কম পড়েছে <b className="text-red-600">৳{shortAmount.toLocaleString('en', { maximumFractionDigits: 2 })}</b> — এটা কীভাবে লিখবেন?
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button type="button"
+                        disabled={!shortFitsCredit}
+                        onClick={() => { setPaymentMethod('partial'); setCashNow(String(shortCashNum)); setShortType(null) }}
+                        className="py-2.5 rounded-xl border-2 border-gray-200 bg-white text-sm font-semibold text-gray-800 disabled:opacity-40 active:scale-95">
+                        📋 বাকি রাখব
+                      </button>
+                      <button type="button"
+                        disabled={maxShort <= 0 || hasOffer}
+                        onClick={() => setShortType('discount')}
+                        className={`py-2.5 rounded-xl border-2 text-sm font-semibold disabled:opacity-40 active:scale-95 ${shortType === 'discount' ? 'border-primary bg-primary/10 text-primary' : 'border-gray-200 bg-white text-gray-800'}`}>
+                        🏷️ ছাড় দেব
+                      </button>
+                    </div>
+                    {!shortFitsCredit && (
+                      <p className="text-[11px] text-gray-500">
+                        বাকি রাখা যাবে না — ক্রেডিট লিমিটে এখন মাত্র ৳{creditRoom.toLocaleString('en', { maximumFractionDigits: 2 })} জায়গা আছে।
+                      </p>
+                    )}
+                    {hasOffer ? (
+                      <p className="text-[11px] text-gray-500">অফার বা প্রমো কোড লাগানো থাকলে কম নগদের ছাড় দেওয়া যায় না।</p>
+                    ) : !shortCfg.enabled ? (
+                      <p className="text-[11px] text-gray-500">ছাড়ের সুবিধা এখন বন্ধ আছে (অ্যাডমিন চালু করলে পাবেন)।</p>
+                    ) : isRoundBill ? (
+                      <p className="text-[11px] text-gray-500">এই বিল ইতোমধ্যে রাউন্ড অঙ্কে (৳{netAmount.toLocaleString('en', { maximumFractionDigits: 2 })}) — এখানে ছাড় দেওয়া যায় না।</p>
+                    ) : maxShort <= 0 ? (
+                      <p className="text-[11px] text-gray-500">এই বিলের তুলনায় ছাড় দেওয়ার মতো অঙ্ক নেই।</p>
+                    ) : (
+                      <p className="text-[11px] text-gray-500">
+                        এই বিলে সর্বোচ্চ ছাড় ৳{maxShort.toLocaleString('en', { maximumFractionDigits: 2 })} — অর্থাৎ ৳{(netAmount - maxShort).toLocaleString('en', { maximumFractionDigits: 2 })} পর্যন্ত নামানো যায়।
+                      </p>
+                    )}
+                    {shortDiscountOn && (
+                      <div className="rounded-xl bg-white border border-amber-200 p-3 space-y-2">
+                        <div className="flex justify-between text-xs">
+                          <span className="text-emerald-700 font-semibold">💵 নগদ: ৳{shortCashNum.toLocaleString('en', { maximumFractionDigits: 2 })}</span>
+                          <span className="text-amber-700 font-semibold">🏷️ ছাড়: ৳{shortAmount.toLocaleString('en', { maximumFractionDigits: 2 })}</span>
+                        </div>
+                        <input
+                          type="text" value={shortReason} onChange={e => setShortReason(e.target.value)}
+                          placeholder="ছাড়ের কারণ (বাধ্যতামূলক)"
+                          className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm bg-white"
+                        />
+                        {shortAmount > maxShort + 0.009 ? (
+                          <p className="text-[11px] text-red-600">এক বিক্রিতে সর্বোচ্চ ৳{maxShort.toLocaleString()} ছাড় দেওয়া যায়।</p>
+                        ) : (
+                          <p className="text-[11px] text-gray-500">
+                            ম্যানেজার অনুমোদন দিলে ছাড় বিলে বসবে। বাতিল করলে ৳{shortAmount.toLocaleString('en', { maximumFractionDigits: 2 })} আপনার নগদ ঘাটতি হবে।
+                            (সর্বোচ্চ ছাড় ৳{maxShort.toLocaleString()})
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             )}

@@ -165,6 +165,7 @@ const ReturnApprovals        = IS_LIMITED_APP ? null : lazy(() => import('./page
 const ManagerPortalDevices   = IS_LIMITED_APP ? null : lazy(() => import('./pages/manager/PortalDevices'))
 const CommissionTeam         = IS_LIMITED_APP ? null : lazy(() => import('./pages/manager/CommissionTeam'))
 const ManagerCreditApprovals = IS_LIMITED_APP ? null : lazy(() => import('./pages/manager/ManagerCreditApprovals'))
+const ManagerShortDiscounts = IS_LIMITED_APP ? null : lazy(() => import('./pages/manager/ManagerShortDiscounts'))
 const ManagerReports         = IS_LIMITED_APP ? null : lazy(() => import('./pages/manager/Reports'))
 const ManagerSalarySheet     = IS_LIMITED_APP ? null : lazy(() => import('./pages/manager/SalarySheet'))
 const ManagerPortalReturns   = IS_LIMITED_APP ? null : lazy(() => import('./pages/manager/PortalReturnRequests'))
@@ -632,6 +633,7 @@ function AppWithPermissions() {
                 <Route path="customer-requests"          element={<CustomerRequestsPage />} />
                 <Route path="network-discovery"          element={<AdminNetworkDiscovery />} />
                 <Route path="credit-approvals"           element={<ManagerCreditApprovals />} />
+                <Route path="short-discounts"            element={<ManagerShortDiscounts />} />
                 <Route path="reports"                    element={<ManagerReports />} />
                 <Route path="salary-sheet"               element={<ManagerSalarySheet />} />
                 <Route path="portal-returns"             element={<ManagerPortalReturns />} />

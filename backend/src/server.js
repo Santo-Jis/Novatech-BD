@@ -206,6 +206,7 @@ const expenseRoutes             = require('./routes/expense.routes');
 const returnRoutes              = require('./routes/return.routes');
 const settingsRoutes            = require('./routes/settings.routes');   // ✅ public settings
 const creditApprovalRoutes      = require('./routes/creditApproval.routes'); // ✅ credit approval
+const shortDiscountRoutes        = require('./routes/shortDiscount.routes');   // ✅ কম নগদে ছাড় অনুমোদন
 const jisAiRoutes               = require('./routes/jisai.routes');           // ✅ JIS-AI WhatsApp integration
 const collectionRoutes          = require('./routes/collection.routes');       // ✅ collection (বাকি আদায়)
 const promotionRoutes           = require('./routes/promotion.routes');        // ← নতুন (Promotions)
@@ -275,6 +276,7 @@ app.use('/api/expense',                 expenseRoutes);
 app.use('/api/settings',                settingsRoutes);       // ✅ public settings (expense limits etc.)
 app.use('/api/return',                  returnRoutes);
 app.use('/api/credit-approvals',        creditApprovalRoutes); // ✅ credit approval workflow
+app.use('/api/short-discounts',         shortDiscountRoutes);  // ✅ কম নগদে ছাড় অনুমোদন
 app.use('/api/collections',             collectionRoutes);     // ✅ collection (বাকি আদায়)
 app.use('/api/promotions',              promotionRoutes);      // ← নতুন
 app.use('/api/company-posts',           companyPostRoutes);    // ✅ NEW (ফেজ ১)

@@ -109,7 +109,9 @@ const getDailyCommissionableSales = async (workerId, date) => {
             // বাকি অংশ আদায় হলে নিচের credit_payments/collections পথে যোগ হয়।
             `SELECT COALESCE(SUM(
                         CASE WHEN payment_method = 'credit' THEN COALESCE(cash_received, 0)
-                             ELSE total_amount END
+                             ELSE GREATEST(0, total_amount - CASE WHEN short_discount_status IN ('pending','approved')
+                                                                  THEN COALESCE(short_discount, 0) ELSE 0 END)
+                        END
                     ), 0) AS cash_sales
              FROM sales_transactions
              WHERE worker_id = $1 AND date = $2`,
@@ -206,7 +208,8 @@ const _spread = (amount, weights) => {
 const loadDayLines = async (workerId, date) => {
     const [salesRes, collRes, cpRes] = await Promise.all([
         query(
-            `SELECT id, items, payment_method, total_amount, cash_received
+            `SELECT id, items, payment_method, total_amount, cash_received,
+                    short_discount, short_discount_status
              FROM sales_transactions
              WHERE worker_id = $1 AND date = $2`,
             [workerId, date]
@@ -228,7 +231,7 @@ const loadDayLines = async (workerId, date) => {
     const lines = [];
 
     for (const r of (salesRes?.rows || [])) {
-        const c = r.payment_method === 'credit' ? _num(r.cash_received) : _num(r.total_amount);
+        const c = r.payment_method === 'credit' ? _num(r.cash_received) : Math.max(0, _num(r.total_amount) - _shortDeduct(r));
         lines.push({ kind: 'sale', id: r.id, commissionable: c, portions: _spread(c, _itemWeights(r.items)) });
     }
 
@@ -394,6 +397,12 @@ const _num = (v) => {
     return Number.isFinite(n) ? n : 0;
 };
 
+// কম-নগদে দেওয়া "ছাড়" (অনুমোদনের অপেক্ষায় বা অনুমোদিত) কমিশনযোগ্য বিক্রি থেকে বাদ যায় —
+// ছাড়ের টাকা আবার বিক্রি করে পোষাতে হবে। নামঞ্জুর হলে বাদ যায় না (ঘাটতি তখন SR-এর নিজের)।
+const _shortDeduct = (r) =>
+    (r && (r.short_discount_status === 'pending' || r.short_discount_status === 'approved'))
+        ? _num(r.short_discount) : 0;
+
 const allocateByLargestRemainder = (amounts, rate, target) => {
     const EPS    = 1e-9;
     const raw    = amounts.map(a => (a * rate) / 100);
@@ -440,7 +449,8 @@ const getDailyCommissionBreakdown = async (workerId, date, tenantId) => {
     const [salesRes, collRes, cpRes, storedRes] = await Promise.all([
         query(
             `SELECT st.id, st.invoice_number, st.payment_method, st.total_amount,
-                    st.net_amount, st.cash_received, st.created_at AS at, c.shop_name
+                    st.net_amount, st.cash_received, st.short_discount, st.short_discount_status,
+                    st.created_at AS at, c.shop_name
              FROM sales_transactions st
              LEFT JOIN customers c ON c.id = st.customer_id AND c.tenant_id = $3
              WHERE st.worker_id = $1 AND st.date = $2
@@ -487,7 +497,7 @@ const getDailyCommissionBreakdown = async (workerId, date, tenantId) => {
             customer:       r.shop_name || null,
             at:             r.at,
             amount:         _num(r.net_amount) || _num(r.total_amount),
-            commissionable: isCredit ? cash : _num(r.total_amount),
+            commissionable: isCredit ? cash : Math.max(0, _num(r.total_amount) - _shortDeduct(r)),
             // cash = পুরো নগদ, replacement = রিপ্লেসমেন্ট, partial = আংশিক নগদ, due = পুরো বাকি
             status:         r.payment_method === 'replacement' ? 'replacement'
                           : !isCredit ? 'cash' : (cash > 0 ? 'partial' : 'due'),

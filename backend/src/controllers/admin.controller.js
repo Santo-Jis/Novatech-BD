@@ -33,7 +33,7 @@ const SETTINGS_GROUPS = {
         label: 'বিক্রয় / OTP / GPS',
         keys: [
             'otp_required', 'otp_expiry_minutes',
-            'location_check_radius',
+            'location_check_radius', 'short_discount_enabled', 'short_discount_round_step', 'max_short_discount', 'max_short_discount_pct', 'short_discount_profit_share_pct',
         ],
     },
     vat: {

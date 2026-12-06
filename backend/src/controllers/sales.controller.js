@@ -24,6 +24,7 @@ const { denyWorkerOutsideTeam } = require('../services/teamAccess.service');
 
 // Firebase নোটিফিকেশন
 const { firebaseNotify } = require('../services/firebase.notify');
+const { effectiveMax } = require('../services/shortDiscountRules'); // কম-নগদে ছাড়ের সীমা
 
 // ✅ Real-time commission
 const { updateCommissionRealtime, getDailyCommissionableSales, getWorkerRateOverride, getDailyCommissionBreakdown, getSaleCommissionMap } = require('../services/commission.service');
@@ -174,6 +175,8 @@ const createSale = async (req, res) => {
             cash_given: cashGivenInput,      // বিকল্প: কাস্টমার মোট কত নগদ দিল — সার্ভার নিজেই (cash_given − বিল) বের করে বাকি থেকে কাটে
             idempotency_key,     // Offline duplicate প্রতিরোধ
             promo_code,          // ← নতুন (Phase ২): SR/কাস্টমার-এর দেওয়া কোড, থাকলে
+            short_discount: shortDiscountInput,        // কাস্টমার বিলের চেয়ে যত টাকা কম দিল ও SR ছাড় চাইছে (ম্যানেজার অনুমোদন লাগবে)
+            short_discount_reason: shortDiscountReason, // ছাড়ের কারণ (বাধ্যতামূলক)
         } = req.body;
 
         if (!customer_id || !items || !payment_method) {
@@ -503,6 +506,116 @@ const createSale = async (req, res) => {
             }
         }
 
+        // ── কম নগদে "ছাড়" (ম্যানেজার অনুমোদন সাপেক্ষে) ─────────────────────
+        // উদাহরণ: বিল ১৩৩৫, কাস্টমার ১৩০০ দিল → short_discount=৩৫, cash_received=১৩০০।
+        // net_amount বিলই থাকে; cash_received হাতে পাওয়া আসল নগদ, তাই সেটলমেন্টে নগদ মেলে।
+        // অ্যাডমিনের সেট করা সর্বোচ্চ সীমা (max_short_discount) পার হলে আটকায়।
+        // ম্যানেজার অনুমোদন দিলে ছাড় বিলে বসে; বাতিল করলে অঙ্কটা SR-এর নগদ ঘাটতি হয়।
+        // (বাকি রাখতে চাইলে এই পথ নয় — "আংশিক" পদ্ধতি, যেটা ক্রেডিট লিমিটের ভেতরে চলে।)
+        let shortDiscount = 0;
+        const hasShortDiscount = shortDiscountInput !== undefined && shortDiscountInput !== null && shortDiscountInput !== '';
+        if (hasShortDiscount) {
+            const sd = Math.round(Number(shortDiscountInput) * 100) / 100;
+            if (!Number.isFinite(sd) || sd < 0) {
+                return res.status(400).json({ success: false, message: 'ছাড়ের পরিমাণ সঠিক নয়।' });
+            }
+            if (sd > 0) {
+                if (payment_method !== 'cash') {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'ছাড় শুধু \"নগদ\" বিক্রিতে দেওয়া যায়। বাকি রাখতে চাইলে \"আংশিক\" পদ্ধতি নিন।'
+                    });
+                }
+                if (duePayment > 0) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'একই বিক্রিতে ছাড় আর পুরনো বাকি আদায় একসাথে করা যায় না।'
+                    });
+                }
+                // অফার/প্রমো কোড/ফ্রি গিফট থাকলে কম-নগদে ছাড় নয় — একই বিক্রিতে দুই ধরনের ছাড় জমা হতে দেওয়া হয় না
+                if (applicablePromotions.length > 0 || (Number(promotionDiscount) || 0) > 0 ||
+                    (promo_code && String(promo_code).trim())) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'অফার বা প্রমো কোড লাগানো বিক্রিতে কম নগদের ছাড় দেওয়া যায় না।'
+                    });
+                }
+                if (!shortDiscountReason || !String(shortDiscountReason).trim()) {
+                    return res.status(400).json({ success: false, message: 'ছাড়ের কারণ লিখুন।' });
+                }
+                // ── সীমা: মাস্টার সুইচ + রাউন্ড-অঙ্ক নিয়ম + (ঐচ্ছিক) ফ্ল্যাট ৳ ও বিলের % ──
+                const cfgRes = await query(
+                    "SELECT key, value FROM system_settings WHERE tenant_id = $1 AND key = ANY($2::text[])",
+                    [req.tenantId, ['short_discount_enabled', 'short_discount_round_step', 'max_short_discount', 'max_short_discount_pct']]
+                );
+                const cfg = Object.fromEntries(cfgRes.rows.map(r => [r.key, r.value]));
+                if (cfg.short_discount_enabled !== 'true') {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'এই কোম্পানিতে কম নগদে ছাড় দেওয়ার সুবিধা চালু নেই। অ্যাডমিনকে বলুন।'
+                    });
+                }
+                const stepRaw = parseFloat(cfg.short_discount_round_step ?? '50');
+                const step    = Number.isFinite(stepRaw) ? Math.max(0, stepRaw) : 50;
+                const maxShort = effectiveMax({
+                    netAmount,
+                    step,
+                    flat: parseFloat(cfg.max_short_discount || '0') || 0,
+                    pct:  Math.min(100, Math.max(0, parseFloat(cfg.max_short_discount_pct || '0') || 0)),
+                });
+                if (maxShort <= 0) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'এই বিল ইতোমধ্যে রাউন্ড অঙ্কে — এখানে কোনো ছাড় দেওয়া যায় না।'
+                    });
+                }
+                if (sd > maxShort + 0.009) {
+                    return res.status(400).json({
+                        success: false,
+                        message: `এই বিলে সর্বোচ্চ ৳${maxShort.toLocaleString()} ছাড় দেওয়া যায়। আপনি ৳${sd.toLocaleString()} চেয়েছেন।`
+                    });
+                }
+                if (sd >= netAmount) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'ছাড় মোট বিলের কম হতে হবে।'
+                    });
+                }
+
+                // ── লাভ-ভিত্তিক সীমা: ছাড় এই বিক্রির লাভের একটা অংশের বেশি হতে পারবে না ──
+                // লাভ পুরো বিলের যোগফল (কোনো পণ্য ০% আর কোনোটা ৫০% লাভের হলেও মিলিয়ে গড়): Σ পরিমাণ × (দাম − ক্রয়মূল্য) − রিপ্লেসমেন্ট মূল্য
+                // (রিপ্লেসমেন্টের ক্রয়মূল্য ফেরত ধরা হয়নি — ইচ্ছাকৃতভাবে কড়া দিকে)।
+                // অংশের % অ্যাডমিন ঠিক করে (short_discount_profit_share_pct, ডিফল্ট ৫০)।
+                // কোনো পণ্যের ক্রয়মূল্য ০/অজানা হলে লাভ বের করা যায় না — তখন শুধু ফ্ল্যাট সীমা খাটে।
+                const costKnown = processedItems.length > 0 &&
+                    processedItems.every(it => (Number(it.unit_cost) || 0) > 0);
+                if (costKnown) {
+                    const shareRes = await query(
+                        "SELECT value FROM system_settings WHERE key = 'short_discount_profit_share_pct' AND tenant_id = $1",
+                        [req.tenantId]
+                    );
+                    let sharePct = parseFloat(shareRes.rows[0]?.value ?? '50');
+                    if (!Number.isFinite(sharePct)) sharePct = 50;
+                    sharePct = Math.min(100, Math.max(0, sharePct));
+
+                    const grossProfit = processedItems.reduce(
+                        (sum, it) => sum + (Number(it.qty) || 0) * ((Number(it.price) || 0) - (Number(it.unit_cost) || 0)), 0
+                    ) - (Number(promotionDiscount) || 0) - (Number(replacementValue) || 0);
+                    const profitCap = Math.floor(Math.max(0, grossProfit) * sharePct) / 100;
+
+                    if (sd > profitCap + 0.009) {
+                        return res.status(400).json({
+                            success: false,
+                            // ইচ্ছাকৃতভাবে কোনো অঙ্ক/লাভের আভাস দেওয়া হয় না — লাভ কাউকে দেখানো যাবে না
+                            message: 'এই বিলে এত ছাড় দেওয়া যাচ্ছে না। ছাড় কমিয়ে আবার চেষ্টা করুন, বা বাকি রাখুন।'
+                        });
+                    }
+                }
+                shortDiscount = sd;
+                cashReceived  = Math.round((netAmount - sd) * 100) / 100;
+            }
+        }
+
         // Invoice নম্বর
         const invoiceNumber = await generateInvoiceNumber();
 
@@ -746,6 +859,18 @@ const createSale = async (req, res) => {
                     req.tenantId  // SaaS: tenant isolation
                 ]
             );
+
+            // ছাড় থাকলে সেটা pending হিসেবে বিক্রির সারিতে লিখে রাখো (একই transaction)
+            if (shortDiscount > 0) {
+                await client.query(
+                    `UPDATE sales_transactions
+                     SET short_discount = $1,
+                         short_discount_status = 'pending',
+                         short_discount_reason = $2
+                     WHERE id = $3 AND tenant_id = $4`,
+                    [shortDiscount, String(shortDiscountReason).trim(), result.rows[0].id, req.tenantId]
+                );
+            }
 
             // ── প্রমোশন usage রেকর্ড + ফ্রি গিফট stock deduct ────────────────
             // একই transaction-এর অংশ: sale rollback হলে এগুলোও rollback হয়,
@@ -1010,6 +1135,15 @@ const createSale = async (req, res) => {
             );
         }
 
+        // ছাড় অনুমোদনের অপেক্ষায় — ম্যানেজারকে জানাও (ব্যর্থ হলেও বিক্রি আটকাবে না)
+        if (shortDiscount > 0 && req.user.manager_id) {
+            firebaseNotify(`live/short_discount/${req.user.manager_id}`, {
+                saleId: saleResult.id, invoiceNumber, amount: shortDiscount,
+                srName: req.user.name_bn || req.user.name_en || '', shopName: cust.shop_name,
+                at: new Date().toISOString(),
+            }).catch(e => logger.warn('[Sale] short-discount notify skipped:', e.message));
+        }
+
         // ✅ REAL-TIME COMMISSION: sale-এর পরেই commission হিসাব করো
         // Main transaction-এর বাইরে — fail হলেও sale cancel হবে না।
         // Midnight job reconciliation হিসেবে থাকবে।
@@ -1075,6 +1209,8 @@ const createSale = async (req, res) => {
                 cash_received:        cashReceived,
                 credit_used:          creditUsed,
                 due_amount:           creditUsed,
+                short_discount:        shortDiscount,
+                short_discount_status: shortDiscount > 0 ? 'pending' : null,
                 discount_amount:      discountAmount,
                 promotion_discount:   promotionDiscount,
                 applied_promotions:   applicablePromotions.map(a => ({

@@ -158,6 +158,39 @@ export default function AdminSettings() {
             onChange={e => set('otp_expiry_minutes', e.target.value)} />
           <Input label="GPS রেডিয়াস (মিটার)" type="number" value={settings.location_check_radius || '5'}
             onChange={e => set('location_check_radius', e.target.value)} />
+          <div className="col-span-2 border-t border-gray-100 pt-3">
+            <p className="text-sm font-semibold text-gray-800 mb-2">কম নগদে ছাড় (কাস্টমার বিলের চেয়ে কম দিলে)</p>
+            <div className="flex gap-3 mb-1">
+              {['true', 'false'].map(v => (
+                <label key={v} className="flex items-center gap-2 cursor-pointer">
+                  <input type="radio" name="short_discount_enabled" value={v}
+                    checked={(settings.short_discount_enabled || 'false') === v}
+                    onChange={() => set('short_discount_enabled', v)} className="accent-primary" />
+                  <span className="text-sm">{v === 'true' ? 'চালু' : 'বন্ধ'}</span>
+                </label>
+              ))}
+            </div>
+            <p className="text-xs text-gray-400">SR ছাড় বেছে নিলে ম্যানেজার অনুমোদন দেবে। অফার/প্রমো কোড থাকা বিক্রিতে ছাড় চলে না।</p>
+          </div>
+          <div className="col-span-2">
+            <Input label="রাউন্ড অঙ্কের ধাপ (৳) — ০ = এই নিয়ম বন্ধ" type="number" min="0" value={settings.short_discount_round_step ?? '50'}
+              onChange={e => set('short_discount_round_step', e.target.value)} />
+            <p className="text-xs text-gray-400 mt-1">বিলকে শুধু নিচের নিকটতম এই ধাপের গুণিতক পর্যন্ত নামানো যাবে। ৫০ হলে: ৪০৫০ → কোনো ছাড় নয়, ৪০৭০ → সর্বোচ্চ ২০, ৪০৯৯ → সর্বোচ্চ ৪৯।</p>
+          </div>
+          <div className="col-span-2">
+            <Input label="অতিরিক্ত ফ্ল্যাট সীমা (৳, প্রতি বিক্রিতে) — ০ = নেই" type="number" min="0" value={settings.max_short_discount || '0'}
+              onChange={e => set('max_short_discount', e.target.value)} />
+          </div>
+          <div className="col-span-2">
+            <Input label="বিলের সর্বোচ্চ কত % (০ = এই সীমা নেই)" type="number" min="0" max="100" value={settings.max_short_discount_pct ?? '1'}
+              onChange={e => set('max_short_discount_pct', e.target.value)} />
+            <p className="text-xs text-gray-400 mt-1">বিল যত ছোট, ছাড়ও তত ছোট। ১% হলে: ৪০৪০ টাকার বিলে সর্বোচ্চ ৪০, ১০৪০ টাকার বিলে সর্বোচ্চ ১০। রাউন্ড-অঙ্ক নিয়ম, ফ্ল্যাট সীমা আর % সীমা — তিনটার ছোটটাই খাটে (পূর্ণ টাকায় নিচে)।</p>
+          </div>
+          <div className="col-span-2">
+            <Input label="ছাড় সর্বোচ্চ কত % লাভ থেকে (প্রতি বিক্রির লাভের)" type="number" min="0" max="100" value={settings.short_discount_profit_share_pct || '50'}
+              onChange={e => set('short_discount_profit_share_pct', e.target.value)} />
+            <p className="text-xs text-gray-400 mt-1">পুরো বিলের মোট লাভের (সব পণ্য মিলিয়ে গড়) এর বেশি % ছাড় হতে পারবে না। এই হিসাব শুধু সার্ভারে হয়; লাভের অঙ্ক SR বা ম্যানেজার কাউকে দেখানো হয় না। কোনো পণ্যের ক্রয়মূল্য না থাকলে এই সীমা খাটে না, শুধু উপরের সীমাগুলো খাটে।</p>
+          </div>
         </div>
       </Card>
 

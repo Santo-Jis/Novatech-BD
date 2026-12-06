@@ -59,6 +59,7 @@ const navGroups = [
       { path: '/manager/settlements',      icon: <FiCheckSquare />, label: 'হিসাব' },
       { path: '/manager/sr-ledger',        icon: <FiFileText />,    label: 'SR Ledger' },
       { path: '/manager/credit-approvals', icon: <FiCreditCard />,  label: 'Credit Approvals' },
+      { path: '/manager/short-discounts', icon: <FiCheckSquare />, label: 'ছাড় অনুমোদন' },
       { path: '/manager/expense',          icon: <FiFileText />,    label: 'খরচ অনুমোদন' },
     ],
   },
