@@ -17,6 +17,11 @@ const CATEGORIES = [
     'opening', 'adjustment',
 ];
 
+// পেমেন্ট পদ্ধতি → অ্যাকাউন্ট (SQL ফাংশন cash_ledger_account_of()-এর সাথে হুবহু এক)।
+// অচেনা পদ্ধতি (cheque, other ইত্যাদি) null — যে কোড null পায় তাকে লেনদেন আটকাতে হবে, আন্দাজে ধরা যাবে না।
+const ACCOUNT_BY_METHOD = { cash: 'cash', bkash: 'bkash', nagad: 'nagad', rocket: 'rocket', bank: 'bank', bank_transfer: 'bank' };
+const accountOf = (method) => ACCOUNT_BY_METHOD[String(method ?? '').trim().toLowerCase()] || null;
+
 const todayBD = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
 const round2  = (v) => Math.round((parseFloat(v) || 0) * 100) / 100;
 const isYmd   = (s) => {
@@ -195,4 +200,4 @@ const getBalanceByCategory = async (tenantId, { account = 'cash', from = null, u
     }));
 };
 
-module.exports = { postCash, reverseCash, getBalance, getBalancesByAccount, getBalanceByCategory, CATEGORIES, DIRECTIONS, ACCOUNTS };
+module.exports = { postCash, reverseCash, getBalance, getBalancesByAccount, getBalanceByCategory, CATEGORIES, DIRECTIONS, ACCOUNTS, accountOf, todayBD };

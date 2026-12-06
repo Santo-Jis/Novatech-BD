@@ -205,3 +205,19 @@ describe('মাইগ্রেশন ফাইলের সুরক্ষা',
         CATEGORIES.forEach(c => expect(sql).toContain(`'${c}'`));
     });
 });
+
+describe('accountOf — পদ্ধতি → অ্যাকাউন্ট (SQL ফাংশনের সাথে এক)', () => {
+    const { accountOf } = require('../services/cashLedger.service');
+    test.each([
+        ['cash', 'cash'], ['bkash', 'bkash'], ['nagad', 'nagad'], ['rocket', 'rocket'],
+        ['bank', 'bank'], ['bank_transfer', 'bank'], [' BKash ', 'bkash'],
+    ])('%s → %s', (m, a) => expect(accountOf(m)).toBe(a));
+    test.each([['cheque'], ['other'], [''], [null], [undefined]])('%s → null (আটকাতে হবে)', (m) => expect(accountOf(m)).toBeNull());
+    test('SQL ফাংশনে যে পদ্ধতিগুলো আছে সবই এখানেও আছে', () => {
+        const sql = require('fs').readFileSync(require('path').join(__dirname, '../../../migration_cash_ledger_backfill.sql'), 'utf8');
+        ['cash', 'bkash', 'nagad', 'rocket', 'bank', 'bank_transfer'].forEach(m => {
+            expect(sql).toContain(`WHEN '${m}'`);
+            expect(accountOf(m)).not.toBeNull();
+        });
+    });
+});

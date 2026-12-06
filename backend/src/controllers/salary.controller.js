@@ -1,5 +1,6 @@
 const logger = require('../config/logger');
 const { query, withTransaction } = require('../config/db');
+const { postCash, reverseCash, accountOf, todayBD } = require('../services/cashLedger.service');
 const { addDuesLedgerEntry } = require('../services/dues.service');
 const { settleSalary, advanceSumSql, isMonthClosed } = require('../services/salaryAdvance.service');
 
@@ -311,6 +312,11 @@ const paySalary = async (req, res) => {
             });
         }
 
+        // পদ্ধতি অচেনা হলে কোন অ্যাকাউন্ট থেকে টাকা বেরোল জানা যায় না — আগেই থামাও
+        if (!accountOf(payment_method)) {
+            return res.status(400).json({ success: false, message: 'পেমেন্ট পদ্ধতি সঠিক নয়।' });
+        }
+
         // মাস শেষ হওয়ার আগে বেতন পরিশোধ নয় (অগ্রিম আলাদাভাবে দেওয়া যায়)
         if (!isMonthClosed(parseInt(month), parseInt(year))) {
             return res.status(400).json({
@@ -403,12 +409,12 @@ const paySalary = async (req, res) => {
             }
 
             // salary_payments এ রেকর্ড সংরক্ষণ
-            await client.query(
+            const salaryInsert = await client.query(
                 `INSERT INTO salary_payments (worker_id, month, year, basic_salary, sales_commission,
                      attendance_bonus, total_commission, attendance_deduction,
                      outstanding_dues_deducted, net_payable, payment_method,
                      payment_reference, note, approved_by, paid_at, status, tenant_id,
-                     advance_deducted, advance_carried_to_dues) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW(),'paid',$15,$16,$17)`,
+                     advance_deducted, advance_carried_to_dues) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW(),'paid',$15,$16,$17) RETURNING id`,
                 [
                     worker_id, parseInt(month), parseInt(year),
                     basic, salesComm, attBonus, totalComm,
@@ -418,6 +424,17 @@ const paySalary = async (req, res) => {
                     advanceDeducted, advanceCarried
                 ]
             );
+
+            // ক্যাশ লেজার: পরিশোধের পদ্ধতি অনুযায়ী অ্যাকাউন্ট থেকে নেট টাকা বেরোয়
+            // (অগ্রিম আগেই কাটা, তাই অগ্রিম এখানে দুইবার গোনা হয় না)
+            const salaryId = salaryInsert?.rows?.[0]?.id;
+            if (!salaryId) throw new Error('বেতনের রেকর্ড আইডি পাওয়া যায়নি');
+            await postCash(client, {
+                tenantId: req.tenantId, entryDate: todayBD(), direction: 'out', amount: netPayable,
+                category: 'salary', account: accountOf(payment_method),
+                sourceTable: 'salary_payments', sourceId: salaryId,
+                note: `বেতন ${month}/${year} — ${worker.name_bn}`, createdBy: req.user.id,
+            });
 
             // commission টেবিলও paid=true করো
             await client.query(
@@ -547,6 +564,12 @@ const cancelSalaryPayment = async (req, res) => {
             // salary_payments মুছুন
             await client.query(`DELETE FROM salary_payments WHERE id = $1
              AND tenant_id = $2`, [id, req.tenantId]);
+
+            // ক্যাশ লেজারে উল্টো এন্ট্রি — টাকা অ্যাকাউন্টে ফিরে আসে (লেজারে না থাকলে কিছু হয় না)
+            await reverseCash(client, {
+                tenantId: req.tenantId, sourceTable: 'salary_payments', sourceId: id,
+                reason: 'বেতন পরিশোধ বাতিল', createdBy: req.user.id,
+            });
 
             // commission unpaid করুন
             await client.query(

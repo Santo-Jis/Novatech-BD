@@ -1,5 +1,6 @@
 const logger = require('../config/logger');
 const { query, withTransaction } = require('../config/db');
+const { postCash, reverseCash, accountOf } = require('../services/cashLedger.service');
 
 const METHODS = ['cash', 'bkash', 'nagad', 'bank', 'rocket'];
 const todayBD = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
@@ -83,6 +84,13 @@ const createAdvance = async (req, res) => {
                 [req.tenantId, worker_id, amount, date, month, year, payment_method,
                  note?.trim() || null, req.user.id]
             );
+            // ক্যাশ লেজার: অগ্রিম দেওয়ার তারিখে, দেওয়ার পদ্ধতির অ্যাকাউন্ট থেকে টাকা বেরোয়
+            await postCash(client, {
+                tenantId: req.tenantId, entryDate: date, direction: 'out', amount,
+                category: 'salary_advance', account: accountOf(payment_method),
+                sourceTable: 'salary_advances', sourceId: inserted.rows[0].id,
+                note: `অগ্রিম বেতন ${date}`, createdBy: req.user.id,
+            });
             await client.query(
                 `INSERT INTO audit_logs (user_id, action, table_name, record_id, new_value, tenant_id)
                  VALUES ($1, 'SALARY_ADVANCE', 'salary_advances', $2, $3, $4)`,
@@ -111,6 +119,11 @@ const deleteAdvance = async (req, res) => {
             await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [adv.worker_id]);
             await assertNotPaid(client, adv.worker_id, adv.month, adv.year);
             await client.query('DELETE FROM salary_advances WHERE id = $1', [adv.id]);
+            // ক্যাশ লেজারে উল্টো এন্ট্রি — অগ্রিমের টাকা অ্যাকাউন্টে ফিরে আসে
+            await reverseCash(client, {
+                tenantId: req.tenantId, sourceTable: 'salary_advances', sourceId: adv.id,
+                reason: 'অগ্রিম বাতিল', createdBy: req.user.id,
+            });
             await client.query(
                 `INSERT INTO audit_logs (user_id, action, table_name, record_id, old_value, tenant_id)
                  VALUES ($1, 'SALARY_ADVANCE_DELETE', 'salary_advances', $2, $3, $4)`,

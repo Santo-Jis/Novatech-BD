@@ -19,6 +19,11 @@ jest.mock('../config/db', () => ({
     query:           jest.fn(),
     withTransaction: jest.fn(),
 }));
+jest.mock('../services/cashLedger.service', () => ({
+    ...jest.requireActual('../services/cashLedger.service'),
+    postCash:    jest.fn().mockResolvedValue({ entry: {}, duplicate: false }),
+    reverseCash: jest.fn().mockResolvedValue(null),
+}));
 jest.mock('../config/firebase', () => ({
     initializeFirebase: jest.fn(),
     getDB: jest.fn().mockReturnValue({
@@ -33,6 +38,7 @@ jest.mock('../config/encryption', () => ({
 
 // ─── Imports ──────────────────────────────────────────────────
 const { query, withTransaction } = require('../config/db');
+const { postCash, reverseCash } = require('../services/cashLedger.service');
 const {
     getSalarySheet,
     getWorkerSalaryDetail,
@@ -248,8 +254,9 @@ describe('getWorkerSalaryDetail — একজনের বেতন স্লি
 describe('paySalary — বেতন পরিশোধ', () => {
 
     beforeEach(() => {
+        postCash.mockClear();
         withTransaction.mockImplementation(async (cb) => {
-            const client = { query: jest.fn().mockResolvedValue({ rows: [] }) };
+            const client = { query: jest.fn().mockResolvedValue({ rows: [{ id: 'sp-1' }] }) };
             return await cb(client);
         });
     });
@@ -346,6 +353,46 @@ describe('paySalary — বেতন পরিশোধ', () => {
         expect(body.success).toBe(true);
         // net = 20000 + 2500 - 500 - 1000 = 21000
         expect(body.data.net_payable).toBe(21000);
+
+        // ক্যাশ লেজার: ব্যাংক অ্যাকাউন্ট থেকে নেট ২১,০০০ বেরিয়েছে, নগদ থেকে নয়
+        expect(postCash).toHaveBeenCalledTimes(1);
+        expect(postCash.mock.calls[0][1]).toMatchObject({
+            direction: 'out', amount: 21000, category: 'salary', account: 'bank',
+            sourceTable: 'salary_payments', sourceId: 'sp-1',
+        });
+    });
+
+    test('নগদে পরিশোধ হলে নগদ অ্যাকাউন্ট থেকে বেরোয়', async () => {
+        query
+            .mockResolvedValueOnce({ rows: [] })
+            .mockResolvedValueOnce({ rows: [{ name_bn: 'করিম', basic_salary: '20000', outstanding_dues: '0' }] })
+            .mockResolvedValueOnce({ rows: [{ total_deduction: '0' }] })
+            .mockResolvedValueOnce({ rows: [{ sales_commission: '0', attendance_bonus: '0', total_commission: '0' }] });
+        const res = mockRes();
+        await paySalary({ body: { worker_id: 'w1', month: 5, year: 2026 }, user: adminUser, tenantId: 't1' }, res);
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(postCash.mock.calls[0][1]).toMatchObject({ account: 'cash', amount: 20000, tenantId: 't1' });
+    });
+
+    test('অচেনা পেমেন্ট পদ্ধতি (cheque) — 400, কিছুই লেখা হয় না', async () => {
+        const res = mockRes();
+        await paySalary({ body: { worker_id: 'w1', month: 5, year: 2026, payment_method: 'cheque' }, user: adminUser }, res);
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('পদ্ধতি') }));
+        expect(withTransaction).not.toHaveBeenCalled();
+        expect(postCash).not.toHaveBeenCalled();
+    });
+
+    test('লেজারে লিখতে ব্যর্থ হলে পুরো পরিশোধ ব্যর্থ (500) — আধা-লেখা থাকে না', async () => {
+        query
+            .mockResolvedValueOnce({ rows: [] })
+            .mockResolvedValueOnce({ rows: [{ name_bn: 'করিম', basic_salary: '20000', outstanding_dues: '0' }] })
+            .mockResolvedValueOnce({ rows: [{ total_deduction: '0' }] })
+            .mockResolvedValueOnce({ rows: [{ sales_commission: '0', attendance_bonus: '0', total_commission: '0' }] });
+        postCash.mockRejectedValueOnce(new Error('ledger down'));
+        const res = mockRes();
+        await paySalary({ body: { worker_id: 'w1', month: 5, year: 2026 }, user: adminUser }, res);
+        expect(res.status).toHaveBeenCalledWith(500);
     });
 
     test('deduct_dues = false হলে dues কাটা যাবে না', async () => {
@@ -427,6 +474,7 @@ describe('getMySalaryHistory — নিজের বেতন ইতিহাস
 describe('cancelSalaryPayment — পরিশোধ বাতিল', () => {
 
     beforeEach(() => {
+        reverseCash.mockClear();
         withTransaction.mockImplementation(async (cb) => {
             const client = { query: jest.fn().mockResolvedValue({ rows: [] }) };
             return await cb(client);
@@ -477,6 +525,9 @@ describe('cancelSalaryPayment — পরিশোধ বাতিল', () => {
 
         expect(res.status).toHaveBeenCalledWith(200);
         expect(res.json.mock.calls[0][0].success).toBe(true);
+        // ক্যাশ লেজারে উল্টো এন্ট্রি
+        expect(reverseCash).toHaveBeenCalledTimes(1);
+        expect(reverseCash.mock.calls[0][1]).toMatchObject({ sourceTable: 'salary_payments', sourceId: 'pay-1' });
     });
 });
 
