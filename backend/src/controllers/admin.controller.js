@@ -655,10 +655,27 @@ const getSystemStats = async (req, res) => {
             `, [tenantId, to]),
         ]);
 
+        // ── নেট মুনাফা: P&L-এর একই হিসাব (ক্রয়মূল্য, বেতন, মাসিক খরচ দিন হিসেবে ভাগ) ──
+        // ব্যর্থ হলে ড্যাশবোর্ড আগের মতো "বিক্রি − খরচ" দেখাবে (profit = null)
+        let profit = null;
+        try {
+            const { getPLStatement } = require('./report.financial');
+            const { runPL } = require('../services/financeHealth.service');
+            const pl = await runPL(getPLStatement, req, from, to);
+            profit = {
+                net_profit:   Number(pl.summary.net_profit)   || 0,
+                gross_profit: Number(pl.summary.gross_profit) || 0,
+                net_revenue:  Number(pl.summary.net_revenue)  || 0,
+            };
+        } catch (plErr) {
+            logger.warn('⚠️ Dashboard P&L unavailable: ' + plErr.message);
+        }
+
         return res.status(200).json({
             success: true,
             period: { from, to },
             data: {
+                profit,
                 workers:     workers.rows[0],
                 customers:   customers.rows[0],
                 products:    products.rows[0],

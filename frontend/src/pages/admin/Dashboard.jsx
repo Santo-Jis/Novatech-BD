@@ -165,7 +165,9 @@ export default function AdminDashboard() {
   const kpi = stats.data
   const curSales   = num(kpi?.sales?.total_sales)
   const curExpense = num(kpi?.expenses?.total_expense)
-  const curNet     = curSales - curExpense
+  // নেট মুনাফা: P&L থেকে (ক্রয়মূল্য, বেতন, মাসিক খরচ দিন হিসেবে ভাগ); P&L না এলে আগের "বিক্রি − খরচ"
+  const hasPL      = kpi?.profit?.net_profit != null
+  const curNet     = hasPL ? num(kpi.profit.net_profit) : curSales - curExpense
   const curDues    = num(kpi?.customers?.total_outstanding)
   const cashSales   = num(kpi?.sales?.cash_sales)
   const creditSales = num(kpi?.sales?.credit_sales)
@@ -173,7 +175,9 @@ export default function AdminDashboard() {
   const pk = prevStat.data
   const prevSales   = pk?.sales?.total_sales    != null ? num(pk.sales.total_sales)    : null
   const prevExpense = pk?.expenses?.total_expense != null ? num(pk.expenses.total_expense) : null
-  const prevNet     = prevSales !== null && prevExpense !== null ? prevSales - prevExpense : null
+  const prevNet     = hasPL
+    ? (pk?.profit?.net_profit != null ? num(pk.profit.net_profit) : null)
+    : (prevSales !== null && prevExpense !== null ? prevSales - prevExpense : null)
   const prevDues    = pk?.history?.total_outstanding != null ? num(pk.history.total_outstanding) : null
 
   const salesTrend = pctChange(curSales, prevSales)
@@ -393,8 +397,8 @@ export default function AdminDashboard() {
         <div className="grid grid-cols-2 gap-2">
           <Tile label={`${range === 'today' ? 'আজ' : range === 'week' ? 'সপ্তাহের' : 'মাসের'} বিক্রি`} value={fmtMoney(curSales)}
             sub={`${fmtNum(parseInt(kpi?.sales?.invoice_count || 0))}টি ইনভয়েস · নগদ ${fmtMoney(cashSales)} · বাকি ${fmtMoney(creditSales)}`} trend={salesTrend} trendLabel={meta.trendLabel} />
-          <Tile label="বিক্রি − খরচ" value={fmtMoney(curNet)} tone={curNet < 0 ? 'bad' : 'good'}
-            sub={`খরচ ${fmtMoney(curExpense)} বাদে · পণ্যের ক্রয়মূল্য ধরা হয়নি`} trend={netTrend} trendLabel={meta.trendLabel} />
+          <Tile label={hasPL ? 'নেট মুনাফা' : 'বিক্রি − খরচ'} value={fmtMoney(curNet)} tone={curNet < 0 ? 'bad' : 'good'}
+            sub={hasPL ? 'P&L অনুযায়ী · ক্রয়মূল্য, বেতন ও মাসিক খরচ দিন হিসেবে ধরা' : `খরচ ${fmtMoney(curExpense)} বাদে · পণ্যের ক্রয়মূল্য ধরা হয়নি`} trend={netTrend} trendLabel={meta.trendLabel} />
           <Tile label="মোট বকেয়া (আমি পাবো)" value={fmtMoney(curDues)} tone="warn"
             sub={`${fmtNum(kpi?.customers?.customers_with_dues || 0)}টি দোকান`} trend={duesTrend} trendLabel={meta.trendLabel} invert />
           <Tile label="সাপ্লায়ারকে দেনা" value={pay.data && !pay.data.restricted ? fmtMoney(pt?.total) : '—'} tone="bad"
