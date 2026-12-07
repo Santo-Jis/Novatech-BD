@@ -105,7 +105,7 @@ jest.mock('../services/employee.service', () => ({
 }));
 
 // ─── Imports ──────────────────────────────────────────────────
-const { query } = require('../config/db');
+const { query, withTransaction } = require('../config/db');
 const {
     getEmployee, getEmployees, createEmployee, getPendingEmployees,
     approveEmployee, rejectEmployee, suspendEmployee, reactivateEmployee,
@@ -287,9 +287,8 @@ describe('createEmployee — নতুন কর্মচারী', () => {
     });
 
     test('সফলভাবে তৈরি → 201 + temp_password', async () => {
-        query
-            .mockResolvedValueOnce({ rows: [] })
-            .mockResolvedValueOnce({ rows: [{ id: 'new', name_bn: 'আলী', phone: '017', role: 'worker', status: 'pending' }] });
+        query.mockResolvedValueOnce({ rows: [] });
+        withTransaction.mockResolvedValueOnce({ id: 'new', name_bn: 'আলী', phone: '017', role: 'worker', status: 'pending' });
         const res = mockRes();
         await createEmployee({ body: validBody, user: adminUser, files: {} }, res);
         expect(res.status).toHaveBeenCalledWith(201);
@@ -299,9 +298,9 @@ describe('createEmployee — নতুন কর্মচারী', () => {
     });
 
     test('DB unique violation (23505) → 400', async () => {
-        query
-            .mockResolvedValueOnce({ rows: [] })
-            .mockRejectedValueOnce(Object.assign(new Error('unique'), { code: '23505' }));
+        // INSERT এখন withTransaction-এর ভেতরে, তাই ব্যর্থতাটা সেখান থেকেই আসতে হবে
+        query.mockResolvedValueOnce({ rows: [] });
+        withTransaction.mockRejectedValueOnce(Object.assign(new Error('unique'), { code: '23505' }));
         const res = mockRes();
         await createEmployee({ body: validBody, user: adminUser, files: {} }, res);
         expect(res.status).toHaveBeenCalledWith(400);

@@ -114,7 +114,8 @@ describe('searchPersons() — discoverable প্রাইভেসি গার
         expect(sql).toContain(
             "AND (p.discoverable = true OR ccc.status IN ('pending','connected'))"
         );
-        expect(sql).toContain('WHERE p.qr_code = $3');
+        // QR কোড মিললে সরাসরি (discoverable ছাড়াই); নাম/ফোন fuzzy match শুধু উপরের গার্ড সহ
+        expect(sql).toContain('p.qr_code = $3 OR');
     });
 
     test('params — [%q%, tenantId, q] ঠিক ক্রমে ও মানে যায়', async () => {
@@ -700,6 +701,7 @@ describe('WhatsApp নোটিফিকেশন হুক — connection.contr
     test('acceptConnection: accept-এর পর celebratory WhatsApp মেসেজ যায়', async () => {
         query
             .mockResolvedValueOnce({ rows: [{ id: 'c1', person_id: 'p1', status: 'pending' }] })
+            .mockResolvedValueOnce({ rows: [{ id: 'cust-1' }] })   // ensureCustomerForPerson: কাস্টমার আগে থেকেই আছে
             .mockResolvedValueOnce({ rows: [{ id: 'c1', status: 'connected' }] })
             .mockResolvedValueOnce({ rows: [{ whatsapp: '01711111111', phone: null }] })
             .mockResolvedValueOnce({ rows: [{ company_name: 'Beta', company_name_bn: 'বিটা' }] });

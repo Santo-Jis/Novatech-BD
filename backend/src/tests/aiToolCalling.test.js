@@ -16,14 +16,14 @@
  * ─────────────────────────────────────────────────────────────
  */
 
-let axiosResponses = [];
-let axiosCalls = [];
+let mockAxiosResponses = [];
+let mockAxiosCalls = [];
 let testProvider = 'openrouter';
 
 jest.mock('axios', () => ({
     post: jest.fn(async (url, body) => {
-        axiosCalls.push({ url, body });
-        const next = axiosResponses.shift();
+        mockAxiosCalls.push({ url, body });
+        const next = mockAxiosResponses.shift();
         if (!next) throw new Error('TEST SETUP: no fake response queued');
         if (next.__throw) {
             const err = new Error('FAKE_ERROR');
@@ -72,13 +72,13 @@ const { callAI } = require('../services/ai.service');
 const { runAgenticChat, CUSTOMER_TOOLS } = require('../services/customerAiChat.service');
 
 beforeEach(() => {
-    axiosResponses = [];
-    axiosCalls = [];
+    mockAxiosResponses = [];
+    mockAxiosCalls = [];
     jest.clearAllMocks();
 });
 
 test('tools ছাড়া callAI — backward compatible, body-তে tools key যায় না', async () => {
-    axiosResponses.push({
+    mockAxiosResponses.push({
         choices: [{ message: { content: 'সাধারণ উত্তর' } }],
         usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
     });
@@ -87,11 +87,11 @@ test('tools ছাড়া callAI — backward compatible, body-তে tools ke
 
     expect(result.type).toBe('text');
     expect(result.text).toBe('সাধারণ উত্তর');
-    expect('tools' in axiosCalls[0].body).toBe(false);
+    expect('tools' in mockAxiosCalls[0].body).toBe(false);
 });
 
 test('tools দিলে schema সঠিকভাবে যায় এবং tool_calls response parse হয়', async () => {
-    axiosResponses.push({
+    mockAxiosResponses.push({
         choices: [{ message: { content: null, tool_calls: [
             { id: 'call_1', type: 'function', function: { name: 'get_my_credit_status', arguments: '{}' } },
         ] } }],
@@ -103,20 +103,20 @@ test('tools দিলে schema সঠিকভাবে যায় এবং 
         rawMessages: [{ role: 'user', content: 'বাকি কত?' }],
     });
 
-    expect(axiosCalls[0].body.tools.length).toBe(CUSTOMER_TOOLS.length);
+    expect(mockAxiosCalls[0].body.tools.length).toBe(CUSTOMER_TOOLS.length);
     expect(result.type).toBe('tool_calls');
     expect(result.toolCalls[0].name).toBe('get_my_credit_status');
 });
 
 test('একসাথে একাধিক tool call — সব execute হয়ে ফলাফল থ্রেড হয়ে ফাইনাল answer আসে', async () => {
-    axiosResponses.push({
+    mockAxiosResponses.push({
         choices: [{ message: { content: null, tool_calls: [
             { id: 'call_a', type: 'function', function: { name: 'get_my_credit_status', arguments: '{}' } },
             { id: 'call_b', type: 'function', function: { name: 'get_my_recent_purchases', arguments: '{"limit":5}' } },
         ] } }],
         usage: { prompt_tokens: 30, completion_tokens: 15, total_tokens: 45 },
     });
-    axiosResponses.push({
+    mockAxiosResponses.push({
         choices: [{ message: { content: 'আপনার বাকি ও কেনাকাটার তথ্য...' } }],
         usage: { prompt_tokens: 60, completion_tokens: 20, total_tokens: 80 },
     });
@@ -130,13 +130,13 @@ test('একসাথে একাধিক tool call — সব execute হয�
     expect(agentic.callLog[0].toolNames.sort()).toEqual(
         ['get_my_credit_status', 'get_my_recent_purchases'].sort()
     );
-    const toolMsgs = axiosCalls[1].body.messages.filter(m => m.role === 'tool');
+    const toolMsgs = mockAxiosCalls[1].body.messages.filter(m => m.role === 'tool');
     expect(toolMsgs.length).toBe(2);
 });
 
 test('MAX_TOOL_LOOPS ছুঁলে crash না করে গ্রেসফুল fallback দেয়', async () => {
     for (let i = 0; i < 5; i++) {
-        axiosResponses.push({
+        mockAxiosResponses.push({
             choices: [{ message: { content: null, tool_calls: [
                 { id: `l${i}`, type: 'function', function: { name: 'get_my_credit_status', arguments: '{}' } },
             ] } }],
@@ -154,8 +154,8 @@ test('MAX_TOOL_LOOPS ছুঁলে crash না করে গ্রেসফ�
 });
 
 test('৪২৯ status হলে ধাপ ০-এর fallback chain এখনো ঠিকভাবে কাজ করে', async () => {
-    axiosResponses.push({ __throw: true, status: 429 });
-    axiosResponses.push({
+    mockAxiosResponses.push({ __throw: true, status: 429 });
+    mockAxiosResponses.push({
         choices: [{ message: { content: 'fallback থেকে উত্তর' } }],
         usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
     });

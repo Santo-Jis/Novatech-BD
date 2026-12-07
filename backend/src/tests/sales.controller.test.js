@@ -320,12 +320,17 @@ describe('createSale — বিক্রয়ের নিয়ম', () => {
             finalPrice: 1000, subtotal: 2000,
         });
 
-        query
-            .mockResolvedValueOnce({ rows: [] })
-            .mockResolvedValueOnce({ rows: [makeCustomer({ current_credit: '9000', credit_limit: '10000' })] })
-            .mockResolvedValueOnce({ rows: [makeProduct()] })
-            .mockResolvedValueOnce({ rows: [{ value: 'false' }] })
-            .mockResolvedValueOnce({ rows: [{ value: '10' }] });
+        // কোড এখন প্রাইস-লিস্ট, প্রমোশন, কস্ট-স্ন্যাপশট ইত্যাদির বাড়তি query চালায়, তাই
+        // ক্রম ধরে নয়, query-র ধরন দেখে উত্তর দেওয়া হয় (ক্রম বদলালেও টেস্ট ভাঙে না)।
+        query.mockImplementation(async (sql) => {
+            const q = String(sql);
+            if (q.includes('idempotency_key'))                      return { rows: [] };
+            if (q.includes('FROM customers'))                       return { rows: [makeCustomer({ current_credit: '9000', credit_limit: '10000' })] };
+            if (q.includes('FROM products') && !q.includes('tenant_id')) return { rows: [makeProduct()] };
+            if (q.includes("key = 'otp_required'"))                 return { rows: [{ value: 'false' }] };
+            if (q.includes("key = 'otp_expiry_minutes'"))           return { rows: [{ value: '10' }] };
+            return { rows: [] };
+        });
 
         const res = mockRes();
         await createSale({

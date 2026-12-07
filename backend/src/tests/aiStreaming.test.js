@@ -13,8 +13,8 @@
 
 const { EventEmitter } = require('events');
 
-let streamQueue = [];
-let axiosCalls = [];
+let mockStreamQueue = [];
+let mockAxiosCalls = [];
 
 const makeFakeStream = (chunks) => {
     const emitter = new EventEmitter();
@@ -30,8 +30,8 @@ const makeFakeStream = (chunks) => {
 
 jest.mock('axios', () => ({
     post: jest.fn(async (url, body) => {
-        axiosCalls.push({ url, body });
-        const next = streamQueue.shift();
+        mockAxiosCalls.push({ url, body });
+        const next = mockStreamQueue.shift();
         if (!next) throw new Error('TEST SETUP: no fake stream queued');
         if (next.__throw) {
             const err = new Error('FAKE_ERROR');
@@ -78,8 +78,8 @@ const sse = (obj) => `data: ${JSON.stringify(obj)}\n\n`;
 const SSE_DONE = 'data: [DONE]\n\n';
 
 beforeEach(() => {
-    streamQueue = [];
-    axiosCalls = [];
+    mockStreamQueue = [];
+    mockAxiosCalls = [];
     jest.clearAllMocks();
 });
 
@@ -89,7 +89,7 @@ test('text স্ট্রিম — chunk-বাই-chunk forward হয়, �
         sse({ choices: [{ delta: { content: ', বাকি ৫০০০ টাকা।' } }] }) +
         sse({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 } }) +
         SSE_DONE;
-    streamQueue = [{ chunks: [full] }];
+    mockStreamQueue = [{ chunks: [full] }];
 
     const received = [];
     const result = await streamAI([{ role: 'user', content: 'বাকি কত?' }], 'sys', null, { source: 'test' }, (d) => received.push(d));
@@ -104,7 +104,7 @@ test('SSE ইভেন্ট মাঝপথে কেটে একাধিক 
         sse({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 } }) +
         SSE_DONE;
     const cut = Math.floor(full.length * 0.4);
-    streamQueue = [{ chunks: [full.slice(0, cut), full.slice(cut)] }];
+    mockStreamQueue = [{ chunks: [full.slice(0, cut), full.slice(cut)] }];
 
     const received = [];
     const result = await streamAI([{ role: 'user', content: 'test' }], 'sys', null, { source: 'test' }, (d) => received.push(d));
@@ -118,7 +118,7 @@ test('tool_calls mode — customer-কে কখনো raw JSON forward হয�
         sse({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{}' } }] } }] }) +
         sse({ choices: [{ delta: {}, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 } }) +
         SSE_DONE;
-    streamQueue = [{ chunks: [full] }];
+    mockStreamQueue = [{ chunks: [full] }];
 
     const received = [];
     const result = await streamAI([{ role: 'user', content: 'বাকি কত?' }], 'sys', CUSTOMER_TOOLS, { source: 'test' }, (d) => received.push(d));
@@ -129,7 +129,7 @@ test('tool_calls mode — customer-কে কখনো raw JSON forward হয�
 });
 
 test('পূর্ণ orchestration — tool round স্ট্রিম হয় না, শুধু চূড়ান্ত text round স্ট্রিম হয়', async () => {
-    streamQueue = [
+    mockStreamQueue = [
         { chunks: [
             sse({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_a', type: 'function', function: { name: 'get_my_credit_status', arguments: '' } }] } }] }) +
             sse({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{}' } }] } }] }) +
@@ -154,7 +154,7 @@ test('পূর্ণ orchestration — tool round স্ট্রিম হয�
 });
 
 test('৪২৯ status হলে streaming-এও fallback chain কাজ করে', async () => {
-    streamQueue = [
+    mockStreamQueue = [
         { __throw: true, status: 429 },
         { chunks: [
             sse({ choices: [{ delta: { content: 'fallback থেকে উত্তর' } }] }) +

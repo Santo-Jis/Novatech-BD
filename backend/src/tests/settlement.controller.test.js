@@ -494,7 +494,8 @@ describe('disputeSettlement — ঘাটতি চিহ্নিত', () => {
             const client = {
                 query: jest.fn().mockImplementation(async (sql, params) => {
                     if (sql.includes('outstanding_dues') && sql.includes('UPDATE')) {
-                        capturedTotalDues = params[0];
+                        // dues এখন প্রতিটা ধরনের (পণ্য ঘাটতি, নগদ ঘাটতি) জন্য আলাদা আলাদা UPDATE-এ বাড়ে, তাই যোগ করে ধরা
+                        capturedTotalDues += parseFloat(params[0]);
                     }
                     return { rows: [] };
                 }),

@@ -521,10 +521,12 @@ describe('createCustomer — নতুন কাস্টমার তৈরি'
         const res = mockRes();
         await createCustomer(req, res);
 
+        // শেষ আর্গুমেন্ট { tenant_id } — কোন কোম্পানির ইমেইল সেটিংস ব্যবহার হবে তা বলে
         expect(sendWelcomeEmail).toHaveBeenCalledWith(
             'nasir@example.com',
             expect.any(Object),
-            expect.anything()
+            expect.anything(),
+            expect.objectContaining({ tenant_id: undefined })
         );
     });
 
@@ -1420,7 +1422,11 @@ describe('sendEmailVerifyOTP — Email OTP পাঠানো', () => {
         expect(upsertSql).toContain('email_otps');
         expect(upsertSql).toContain('ON CONFLICT');
         // email পাঠানো হয়েছে
-        expect(sendOTPEmail).toHaveBeenCalledWith('test@example.com', '123456', expect.any(String));
+        // আর্গুমেন্ট: (email, otp, উদ্দেশ্য, মেয়াদ মিনিট, নাম, { tenant_id })
+        expect(sendOTPEmail).toHaveBeenCalledWith(
+            'test@example.com', '123456', expect.any(String), 10, null,
+            expect.objectContaining({ tenant_id: undefined })
+        );
     });
 
     test('email lowercase-এ normalize হয়', async () => {

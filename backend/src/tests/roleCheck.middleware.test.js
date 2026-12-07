@@ -138,8 +138,10 @@ describe('checkTeamAccess — টিম filter', () => {
 
 describe('selfOrAdmin — নিজের বা admin-এর access', () => {
 
-    test('admin — যেকোনো user-এর data দেখতে পারবে', async () => {
-        const req  = { user: { id: 'admin-1', role: 'admin' }, params: { id: 'worker-99' } };
+    test('admin — একই কোম্পানির যেকোনো user-এর data দেখতে পারবে', async () => {
+        // এখন target user-এর tenant যাচাই হয় (cross-tenant ফাঁস ঠেকাতে)
+        query.mockResolvedValueOnce({ rows: [{ manager_id: null, tenant_id: 't1' }] });
+        const req  = { user: { id: 'admin-1', role: 'admin' }, params: { id: 'worker-99' }, tenantId: 't1' };
         const res  = mockRes();
         const next = jest.fn();
 
@@ -189,10 +191,23 @@ describe('selfOrAdmin — নিজের বা admin-এর access', () => {
         expect(next).not.toHaveBeenCalled();
     });
 
+    test('admin — অন্য কোম্পানির user-এর data পাবে না (404)', async () => {
+        query.mockResolvedValueOnce({ rows: [{ manager_id: null, tenant_id: 'other-tenant' }] });
+        const req  = { user: { id: 'admin-1', role: 'admin' }, params: { id: 'worker-99' }, tenantId: 't1' };
+        const res  = mockRes();
+        const next = jest.fn();
+
+        await selfOrAdmin(req, res, next);
+        expect(res.status).toHaveBeenCalledWith(404);
+        expect(next).not.toHaveBeenCalled();
+    });
+
     test('worker — অন্য worker-এর data দেখতে পারবে না (403)', async () => {
+        query.mockResolvedValueOnce({ rows: [{ manager_id: 'mgr-1', tenant_id: 't1' }] });
         const req  = {
             user:   { id: 'worker-1', role: 'worker' },
-            params: { id: 'worker-2' } // অন্যজনের id
+            params: { id: 'worker-2' }, // অন্যজনের id
+            tenantId: 't1'
         };
         const res  = mockRes();
         const next = jest.fn();
