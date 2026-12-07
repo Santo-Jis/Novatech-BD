@@ -108,25 +108,39 @@ const getPLStatement = async (req, res) => {
             ),
             // ── ৩. পরিচালন খরচ (SR রিপোর্ট + কোম্পানির খরচ + ব্যাচ রাইট-অফ) ──
             // মাসিক ধরনের খরচ (ভাড়া, কিস্তি, বিল; এবং source = recurring/prepaid) এন্ট্রির
-            // তারিখের মাসের দিন সংখ্যা দিয়ে সমানভাবে ভাগ হয়ে দিন হিসেবে ধরা হয় —
-            // রিপোর্টের সময়ের যত দিন ওই মাসের ভেতরে পড়ে তত দিনের অংশ। (বেতনের মতোই accrual)
+            // তারিখের মাসের কার্যদিবস সংখ্যা দিয়ে সমানভাবে ভাগ হয়ে দিন হিসেবে ধরা হয় —
+            // রিপোর্টের সময়ের যত কার্যদিবস ওই মাসের ভেতরে পড়ে তত দিনের অংশ। (বেতনের মতোই accrual)
+            // সাপ্তাহিক বন্ধের দিন অ্যাডমিন সেটিং (system_settings.weekly_off_day, ডিফল্ট ৫ = শুক্রবার)
+            // থেকে নেওয়া হয়; বন্ধের দিনে আলাদা খরচ ধরা হয় না, কিন্তু মাসের মোট একই থাকে।
             // বাকি খরচ (জ্বালানি, মেরামত, SR খরচ ইত্যাদি) যেদিন হয়েছে সেদিনেই ধরা হয়।
             query(
                 `SELECT x.expense_type, COALESCE(SUM(x.part), 0) AS amount
                  FROM (
                     SELECT e.expense_type,
                            CASE WHEN m.periodic
-                                THEN e.amount * GREATEST(0, LEAST($2::date, m.m_end) - GREATEST($1::date, m.m_start) + 1)
-                                              / (m.m_end - m.m_start + 1)
+                                THEN e.amount * m.wd_overlap / NULLIF(m.wd_month, 0)
                                 ELSE e.amount END AS part
                     FROM expenses e
                     JOIN users u ON e.user_id = u.id
+                    CROSS JOIN LATERAL (
+                        SELECT COALESCE((SELECT NULLIF(ss.value, '')::int FROM system_settings ss
+                                          WHERE ss.key = 'weekly_off_day' AND ss.tenant_id = $3
+                                          ORDER BY ss.updated_at DESC LIMIT 1), 5) AS off_dow
+                    ) o
                     CROSS JOIN LATERAL (
                         SELECT date_trunc('month', e.date)::date AS m_start,
                                (date_trunc('month', e.date) + interval '1 month')::date - 1 AS m_end,
                                (COALESCE(e.source, 'manual') IN ('recurring', 'prepaid')
                                 OR e.expense_type IN ('অফিস ভাড়া', 'গুদাম ভাড়া', 'কিস্তি',
                                                       'বিদ্যুৎ বিল', 'পানি/গ্যাস বিল', 'ইন্টারনেট/ফোন বিল')) AS periodic
+                    ) m0
+                    CROSS JOIN LATERAL (
+                        SELECT m0.m_start, m0.m_end, m0.periodic,
+                               (SELECT COUNT(*) FROM generate_series(m0.m_start, m0.m_end, interval '1 day') g
+                                 WHERE EXTRACT(DOW FROM g) <> o.off_dow) AS wd_month,
+                               (SELECT COUNT(*) FROM generate_series(GREATEST($1::date, m0.m_start),
+                                                                     LEAST($2::date, m0.m_end), interval '1 day') g
+                                 WHERE EXTRACT(DOW FROM g) <> o.off_dow) AS wd_overlap
                     ) m
                     WHERE e.tenant_id = $3 ${teamCond}
                       AND ( (NOT m.periodic AND e.date BETWEEN $1 AND $2)
