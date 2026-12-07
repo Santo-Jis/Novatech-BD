@@ -20,6 +20,12 @@ jest.mock('../services/firebase.notify',      () => ({ firebaseNotify:       jes
 jest.mock('../controllers/ledger.controller', () => ({ addLedgerEntry:       jest.fn().mockResolvedValue({}) }));
 // collection.controller → commission.service → tenantScopedDb প্রথমেই DB_SSL_CA চায়; unit test-এ DB লাগে না
 jest.mock('../controllers/collection.controller', () => ({ submitCollectionsWithSettlement: jest.fn() }));
+// ক্যাশ লেজারে লেখা আলাদা টেস্টে (settlement.ledger.test.js) যাচাই হয়; এখানে শুধু বন্ধ রাখা
+jest.mock('../services/cashLedger.service', () => ({
+    postCashByMethod: jest.fn().mockResolvedValue({ entry: {} }),
+    toYmd: (v) => (v ? String(v).slice(0, 10) : null),
+    dhakaYmd: (v) => String(v).slice(0, 10),
+}));
 jest.mock('../services/settlementCash.service', () => ({
     getTodayCashBreakdown: jest.fn(), getStockSummary: jest.fn(), getSettlementBreakdown: jest.fn(),
 }));
@@ -610,6 +616,9 @@ describe('payShortage — ঘাটতি পরিশোধ', () => {
         withTransaction.mockImplementation(async (cb) => {
             const client = {
                 query: jest.fn().mockImplementation(async (sql) => {
+                    if (sql.includes('INSERT INTO shortage_payments')) {
+                        return { rows: [{ id: 'sp1', payment_date: '2026-12-06', created_at: '2026-12-06T10:00:00Z' }] };
+                    }
                     if (sql.includes('SELECT outstanding_dues')) {
                         return { rows: [{ outstanding_dues: '500' }] };
                     }

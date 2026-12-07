@@ -29,15 +29,14 @@ DO $$
 DECLARE
     since date := DATE '2026-12-01';
 BEGIN
-    -- নগদ বিক্রি (credit বিক্রিতে শুধু cash_received)
+    -- নগদ বিক্রি: হাতে পাওয়া আসল নগদ (cash_received); credit বিক্রিতে শুধু নগদ-পাওয়া অংশ
     INSERT INTO cash_ledger (tenant_id, entry_date, account, direction, amount, category,
                              source_table, source_id, revision, note)
     SELECT s.tenant_id, s.date, 'cash', 'in', x.amt, 'cash_sale',
            'sales_transactions', s.id::text, 1, 'ব্যাকফিল'
       FROM sales_transactions s
-     CROSS JOIN LATERAL (SELECT CASE WHEN s.payment_method::text = 'cash'   THEN s.total_amount
-                                     WHEN s.payment_method::text = 'credit' THEN COALESCE(s.cash_received, 0)
-                                     ELSE 0 END AS amt) x
+     CROSS JOIN LATERAL (SELECT CASE WHEN s.payment_method::text IN ('cash', 'credit')
+                                     THEN COALESCE(s.cash_received, 0) ELSE 0 END AS amt) x
      WHERE s.date >= since AND x.amt > 0
     ON CONFLICT (tenant_id, source_table, source_id, revision)
         WHERE reverses_id IS NULL AND source_table IS NOT NULL DO NOTHING;

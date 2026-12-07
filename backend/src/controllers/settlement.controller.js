@@ -4,6 +4,7 @@ const axios = require('axios');
 const logger = require('../config/logger');
 const { sendPushNotification } = require('../services/fcm.service');
 const { addLedgerEntry } = require('./ledger.controller');
+const { postCashByMethod, toYmd, dhakaYmd } = require('../services/cashLedger.service');
 const { addDuesLedgerEntry } = require('../services/dues.service'); // ← নতুন: dues mutation-এর একমাত্র জায়গা
 const { getTodayCashBreakdown, getStockSummary, getSettlementBreakdown } = require('../services/settlementCash.service'); // ✅ সিস্টেম নগদ হিসাবের একমাত্র উৎস
 
@@ -741,15 +742,30 @@ const payShortage = async (req, res) => {
 
         await withTransaction(async (client) => {
             // ১. পরিশোধ রেকর্ড করো
-            await client.query(
-                `INSERT INTO shortage_payments (worker_id, settlement_id, amount, payment_method, note, created_by, tenant_id) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            const method = payment_method || 'cash_paid';
+            const paid = await client.query(
+                `INSERT INTO shortage_payments (worker_id, settlement_id, amount, payment_method, note, created_by, tenant_id) VALUES ($1, $2, $3, $4, $5, $6, $7)
+                 RETURNING id, payment_date, created_at`,
                 [
                     workerId,
                     id, amount,
-                    payment_method || 'cash_paid',
+                    method,
                     note || null,
                     req.user.id, req.tenantId]
             );
+
+            // ক্যাশ লেজার: শুধু নগদে (cash_paid) দিলেই কোম্পানির নগদ বাড়ে।
+            // বেতন/কমিশন থেকে কাটলে (salary_deduction/commission_deduction) হাতে নগদ আসে না।
+            if (method === 'cash_paid') {
+                const row = paid.rows[0];
+                await postCashByMethod(client, {
+                    tenantId: req.tenantId, method: 'cash',
+                    entryDate: toYmd(row.payment_date) || dhakaYmd(row.created_at),
+                    direction: 'in', amount: parseFloat(amount), category: 'shortage_payment',
+                    sourceTable: 'shortage_payments', sourceId: row.id,
+                    note: note || 'SR ঘাটতি নগদে পরিশোধ', createdBy: req.user.id,
+                });
+            }
 
             // ✅ FIX: ২. outstanding_dues থেকে পরিশোধ করা amount বাদ দাও
             await client.query(

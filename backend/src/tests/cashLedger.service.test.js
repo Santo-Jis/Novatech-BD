@@ -221,3 +221,39 @@ describe('accountOf — পদ্ধতি → অ্যাকাউন্ট (S
         });
     });
 });
+
+describe('postCashByMethod — পদ্ধতি থেকে অ্যাকাউন্ট', () => {
+    const { postCashByMethod } = require('../services/cashLedger.service');
+    const args = { tenantId: T, entryDate: '2026-12-06', direction: 'out', amount: 300,
+                   category: 'expense', sourceTable: 'expenses', sourceId: 'x1' };
+
+    test('বিকাশ → bkash অ্যাকাউন্টে লেখে', async () => {
+        const client = makeClient(rows(), rows({ id: 'L1' }));
+        await postCashByMethod(client, { ...args, method: 'bkash' });
+        expect(client.query.mock.calls[1][1][2]).toBe('bkash');
+    });
+
+    test('পদ্ধতি ফাঁকা → নগদ', async () => {
+        const client = makeClient(rows(), rows({ id: 'L1' }));
+        await postCashByMethod(client, { ...args, method: null });
+        expect(client.query.mock.calls[1][1][2]).toBe('cash');
+    });
+
+    test('অচেনা পদ্ধতি (cheque) → কিছু লেখে না, null', async () => {
+        const client = makeClient();
+        expect(await postCashByMethod(client, { ...args, method: 'cheque' })).toBeNull();
+        expect(client.query).not.toHaveBeenCalled();
+    });
+
+    test('হিসাব শুরুর (১ ডিসেম্বর) আগের তারিখ → লেখে না', async () => {
+        const client = makeClient();
+        expect(await postCashByMethod(client, { ...args, method: 'cash', entryDate: '2026-11-30' })).toBeNull();
+        expect(client.query).not.toHaveBeenCalled();
+    });
+
+    test('pg-র Date অবজেক্ট তারিখ হিসেবে চলে', async () => {
+        const client = makeClient(rows(), rows({ id: 'L1' }));
+        await postCashByMethod(client, { ...args, method: 'cash', entryDate: new Date(2026, 11, 3) });
+        expect(client.query.mock.calls[1][1][1]).toBe('2026-12-03');
+    });
+});

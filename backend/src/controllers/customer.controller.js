@@ -1,5 +1,6 @@
 const logger = require('../config/logger');
 const { query, withTransaction } = require('../config/db');
+const { postCashByMethod, toYmd } = require('../services/cashLedger.service');
 const { uploadToCloudinary, generateCustomerCode } = require('../services/employee.service');
 const { sendWelcomeEmail, sendOTPEmail } = require('../services/email.service');
 const { generateOTP } = require('../config/encryption');
@@ -972,9 +973,18 @@ const collectCredit = async (req, res) => {
             // INSERT — trigger অটো current_credit কমাবে
             const paymentInsert = await client.query(
                 `INSERT INTO credit_payments (customer_id, worker_id, amount, notes, idempotency_key, tenant_id) VALUES ($1, $2, $3, $4, $5, $6)
-                 RETURNING id`,
+                 RETURNING id, payment_date, payment_method`,
                 [customerId, req.user.id, amount, notes || null, idempotency_key, req.tenantId]
             );
+
+            // ক্যাশ লেজার: সরাসরি বাকি পরিশোধ। তারিখ/পদ্ধতি সারি থেকেই নেওয়া, যাতে মূল টেবিলের সাথে মেলে
+            await postCashByMethod(client, {
+                tenantId: req.tenantId, method: paymentInsert.rows[0].payment_method,
+                entryDate: toYmd(paymentInsert.rows[0].payment_date),
+                direction: 'in', amount: parseFloat(amount), category: 'credit_payment',
+                sourceTable: 'credit_payments', sourceId: paymentInsert.rows[0].id,
+                note: 'বাকি পরিশোধ', createdBy: req.user.id,
+            });
 
             // এই আদায় কোন ইনভয়েসগুলোর বাকি শোধ করল তা রেকর্ড (FIFO)। best-effort (SAVEPOINT) —
             // ফেল করলেও আদায়/ট্রিগার-কমানো আটকায় না। দেখো services/paymentAllocation.service.js

@@ -1,5 +1,6 @@
 const logger = require('../config/logger');
-const { query } = require('../config/db');
+const { query, withTransaction } = require('../config/db');
+const { postCashByMethod } = require('./cashLedger.service');
 
 // ============================================================
 // নির্দিষ্ট মাসিক খরচ → expenses টেবিলে নিজে জমা
@@ -53,17 +54,30 @@ const generateRecurringExpenses = async ({ tenantId = null } = {}) => {
     for (const t of templates.rows) {
         if (!t.created_by) continue; // expenses.user_id দরকার (P&L-এ users-এর সাথে JOIN)
         for (const date of dueDates(t, today)) {
-            const r = await query(
-                `INSERT INTO expenses
-                    (user_id, expense_type, amount, date, note, created_by, tenant_id, source,
-                     category_id, payment_method, paid_to, recurring_expense_id)
-                 VALUES ($1,$2,$3,$4,$5,$1,$6,'recurring',$7,$8,$9,$10)
-                 ON CONFLICT (recurring_expense_id, date) WHERE recurring_expense_id IS NOT NULL
-                 DO NOTHING`,
-                [t.created_by, t.expense_type, t.amount, date, t.note, t.tenant_id,
-                 t.category_id, t.payment_method, t.paid_to, t.id]
-            );
-            created += r.rowCount;
+            // প্রতিটা মাসের খরচ + লেজার এন্ট্রি একসাথে; আগে থাকলে (rowCount 0) লেজারেও কিছু হয় না
+            const r = await withTransaction(async (client) => {
+                const ins = await client.query(
+                    `INSERT INTO expenses
+                        (user_id, expense_type, amount, date, note, created_by, tenant_id, source,
+                         category_id, payment_method, paid_to, recurring_expense_id)
+                     VALUES ($1,$2,$3,$4,$5,$1,$6,'recurring',$7,$8,$9,$10)
+                     ON CONFLICT (recurring_expense_id, date) WHERE recurring_expense_id IS NOT NULL
+                     DO NOTHING
+                     RETURNING id`,
+                    [t.created_by, t.expense_type, t.amount, date, t.note, t.tenant_id,
+                     t.category_id, t.payment_method, t.paid_to, t.id]
+                );
+                if (ins.rows.length > 0) {
+                    await postCashByMethod(client, {
+                        tenantId: t.tenant_id, method: t.payment_method, entryDate: date,
+                        direction: 'out', amount: t.amount, category: 'expense',
+                        sourceTable: 'expenses', sourceId: ins.rows[0].id,
+                        note: `নির্দিষ্ট মাসিক খরচ: ${t.expense_type}`, createdBy: t.created_by,
+                    });
+                }
+                return ins;
+            });
+            created += r.rows.length;
         }
     }
     return created;

@@ -3,6 +3,7 @@ const sharp  = require('sharp');
 const logger = require('../config/logger');
 const { query, withTransaction } = require('../config/db');
 const { uploadToStorage } = require('../config/firebase');
+const { postCashByMethod } = require('../services/cashLedger.service');
 
 // ── SR খরচ ফর্ম multipart/form-data পাঠায় (রিসিট ছবিসহ)। multer ছাড়া req.body
 // খালি থাকত, ফলে সব খরচ ০ হিসেবে সেভ হতো। এই middleware routes-এ বসানো হয়েছে।
@@ -461,15 +462,25 @@ const reviewExpense = async (req, res) => {
                     if (parseFloat(r.misc_cost) > 0)      parts.push(`বিবিধ: ${r.misc_cost}`);
                     if (r.misc_note)                      parts.push(r.misc_note);
 
-                    await client.query(
+                    const ins = await client.query(
                         `INSERT INTO expenses
                             (user_id, expense_type, amount, date, note, created_by, tenant_id, expense_report_id, source)
                          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'sr_report')
                          ON CONFLICT (expense_report_id) WHERE expense_report_id IS NOT NULL
-                         DO NOTHING`,
+                         DO NOTHING
+                         RETURNING id`,
                         [r.worker_id, 'SR খরচ (যাতায়াত/খাবার/বিবিধ)', total, r.report_date,
                          parts.join(' | '), reviewerId, req.tenantId, r.id]
                     );
+                    // SR-এর খরচ কোম্পানির নগদ থেকে ধরা (পদ্ধতি ফাঁকা = নগদ); নতুন সারি ঢুকলেই শুধু লেজারে
+                    if (ins.rows.length > 0) {
+                        await postCashByMethod(client, {
+                            tenantId: req.tenantId, method: null, entryDate: r.report_date,
+                            direction: 'out', amount: total, category: 'expense',
+                            sourceTable: 'expenses', sourceId: ins.rows[0].id,
+                            note: 'SR খরচ রিপোর্ট অনুমোদন', createdBy: reviewerId,
+                        });
+                    }
                 }
             }
             return upd;

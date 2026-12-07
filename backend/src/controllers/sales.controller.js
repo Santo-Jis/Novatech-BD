@@ -33,6 +33,7 @@ const { updateCommissionRealtime, getDailyCommissionableSales, getWorkerRateOver
 const { sendInvoiceWhatsApp } = require('../services/invoiceWhatsapp.service');
 const { allocatePaymentSafe } = require('../services/paymentAllocation.service');
 const { saveReceiptSnapshotSafe } = require('../services/collectionReceipt.service');
+const { postCashByMethod, toYmd, dhakaYmd } = require('../services/cashLedger.service');
 
 // ─── Bangladesh Timezone Helper (UTC+6) ───────────────────────────────────────
 // settlement.controller.js-এর মতোই এক helper।
@@ -860,6 +861,15 @@ const createSale = async (req, res) => {
                 ]
             );
 
+            // ক্যাশ লেজার: হাতে পাওয়া আসল নগদ (cash_received) বিক্রির তারিখে ঢোকে। বাকি (credit_used) নগদ নয়।
+            // বিক্রির সাথে একই transaction — একটা ব্যর্থ হলে দুটোই ফেরত।
+            await postCashByMethod(client, {
+                tenantId: req.tenantId, method: 'cash', entryDate: toYmd(result.rows[0].date) || today,
+                direction: 'in', amount: result.rows[0].cash_received, category: 'cash_sale',
+                sourceTable: 'sales_transactions', sourceId: result.rows[0].id,
+                note: `বিক্রি ${invoiceNumber}`, createdBy: req.user.id,
+            });
+
             // ছাড় থাকলে সেটা pending হিসেবে বিক্রির সারিতে লিখে রাখো (একই transaction)
             if (shortDiscount > 0) {
                 await client.query(
@@ -1007,7 +1017,7 @@ const createSale = async (req, res) => {
                     `INSERT INTO collections (sr_id, customer_id, amount, payment_mode,
                         note, status, created_at, tenant_id, idempotency_key, balance_applied)
                      VALUES ($1, $2, $3, 'cash', $4, 'pending', NOW(), $5, $6, true)
-                     RETURNING id`,
+                     RETURNING id, created_at`,
                     [
                         req.user.id, customer_id, duePayment,
                         `বিক্রির সাথে বাকি আদায় — Invoice: ${invoiceNumber}`,
@@ -1015,6 +1025,14 @@ const createSale = async (req, res) => {
                         idempotency_key ? `${idempotency_key}:due` : null,
                     ]
                 );
+
+                // বিলের বেশি নগদে নেওয়া পুরনো বাকি — এটাও নগদ ঢোকা
+                await postCashByMethod(client, {
+                    tenantId: req.tenantId, method: 'cash', entryDate: dhakaYmd(colInsert.rows[0].created_at),
+                    direction: 'in', amount: duePayment, category: 'collection',
+                    sourceTable: 'collections', sourceId: colInsert.rows[0].id,
+                    note: `বিক্রির সাথে বাকি আদায় ${invoiceNumber}`, createdBy: req.user.id,
+                });
 
                 await client.query(
                     `UPDATE customers

@@ -7,6 +7,7 @@
 //   reverseCash()  → উল্টো এন্ট্রি
 //   postCash()     → উল্টানোর পর একই উৎসের নতুন সঠিক এন্ট্রি (revision + 1)
 const { query } = require('../config/db');
+const logger = require('../config/logger');
 
 const DIRECTIONS = ['in', 'out'];
 // প্রতিটা অ্যাকাউন্টের ব্যালেন্স আলাদা। (SR-এর হাতের নগদের জন্য 'sr_holding' ধাপ ৬-এর পরে যোগ হবে।)
@@ -200,4 +201,34 @@ const getBalanceByCategory = async (tenantId, { account = 'cash', from = null, u
     }));
 };
 
-module.exports = { postCash, reverseCash, getBalance, getBalancesByAccount, getBalanceByCategory, CATEGORIES, DIRECTIONS, ACCOUNTS, accountOf, todayBD };
+// ── পদ্ধতি অনুযায়ী অ্যাকাউন্ট ঠিক করে লেখে ─────────────────────────────
+// হিসাব শুরুর তারিখ (CASH_BALANCE_START) — এর আগের তারিখের লেনদেন লেজারে ওঠে না
+// (শুরুর ব্যালেন্স ০ ধরা, তাই আগের মাসের পিছনের তারিখের এন্ট্রি ব্যালেন্স নষ্ট করত)।
+const ledgerStart = () => process.env.CASH_BALANCE_START || '2026-12-01';
+const pad2 = (n) => String(n).padStart(2, '0');
+// টাইমস্ট্যাম্প (created_at) → ঢাকার তারিখ। ব্যাকফিলের (created_at AT TIME ZONE 'Asia/Dhaka')::date-এর সমান
+const dhakaYmd = (v) => (v ? new Date(v).toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' }) : null);
+const toYmd = (v) => {
+    if (!v) return null;
+    if (v instanceof Date) return `${v.getFullYear()}-${pad2(v.getMonth() + 1)}-${pad2(v.getDate())}`;
+    return String(v).slice(0, 10);
+};
+
+/**
+ * postCash-এর মতোই, কিন্তু account-এর বদলে payment method নেয়।
+ * - method ফাঁকা হলে নগদ ধরে (যেমন পুরনো খরচ)
+ * - অচেনা method (cheque/other/card) হলে লেখে না, লগে সতর্কতা দেয়, null ফেরত দেয়
+ * - entryDate হিসাব শুরুর আগের হলে লেখে না
+ */
+const postCashByMethod = async (client, { method, entryDate, ...rest }) => {
+    const account = accountOf(method || 'cash');
+    if (!account) {
+        logger.warn(`⚠️ ক্যাশ লেজারে ওঠেনি (${rest.sourceTable}/${rest.sourceId}) — অচেনা পদ্ধতি: ${method}`);
+        return null;
+    }
+    const date = toYmd(entryDate) || todayBD();
+    if (date < ledgerStart()) return null;
+    return postCash(client, { ...rest, entryDate: date, account });
+};
+
+module.exports = { postCash, reverseCash, getBalance, getBalancesByAccount, getBalanceByCategory, CATEGORIES, DIRECTIONS, ACCOUNTS, accountOf, todayBD, postCashByMethod, toYmd, dhakaYmd, ledgerStart };

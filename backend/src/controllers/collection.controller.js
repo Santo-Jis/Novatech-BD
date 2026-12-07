@@ -21,6 +21,7 @@
 // ─────────────────────────────────────────────────────────────
 
 const { query, withTransaction }   = require('../config/db');
+const { postCashByMethod, reverseCash, dhakaYmd } = require('../services/cashLedger.service');
 const multer                       = require('multer');
 const sharp                        = require('sharp');
 const { uploadToStorage }          = require('../config/firebase'); // existing upload helper
@@ -207,6 +208,14 @@ const createCollection = async (req, res) => {
             );
             collection = insertResult.rows[0];
 
+            // ক্যাশ লেজার: SR-এর আদায় করা টাকা পদ্ধতির অ্যাকাউন্টে ঢোকে (cheque এখনো নগদ নয়, তাই ওঠে না)
+            await postCashByMethod(client, {
+                tenantId: req.tenantId, method: payment_mode, entryDate: dhakaYmd(collection.created_at),
+                direction: 'in', amount: parsedAmount, category: 'collection',
+                sourceTable: 'collections', sourceId: collection.id,
+                note: 'SR আদায়', createdBy: req.user.id,
+            });
+
             // বাকি কমাও (minimum 0)
             const upd = await client.query(
                 `UPDATE customers
@@ -392,6 +401,12 @@ const verifyCollection = async (req, res) => {
                      WHERE id = $1`,
                     [id, reject_reason || null, adminId]
                 );
+
+                // আদায় বাতিল → লেজারে উল্টো এন্ট্রি (নগদ আর ঢোকেনি ধরা)
+                await reverseCash(client, {
+                    tenantId: req.tenantId, sourceTable: 'collections', sourceId: id,
+                    reason: 'আদায় বাতিল', createdBy: adminId,
+                });
 
                 // ✅ আদায়ের সময়ই বাকি কমে গিয়ে থাকলে এখন ফেরত দাও (reversal) —
                 // কাস্টমারের খাতা আবার আগের অবস্থায়, আর ইনভয়েস-বরাদ্দও মুছে যায়।

@@ -1,4 +1,9 @@
-jest.mock('../config/db', () => ({ query: jest.fn() }));
+jest.mock('../config/db', () => {
+    const query = jest.fn();
+    return { query, withTransaction: async (cb) => cb({ query }) };
+});
+jest.mock('../services/cashLedger.service', () => ({ postCashByMethod: jest.fn().mockResolvedValue({ entry: {} }) }));
+const { postCashByMethod } = require('../services/cashLedger.service');
 jest.mock('../config/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const { query } = require('../config/db');
@@ -29,7 +34,7 @@ describe('dueDates', () => {
 });
 
 describe('generateRecurringExpenses', () => {
-    beforeEach(() => query.mockReset());
+    beforeEach(() => { query.mockReset(); postCashByMethod.mockClear(); });
 
     test('শুধু নতুন row গোনে (ON CONFLICT হলে rowCount 0)', async () => {
         jest.useFakeTimers().setSystemTime(new Date('2026-11-15T06:00:00Z'));
@@ -38,10 +43,16 @@ describe('generateRecurringExpenses', () => {
             day_of_month: 5, start_date: '2026-10-01', end_date: null, created_by: 'u1',
             payment_method: 'bank', paid_to: 'বাড়িওয়ালা', note: null,
         }] });
-        query.mockResolvedValueOnce({ rowCount: 0 }); // অক্টোবর — আগেই আছে
-        query.mockResolvedValueOnce({ rowCount: 1 }); // নভেম্বর — নতুন
+        query.mockResolvedValueOnce({ rowCount: 0, rows: [] }); // অক্টোবর — আগেই আছে
+        query.mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'e1' }] }); // নভেম্বর — নতুন
         expect(await generateRecurringExpenses()).toBe(1);
         expect(query).toHaveBeenCalledTimes(3);
+        // লেজারে শুধু নতুন সারির জন্য, একবার
+        expect(postCashByMethod).toHaveBeenCalledTimes(1);
+        expect(postCashByMethod.mock.calls[0][1]).toMatchObject({
+            tenantId: 't1', method: 'bank', entryDate: '2026-11-05', direction: 'out', amount: '20000',
+            category: 'expense', sourceTable: 'expenses', sourceId: 'e1',
+        });
         jest.useRealTimers();
     });
 

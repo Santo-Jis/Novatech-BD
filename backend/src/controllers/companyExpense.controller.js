@@ -4,6 +4,7 @@ const logger = require('../config/logger');
 const { query, withTransaction } = require('../config/db');
 const { uploadToStorage } = require('../config/firebase');
 const { generateRecurringExpenses, generatePrepaidExpenses } = require('../services/recurringExpense.service');
+const { postCashByMethod, reverseCash, toYmd } = require('../services/cashLedger.service');
 
 // ============================================================
 // কোম্পানির সাধারণ খরচ (ভাড়া, বিদ্যুৎ, ইন্টারনেট ইত্যাদি)
@@ -193,14 +194,25 @@ const createCompanyExpense = async (req, res) => {
             catch (e) { logger.warn('⚠️ খরচের রসিদ আপলোড ব্যর্থ:', e.message); /* খরচ আটকাবো না */ }
         }
 
-        const result = await query(
-            `INSERT INTO expenses (user_id, expense_type, amount, date, note, created_by, tenant_id, source,
-                                   category_id, payment_method, paid_to, receipt_url)
-             VALUES ($1, $2, $3, $4, $5, $1, $6, 'manual', $7, $8, $9, $10)
-             RETURNING *`,
-            [req.user.id, cat.expense_type, v.amount, date, v.note, req.tenantId,
-             cat.category_id, v.payment_method, v.paid_to, receipt_url]
-        );
+        // খরচ আর ক্যাশ লেজার এন্ট্রি একই transaction-এ
+        const result = await withTransaction(async (client) => {
+            const ins = await client.query(
+                `INSERT INTO expenses (user_id, expense_type, amount, date, note, created_by, tenant_id, source,
+                                       category_id, payment_method, paid_to, receipt_url)
+                 VALUES ($1, $2, $3, $4, $5, $1, $6, 'manual', $7, $8, $9, $10)
+                 RETURNING *`,
+                [req.user.id, cat.expense_type, v.amount, date, v.note, req.tenantId,
+                 cat.category_id, v.payment_method, v.paid_to, receipt_url]
+            );
+            const row = ins.rows[0];
+            await postCashByMethod(client, {
+                tenantId: req.tenantId, method: v.payment_method, entryDate: date,
+                direction: 'out', amount: v.amount, category: 'expense',
+                sourceTable: 'expenses', sourceId: row.id,
+                note: `খরচ: ${cat.expense_type}`, createdBy: req.user.id,
+            });
+            return ins;
+        });
         return res.status(201).json({
             success: true,
             message: req.file && !receipt_url ? 'খরচ যোগ হয়েছে, কিন্তু রসিদের ছবি আপলোড হয়নি।' : 'খরচ যোগ হয়েছে।',
@@ -215,7 +227,7 @@ const createCompanyExpense = async (req, res) => {
 const updateCompanyExpense = async (req, res) => {
     try {
         const cur = await query(
-            `SELECT id, category_id, receipt_url FROM expenses
+            `SELECT id, category_id, receipt_url, source, amount, date, payment_method FROM expenses
               WHERE id = $1 AND tenant_id = $2 AND source = ANY($3)`,
             [req.params.id, req.tenantId, EDITABLE_SOURCES]
         );
@@ -243,15 +255,38 @@ const updateCompanyExpense = async (req, res) => {
             receipt_url = null;
         }
 
-        const result = await query(
-            `UPDATE expenses
-                SET expense_type = $1, category_id = $2, amount = $3, date = $4, note = $5,
-                    payment_method = $6, paid_to = $7, receipt_url = $8
-              WHERE id = $9 AND tenant_id = $10 AND source = ANY($11)
-              RETURNING *`,
-            [cat.expense_type, cat.category_id, v.amount, date, v.note,
-             v.payment_method, v.paid_to, receipt_url, req.params.id, req.tenantId, EDITABLE_SOURCES]
-        );
+        const old = cur.rows[0];
+        // অগ্রিম খরচের কিস্তি (source = prepaid) আসল টাকা বেরোনোর সময়েই লেজারে গেছে, তাই কিস্তি বদলালে নগদ বদলায় না
+        const cashChanged = old.source !== 'prepaid' && (
+            Math.round(parseFloat(old.amount) * 100) !== Math.round(v.amount * 100) ||
+            toYmd(old.date) !== date ||
+            (old.payment_method || 'cash') !== (v.payment_method || 'cash'));
+
+        const result = await withTransaction(async (client) => {
+            const upd = await client.query(
+                `UPDATE expenses
+                    SET expense_type = $1, category_id = $2, amount = $3, date = $4, note = $5,
+                        payment_method = $6, paid_to = $7, receipt_url = $8
+                  WHERE id = $9 AND tenant_id = $10 AND source = ANY($11)
+                  RETURNING *`,
+                [cat.expense_type, cat.category_id, v.amount, date, v.note,
+                 v.payment_method, v.paid_to, receipt_url, req.params.id, req.tenantId, EDITABLE_SOURCES]
+            );
+            if (cashChanged && upd.rows.length > 0) {
+                // পুরনো এন্ট্রি উল্টে (আজকের তারিখে) নতুন সঠিক এন্ট্রি লেখা — লেজারের সারি বদলায় না
+                await reverseCash(client, {
+                    tenantId: req.tenantId, sourceTable: 'expenses', sourceId: req.params.id,
+                    reason: 'খরচ সংশোধন', createdBy: req.user.id,
+                });
+                await postCashByMethod(client, {
+                    tenantId: req.tenantId, method: v.payment_method, entryDate: date,
+                    direction: 'out', amount: v.amount, category: 'expense',
+                    sourceTable: 'expenses', sourceId: req.params.id,
+                    note: `খরচ: ${cat.expense_type} (সংশোধিত)`, createdBy: req.user.id,
+                });
+            }
+            return upd;
+        });
         return res.json({ success: true, message: 'খরচ আপডেট হয়েছে।', data: result.rows[0] });
     } catch (error) {
         logger.error('❌ updateCompanyExpense Error:', error.message);
@@ -261,12 +296,21 @@ const updateCompanyExpense = async (req, res) => {
 
 const deleteCompanyExpense = async (req, res) => {
     try {
-        const result = await query(
-            `DELETE FROM expenses
-              WHERE id = $1 AND tenant_id = $2 AND source = ANY($3)
-              RETURNING id`,
-            [req.params.id, req.tenantId, EDITABLE_SOURCES]
-        );
+        const result = await withTransaction(async (client) => {
+            const del = await client.query(
+                `DELETE FROM expenses
+                  WHERE id = $1 AND tenant_id = $2 AND source = ANY($3)
+                  RETURNING id, source`,
+                [req.params.id, req.tenantId, EDITABLE_SOURCES]
+            );
+            if (del.rows.length > 0 && del.rows[0].source !== 'prepaid') {
+                await reverseCash(client, {
+                    tenantId: req.tenantId, sourceTable: 'expenses', sourceId: req.params.id,
+                    reason: 'খরচ মুছে ফেলা', createdBy: req.user.id,
+                });
+            }
+            return del;
+        });
         if (result.rows.length === 0) {
             return res.status(404).json({
                 success: false,
@@ -541,14 +585,24 @@ const createPrepaid = async (req, res) => {
             catch (e) { logger.warn('⚠️ অগ্রিম খরচের রসিদ আপলোড ব্যর্থ:', e.message); }
         }
 
-        const r = await query(
-            `INSERT INTO prepaid_expenses
-                (tenant_id, category_id, expense_type, total_amount, months, start_month, paid_date,
-                 payment_method, paid_to, receipt_url, note, created_by)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-            [req.tenantId, cat.category_id, cat.expense_type, v.amount, months, start_month, paid_date,
-             v.payment_method, v.paid_to, receipt_url, v.note, req.user.id]
-        );
+        // টাকা বেরোয় পরিশোধের দিনে, পুরোটা একবারে — কিস্তি শুধু খরচের হিসাব ভাগ করে, নগদে হাত দেয় না
+        const r = await withTransaction(async (client) => {
+            const ins = await client.query(
+                `INSERT INTO prepaid_expenses
+                    (tenant_id, category_id, expense_type, total_amount, months, start_month, paid_date,
+                     payment_method, paid_to, receipt_url, note, created_by)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+                [req.tenantId, cat.category_id, cat.expense_type, v.amount, months, start_month, paid_date,
+                 v.payment_method, v.paid_to, receipt_url, v.note, req.user.id]
+            );
+            await postCashByMethod(client, {
+                tenantId: req.tenantId, method: v.payment_method, entryDate: paid_date,
+                direction: 'out', amount: v.amount, category: 'expense',
+                sourceTable: 'prepaid_expenses', sourceId: ins.rows[0].id,
+                note: `অগ্রিম খরচ: ${cat.expense_type}`, createdBy: req.user.id,
+            });
+            return ins;
+        });
         const generated = await generatePrepaidExpenses({ tenantId: req.tenantId });
         return res.status(201).json({
             success: true,
@@ -569,7 +623,15 @@ const deletePrepaid = async (req, res) => {
             const cq = client.query.bind(client);
             if (removePosted)
                 await cq(`DELETE FROM expenses WHERE prepaid_expense_id = $1 AND tenant_id = $2`, [req.params.id, req.tenantId]);
-            return cq(`DELETE FROM prepaid_expenses WHERE id = $1 AND tenant_id = $2 RETURNING id`, [req.params.id, req.tenantId]);
+            const del = await cq(`DELETE FROM prepaid_expenses WHERE id = $1 AND tenant_id = $2 RETURNING id`, [req.params.id, req.tenantId]);
+            // পুরো মুছলে (কিস্তিসহ) কেনাটাই বাতিল ধরা হয়, তাই টাকা ফেরত। শুধু বাকি কিস্তি বন্ধ করলে টাকা তো খরচ হয়েই গেছে — লেজার অপরিবর্তিত।
+            if (removePosted && del.rows.length > 0) {
+                await reverseCash(client, {
+                    tenantId: req.tenantId, sourceTable: 'prepaid_expenses', sourceId: req.params.id,
+                    reason: 'অগ্রিম খরচ বাতিল', createdBy: req.user.id,
+                });
+            }
+            return del;
         });
         if (result.rows.length === 0) return res.status(404).json({ success: false, message: 'অগ্রিম খরচ পাওয়া যায়নি।' });
         return res.json({ success: true, message: removePosted

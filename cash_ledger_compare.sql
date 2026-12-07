@@ -6,8 +6,7 @@
 WITH p AS (SELECT DATE '2026-12-01' AS since),
 legacy AS (
     SELECT tenant_id, 'cash_sale' AS category,
-           SUM(CASE WHEN payment_method::text = 'cash'   THEN total_amount
-                    WHEN payment_method::text = 'credit' THEN COALESCE(cash_received, 0) ELSE 0 END) AS amt
+           SUM(CASE WHEN payment_method::text IN ('cash', 'credit') THEN COALESCE(cash_received, 0) ELSE 0 END) AS amt
       FROM sales_transactions, p WHERE date >= p.since GROUP BY tenant_id
     UNION ALL
     SELECT tenant_id, 'collection', SUM(amount)

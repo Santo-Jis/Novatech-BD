@@ -26,6 +26,14 @@
  */
 
 // ─── TOP-LEVEL MOCKS (file-এর একদম শুরুতে) ──────────────────────
+// ক্যাশ লেজারে লেখা আলাদা টেস্টে যাচাই হয় (collection.ledger.test.js); এখানে শুধু বন্ধ রাখা
+jest.mock('../services/cashLedger.service', () => ({
+    postCashByMethod: jest.fn().mockResolvedValue({ entry: {} }),
+    reverseCash: jest.fn().mockResolvedValue(null),
+    toYmd: (v) => (v ? String(v).slice(0, 10) : null),
+    dhakaYmd: (v) => (v ? String(v).slice(0, 10) : null),
+}));
+
 jest.mock('../config/db', () => ({
     query:           jest.fn(),
     withTransaction: jest.fn(),
