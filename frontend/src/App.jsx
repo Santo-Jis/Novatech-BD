@@ -115,6 +115,7 @@ const EmployeeForm           = IS_LIMITED_APP ? null : lazy(() => import('./page
 const PendingApprovals       = IS_LIMITED_APP ? null : lazy(() => import('./pages/admin/PendingApprovals'))
 const AdminReports           = IS_LIMITED_APP ? null : lazy(() => import('./pages/admin/Reports'))
 const AdminCompanyExpenses  = IS_LIMITED_APP ? null : lazy(() => import('./pages/admin/CompanyExpenses'))
+const AdminCashBook         = IS_LIMITED_APP ? null : lazy(() => import('./pages/admin/CashBook'))
 const CommissionPayment      = IS_LIMITED_APP ? null : lazy(() => import('./pages/admin/CommissionPayment'))
 const SalaryPayment          = IS_LIMITED_APP ? null : lazy(() => import('./pages/admin/SalaryPayment'))
 const AIInsights             = IS_LIMITED_APP ? null : lazy(() => import('./pages/admin/AIInsights'))
@@ -562,6 +563,7 @@ function AppWithPermissions() {
                 <Route path="pending"           element={<PendingApprovals />} />
                 <Route path="reports"           element={<AdminReports />} />
                 <Route path="company-expenses"  element={<AdminCompanyExpenses />} />
+                <Route path="cash-book"         element={<AdminCashBook />} />
                 <Route path="commission-pay"    element={<CommissionPayment />} />
                 <Route path="salary-pay"        element={<SalaryPayment />} />
                 <Route path="ai-insights"       element={<AIInsights />} />
