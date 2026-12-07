@@ -62,11 +62,17 @@ describe('paySupplier — ক্যাশ লেজার', () => {
         expect(postCash.mock.calls[0][1].account).toBe('bkash');
     });
 
-    test.each(['cheque', 'other'])('%s: পেমেন্ট সফল, কিন্তু লেজারে ওঠে না এবং সতর্কতা লগ হয়', async (m) => {
-        const res = await pay({ payment_method: m });
+    test('অচেনা পদ্ধতি (card): পেমেন্ট সফল, কিন্তু লেজারে ওঠে না এবং সতর্কতা লগ হয়', async () => {
+        const res = await pay({ payment_method: 'card' });
         expect(res.status).toHaveBeenCalledWith(200);
         expect(postCash).not.toHaveBeenCalled();
         expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('ক্যাশ লেজারে ওঠেনি'));
+    });
+
+    test.each([['cheque', 'bank'], ['other', 'cash']])('%s → %s অ্যাকাউন্ট থেকে বেরোয়', async (m, acct) => {
+        const res = await pay({ payment_method: m });
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(postCash.mock.calls[0][1].account).toBe(acct);
     });
 
     test('একই idempotency_key আবার এলে লেজারে দ্বিতীয়বার লেখে না', async () => {

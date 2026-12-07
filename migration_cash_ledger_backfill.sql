@@ -11,6 +11,7 @@ ALTER TABLE cash_ledger ADD CONSTRAINT cash_ledger_account_check
 
 -- ২) পেমেন্ট পদ্ধতি → অ্যাকাউন্ট। অচেনা পদ্ধতি (cheque, other ইত্যাদি) NULL — এগুলো ব্যাকফিলে
 --    ঢোকে না, তুলনা রিপোর্টে আলাদা করে দেখানো হয়, আন্দাজে কোনো অ্যাকাউন্টে ধরা হয় না।
+--    cheque → bank, other → cash (মালিকের সিদ্ধান্ত)। গ্রাহকের কাছ থেকে পাওয়া চেক ঢোকে না (নিচে)।
 CREATE OR REPLACE FUNCTION cash_ledger_account_of(method text) RETURNS text AS $$
     SELECT CASE lower(btrim(coalesce(method, '')))
         WHEN 'cash'          THEN 'cash'
@@ -19,6 +20,8 @@ CREATE OR REPLACE FUNCTION cash_ledger_account_of(method text) RETURNS text AS $
         WHEN 'rocket'        THEN 'rocket'
         WHEN 'bank'          THEN 'bank'
         WHEN 'bank_transfer' THEN 'bank'
+        WHEN 'cheque'        THEN 'bank'   -- আমরা চেক দিলে ব্যাংক থেকে বেরোয়
+        WHEN 'other'         THEN 'cash'
         ELSE NULL
     END
 $$ LANGUAGE sql IMMUTABLE;
@@ -49,6 +52,7 @@ BEGIN
       FROM collections c
      CROSS JOIN LATERAL (SELECT cash_ledger_account_of(c.payment_mode) AS acct) a
      WHERE c.status <> 'rejected' AND a.acct IS NOT NULL AND c.amount > 0
+       AND c.payment_mode <> 'cheque'   -- গ্রাহকের চেক ক্লিয়ার না হওয়া পর্যন্ত টাকা নয়
        AND (c.created_at AT TIME ZONE 'Asia/Dhaka')::date >= since
     ON CONFLICT (tenant_id, source_table, source_id, revision)
         WHERE reverses_id IS NULL AND source_table IS NOT NULL DO NOTHING;
@@ -61,6 +65,7 @@ BEGIN
       FROM credit_payments p
      CROSS JOIN LATERAL (SELECT cash_ledger_account_of(COALESCE(p.payment_method, 'cash')) AS acct) a
      WHERE a.acct IS NOT NULL AND p.amount > 0 AND p.payment_date >= since
+       AND COALESCE(p.payment_method, 'cash') <> 'cheque'
     ON CONFLICT (tenant_id, source_table, source_id, revision)
         WHERE reverses_id IS NULL AND source_table IS NOT NULL DO NOTHING;
 

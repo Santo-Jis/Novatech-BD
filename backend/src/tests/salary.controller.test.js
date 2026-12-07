@@ -374,9 +374,9 @@ describe('paySalary — বেতন পরিশোধ', () => {
         expect(postCash.mock.calls[0][1]).toMatchObject({ account: 'cash', amount: 20000, tenantId: 't1' });
     });
 
-    test('অচেনা পেমেন্ট পদ্ধতি (cheque) — 400, কিছুই লেখা হয় না', async () => {
+    test('অচেনা পেমেন্ট পদ্ধতি (card) — 400, কিছুই লেখা হয় না', async () => {
         const res = mockRes();
-        await paySalary({ body: { worker_id: 'w1', month: 5, year: 2026, payment_method: 'cheque' }, user: adminUser }, res);
+        await paySalary({ body: { worker_id: 'w1', month: 5, year: 2026, payment_method: 'card' }, user: adminUser }, res);
         expect(res.status).toHaveBeenCalledWith(400);
         expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('পদ্ধতি') }));
         expect(withTransaction).not.toHaveBeenCalled();

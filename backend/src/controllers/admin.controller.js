@@ -4,6 +4,7 @@ const logger = require('../config/logger');
 const walletService = require('../services/wallet.service');
 const billingService = require('../services/billing.service');
 const { RECRUITMENT_CONFIG_KEY } = require('../services/recruitmentFormConfig');
+const { resolveCashBalance } = require('../services/cashBalanceView.service');
 
 // ============================================================
 // SETTINGS GROUPS — key গুলো বিভাগ অনুযায়ী ভাগ করা
@@ -748,7 +749,8 @@ const getPublicSettings = async (req, res) => {
 // দরকারে Render env-এ CASH_BALANCE_START=YYYY-MM-DD দিয়ে বদলানো যাবে।
 const CASH_BALANCE_START = process.env.CASH_BALANCE_START || '2026-12-01';
 
-const getCashBalance = async (req, res) => {
+// পুরনো (মূল টেবিল থেকে) হিসাব। CASH_SOURCE=legacy বা তুলনার জন্য এখনো চলে।
+const getLegacyCashBalance = async (req, res) => {
     try {
         const tenantId = req.tenantId;
         const P = [tenantId, CASH_BALANCE_START];
@@ -849,6 +851,29 @@ const getCashBalance = async (req, res) => {
     } catch (error) {
         logger.error('❌ Cash Balance Error:', error.message);
         return res.status(500).json({ success: false, message: 'ক্যাশ ব্যালেন্স আনতে সমস্যা হয়েছে।' });
+    }
+};
+
+// ড্যাশবোর্ডের কার্ড: CASH_SOURCE=legacy (ডিফল্ট) বা ledger। দুটোর ফারাক সবসময় `compare`-এ।
+// পুরনো হিসাবের কোড অপরিবর্তিত — তার JSON ধরে লেজারের সাথে মিলিয়ে একই আকারে ফেরত দেয়।
+const getCashBalance = async (req, res) => {
+    let legacyBody = null;
+    let legacyStatus = 200;
+    await getLegacyCashBalance(req, {
+        status(code) { legacyStatus = code; return this; },
+        json(body)   { legacyBody = body; return this; },
+    });
+    if (legacyStatus !== 200 || !legacyBody?.data) {
+        return res.status(legacyStatus).json(legacyBody || { success: false, message: 'ক্যাশ ব্যালেন্স আনতে সমস্যা হয়েছে।' });
+    }
+    try {
+        const data = await resolveCashBalance({
+            tenantId: req.tenantId, since: legacyBody.data.since, legacyData: legacyBody.data,
+        });
+        return res.status(200).json({ success: true, data });
+    } catch (error) {
+        logger.error('❌ Cash Balance (ledger) Error:', error.message);
+        return res.status(200).json(legacyBody); // কার্ড ভাঙে না
     }
 };
 

@@ -212,7 +212,7 @@ describe('accountOf — পদ্ধতি → অ্যাকাউন্ট (S
         ['cash', 'cash'], ['bkash', 'bkash'], ['nagad', 'nagad'], ['rocket', 'rocket'],
         ['bank', 'bank'], ['bank_transfer', 'bank'], [' BKash ', 'bkash'],
     ])('%s → %s', (m, a) => expect(accountOf(m)).toBe(a));
-    test.each([['cheque'], ['other'], [''], [null], [undefined]])('%s → null (আটকাতে হবে)', (m) => expect(accountOf(m)).toBeNull());
+    test.each([['card'], ['paypal'], [''], [null], [undefined]])('%s → null (আটকাতে হবে)', (m) => expect(accountOf(m)).toBeNull());
     test('SQL ফাংশনে যে পদ্ধতিগুলো আছে সবই এখানেও আছে', () => {
         const sql = require('fs').readFileSync(require('path').join(__dirname, '../../../migration_cash_ledger_backfill.sql'), 'utf8');
         ['cash', 'bkash', 'nagad', 'rocket', 'bank', 'bank_transfer'].forEach(m => {
@@ -239,9 +239,27 @@ describe('postCashByMethod — পদ্ধতি থেকে অ্যাক�
         expect(client.query.mock.calls[1][1][2]).toBe('cash');
     });
 
-    test('অচেনা পদ্ধতি (cheque) → কিছু লেখে না, null', async () => {
+    test('অচেনা পদ্ধতি (card) → কিছু লেখে না, null', async () => {
         const client = makeClient();
-        expect(await postCashByMethod(client, { ...args, method: 'cheque' })).toBeNull();
+        expect(await postCashByMethod(client, { ...args, method: 'card' })).toBeNull();
+        expect(client.query).not.toHaveBeenCalled();
+    });
+
+    test('চেক দিলে (out) → ব্যাংক অ্যাকাউন্ট থেকে বেরোয়', async () => {
+        const client = makeClient(rows(), rows({ id: 'L1' }));
+        await postCashByMethod(client, { ...args, method: 'cheque' });
+        expect(client.query.mock.calls[1][1][2]).toBe('bank');
+    });
+
+    test('other → নগদ', async () => {
+        const client = makeClient(rows(), rows({ id: 'L1' }));
+        await postCashByMethod(client, { ...args, method: 'other' });
+        expect(client.query.mock.calls[1][1][2]).toBe('cash');
+    });
+
+    test('গ্রাহকের চেক পেলে (in) → ক্লিয়ার না হওয়া পর্যন্ত লেজারে ওঠে না', async () => {
+        const client = makeClient();
+        expect(await postCashByMethod(client, { ...args, direction: 'in', method: 'cheque' })).toBeNull();
         expect(client.query).not.toHaveBeenCalled();
     });
 

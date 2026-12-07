@@ -65,17 +65,20 @@ SELECT tenant_id, account,
  ORDER BY tenant_id, account;
 
 -- ═══ রিপোর্ট ৩: লেজারে ওঠেনি এমন সারি, কারণসহ ═══
--- 'অচেনা পদ্ধতি' = cheque/other ইত্যাদি: কোন অ্যাকাউন্টে যাবে আপনি ঠিক করে দিন।
+-- 'অচেনা পদ্ধতি' = cheque/other বাদে অন্য কিছু (যেমন card): কোন অ্যাকাউন্টে যাবে ঠিক করতে হবে।
+-- (cheque → ব্যাংক, other → নগদ ধরা হয়েছে; গ্রাহকের কাছ থেকে পাওয়া চেক ক্লিয়ার না হওয়া পর্যন্ত বাদ।)
 -- 'ইচ্ছাকৃত বাদ' = রাইট-অফ বা prepaid কিস্তি (টাকা বেরোয়নি/আগেই বেরিয়েছে)।
 WITH p AS (SELECT DATE '2026-12-01' AS since),
 cand AS (
     SELECT 'collections' AS src, c.tenant_id, c.id::text AS id, c.payment_mode AS method, c.amount,
            (c.created_at AT TIME ZONE 'Asia/Dhaka')::date AS d,
-           CASE WHEN cash_ledger_account_of(c.payment_mode) IS NULL THEN 'অচেনা পদ্ধতি' END AS reason
+           CASE WHEN c.payment_mode = 'cheque' THEN 'ইচ্ছাকৃত বাদ: গ্রাহকের চেক (ক্লিয়ার হয়নি)'
+                WHEN cash_ledger_account_of(c.payment_mode) IS NULL THEN 'অচেনা পদ্ধতি' END AS reason
       FROM collections c, p WHERE c.status <> 'rejected' AND (c.created_at AT TIME ZONE 'Asia/Dhaka')::date >= p.since
     UNION ALL
     SELECT 'credit_payments', t.tenant_id, t.id::text, COALESCE(t.payment_method, 'cash'), t.amount, t.payment_date,
-           CASE WHEN cash_ledger_account_of(COALESCE(t.payment_method, 'cash')) IS NULL THEN 'অচেনা পদ্ধতি' END
+           CASE WHEN t.payment_method = 'cheque' THEN 'ইচ্ছাকৃত বাদ: গ্রাহকের চেক (ক্লিয়ার হয়নি)'
+                WHEN cash_ledger_account_of(COALESCE(t.payment_method, 'cash')) IS NULL THEN 'অচেনা পদ্ধতি' END
       FROM credit_payments t, p WHERE t.payment_date >= p.since
     UNION ALL
     SELECT 'expenses', e.tenant_id, e.id::text, COALESCE(e.payment_method, 'cash'), e.amount, e.date,

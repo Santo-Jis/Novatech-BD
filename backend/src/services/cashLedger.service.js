@@ -19,8 +19,12 @@ const CATEGORIES = [
 ];
 
 // পেমেন্ট পদ্ধতি → অ্যাকাউন্ট (SQL ফাংশন cash_ledger_account_of()-এর সাথে হুবহু এক)।
-// অচেনা পদ্ধতি (cheque, other ইত্যাদি) null — যে কোড null পায় তাকে লেনদেন আটকাতে হবে, আন্দাজে ধরা যাবে না।
-const ACCOUNT_BY_METHOD = { cash: 'cash', bkash: 'bkash', nagad: 'nagad', rocket: 'rocket', bank: 'bank', bank_transfer: 'bank' };
+// cheque → ব্যাংক, other → নগদ (মালিকের সিদ্ধান্ত)। এর বাইরের অচেনা পদ্ধতি (যেমন card) null —
+// যে কোড null পায় তাকে লেনদেন আটকাতে হবে, আন্দাজে ধরা যাবে না।
+const ACCOUNT_BY_METHOD = {
+    cash: 'cash', bkash: 'bkash', nagad: 'nagad', rocket: 'rocket',
+    bank: 'bank', bank_transfer: 'bank', cheque: 'bank', other: 'cash',
+};
 const accountOf = (method) => ACCOUNT_BY_METHOD[String(method ?? '').trim().toLowerCase()] || null;
 
 const todayBD = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
@@ -221,6 +225,9 @@ const toYmd = (v) => {
  * - entryDate হিসাব শুরুর আগের হলে লেখে না
  */
 const postCashByMethod = async (client, { method, entryDate, ...rest }) => {
+    // গ্রাহকের কাছ থেকে পাওয়া চেক ব্যাংকে জমা/ক্লিয়ার না হওয়া পর্যন্ত টাকা নয় — লেজারে ওঠে না।
+    // (আমরা চেক দিলে সেটা ব্যাংক থেকে বেরোনো ধরা হয়, তাই শুধু 'in' দিকে এই নিয়ম।)
+    if (rest.direction === 'in' && String(method ?? '').trim().toLowerCase() === 'cheque') return null;
     const account = accountOf(method || 'cash');
     if (!account) {
         logger.warn(`⚠️ ক্যাশ লেজারে ওঠেনি (${rest.sourceTable}/${rest.sourceId}) — অচেনা পদ্ধতি: ${method}`);
