@@ -33,7 +33,7 @@ const monthStart = () => todayBD().slice(0, 8) + '01'
 const newKey = () => (window.crypto?.randomUUID ? window.crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`)
 const emptyAdj = () => ({ account: 'cash', direction: 'in', amount: '', date: todayBD(), note: '' })
 
-export default function CashBook() {
+export default function CashBook({ canAdjust = true }) {
   const [account, setAccount] = useState('cash')
   const [from, setFrom] = useState(monthStart())
   const [to, setTo] = useState(todayBD())
@@ -51,6 +51,15 @@ export default function CashBook() {
   const [saving, setSaving] = useState(false)
   const [reversing, setReversing] = useState(null)
   const [reason, setReason] = useState('')
+
+  // দিন বন্ধ
+  const [closeStatus, setCloseStatus] = useState(null)
+  const [closeOpen, setCloseOpen] = useState(false)
+  const [closeDate, setCloseDate] = useState('')
+  const [closeBal, setCloseBal] = useState(null)
+  const [counts, setCounts] = useState({})
+  const [closeNote, setCloseNote] = useState('')
+  const [recon, setRecon] = useState(null)
 
   const params = useCallback((page) => {
     const p = { account, from, to }
@@ -77,6 +86,58 @@ export default function CashBook() {
   }, [params, from, to])
 
   useEffect(() => { fetchData(1) }, [fetchData])
+
+  const fetchStatus = useCallback(async () => {
+    try {
+      const r = await api.get('/admin/cash-book/closes')
+      setCloseStatus(r.data.data)
+    } catch { /* স্ট্যাটাস না এলেও খাতা দেখা চলবে */ }
+  }, [])
+  useEffect(() => { fetchStatus() }, [fetchStatus])
+
+  const loadPreview = async (d) => {
+    setCloseBal(null)
+    try {
+      const r = await api.get('/admin/cash-book/closes/preview', { params: { date: d } })
+      setCloseBal(r.data.data.balances)
+    } catch (e) { toast.error(e.response?.data?.message || 'ব্যালেন্স আনা যায়নি।') }
+  }
+  const openClose = () => {
+    const d = closeStatus?.next_closable
+    if (!d) return
+    setCloseDate(d); setCounts({}); setCloseNote(''); setCloseOpen(true); loadPreview(d)
+  }
+  const pickCloseDate = (d) => { setCloseDate(d); loadPreview(d) }
+
+  const diffOf = (acc) => {
+    const v = counts[acc]
+    if (v === '' || v === undefined || closeBal == null) return null
+    return Math.round((parseFloat(v) - closeBal[acc]) * 100) / 100
+  }
+  const anyDiff = ACCOUNTS.some(a => { const d = diffOf(a.value); return d !== null && !Number.isNaN(d) && d !== 0 })
+
+  const submitClose = async () => {
+    if (anyDiff && closeNote.trim().length < 5) return toast.error('ফারাক আছে — কারণ লিখুন (কমপক্ষে ৫ অক্ষর)।')
+    setSaving(true)
+    try {
+      const r = await api.post('/admin/cash-book/closes', { date: closeDate, counts, note: closeNote })
+      toast.success(r.data.message || 'দিন বন্ধ হয়েছে।')
+      setCloseOpen(false)
+      fetchStatus(); fetchData(1)
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'বন্ধ করা যায়নি।')
+      fetchStatus()
+    } finally { setSaving(false) }
+  }
+
+  // মিলানো: পুরনো হিসাব-পদ্ধতি বনাম লেজার (শুধু admin; /admin/cash-balance admin-only)
+  const reconcile = async () => {
+    try {
+      const r = await api.get('/admin/cash-balance')
+      setRecon(r.data.data?.compare || r.data.compare || r.data.data || null)
+      if (!(r.data.data?.compare || r.data.compare)) toast('তুলনার তথ্য পাওয়া যায়নি।', { icon: 'ℹ️' })
+    } catch (e) { toast.error(e.response?.data?.message || 'মিলানো যায়নি।') }
+  }
 
   const download = async () => {
     try {
@@ -142,7 +203,7 @@ export default function CashBook() {
     { title: 'ঢোকা', dataIndex: 'amount', render: (v, r) => r.direction === 'in' ? <span className="font-semibold text-green-600">{fmtMoney(v)}</span> : '' },
     { title: 'বেরোনো', dataIndex: 'amount', render: (v, r) => r.direction === 'out' ? <span className="font-semibold text-red-600">{fmtMoney(v)}</span> : '' },
     { title: 'ব্যালেন্স', dataIndex: 'balance_after', render: (v) => <span className={`font-semibold ${v < 0 ? 'text-red-600' : ''}`}>{fmtMoney(v)}</span> },
-    { title: '', dataIndex: 'id', render: (_, r) => r.can_reverse ? (
+    { title: '', dataIndex: 'id', render: (_, r) => (canAdjust && r.can_reverse) ? (
       <button type="button" onClick={() => { setReversing(r); setReason('') }} className="flex items-center gap-1 text-xs text-red-500 hover:underline">
         <FiRotateCcw /> বাতিল
       </button>
@@ -165,9 +226,28 @@ export default function CashBook() {
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={download}><FiDownload className="mr-1" /> CSV</Button>
-          <Button onClick={openAdj}><FiPlus className="mr-1" /> অ্যাডজাস্টমেন্ট</Button>
+          {canAdjust && <Button variant="outline" onClick={reconcile}>মিলান</Button>}
+          {canAdjust && <Button onClick={openAdj}><FiPlus className="mr-1" /> অ্যাডজাস্টমেন্ট</Button>}
         </div>
       </div>
+
+      {closeStatus && (
+        <div className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-sm ${closeStatus.pending_dates.length ? 'border-amber-300 bg-amber-50 text-amber-800 dark:bg-amber-900/20' : 'border-green-300 bg-green-50 text-green-700 dark:bg-green-900/20'}`}>
+          <span>
+            {closeStatus.pending_dates.length
+              ? `🔓 ${closeStatus.pending_dates.length} দিনের হিসাব বন্ধ হয়নি (${fmtDate(closeStatus.pending_dates[0])} থেকে)।`
+              : `🔒 গতকাল পর্যন্ত সব বন্ধ${closeStatus.last_closed ? ` (শেষ: ${fmtDate(closeStatus.last_closed)})` : ''}।`}
+          </span>
+          {closeStatus.pending_dates.length > 0 && <Button onClick={openClose}>দিন বন্ধ করুন</Button>}
+        </div>
+      )}
+
+      {recon && (
+        <div className={`rounded-xl border p-3 text-sm ${Math.abs(recon.diff || 0) < 0.01 ? 'border-green-300 bg-green-50 text-green-700' : 'border-red-300 bg-red-50 text-red-700'}`}>
+          পুরনো পদ্ধতি {fmtMoney(recon.legacy_balance)} · লেজার {fmtMoney(recon.ledger_balance)} · ফারাক {fmtMoney(recon.diff)}
+          {Math.abs(recon.diff || 0) < 0.01 ? ' ✓ মিলেছে' : ' — মেলেনি (ব্যাচ রাইট-অফ/কিস্তি ইত্যাদির কারণেও পুরনো পদ্ধতি আলাদা হতে পারে)'}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {ACCOUNTS.map(a => (
@@ -199,6 +279,61 @@ export default function CashBook() {
 
       <Table columns={columns} data={rows} loading={loading} emptyText="এই সময়ে কোনো এন্ট্রি নেই।" compact />
       <Pagination page={pagination.page} totalPages={pagination.totalPages} onChange={(p) => fetchData(p)} />
+
+      {closeStatus?.recent?.length > 0 && (
+        <details className="rounded-xl border border-gray-200 p-3 text-sm dark:border-slate-700">
+          <summary className="cursor-pointer font-medium">সাম্প্রতিক দিন বন্ধ</summary>
+          <div className="mt-2 space-y-2">
+            {closeStatus.recent.map(c => (
+              <div key={c.date} className="rounded-lg bg-gray-50 p-2 text-xs dark:bg-slate-800">
+                <div className="font-semibold">{fmtDate(c.date)} <span className="font-normal text-gray-500">— {c.closed_by_name || '—'} ({c.closed_by_role || '—'})</span></div>
+                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                  {ACCOUNTS.map(a => c.accounts[a.value] && (
+                    <span key={a.value}>{a.label}: {fmtMoney(c.accounts[a.value].expected)}
+                      {c.accounts[a.value].difference ? <span className="text-red-600"> (ফারাক {fmtMoney(c.accounts[a.value].difference)})</span> : null}
+                    </span>
+                  ))}
+                </div>
+                {Object.values(c.accounts).find(x => x.note)?.note && <div className="mt-1 text-gray-500">{Object.values(c.accounts).find(x => x.note).note}</div>}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+
+      <Modal isOpen={closeOpen} onClose={() => setCloseOpen(false)} title="🔒 দিন বন্ধ" size="lg"
+        footer={<>
+          <Button variant="outline" onClick={() => setCloseOpen(false)}>থাক</Button>
+          <Button loading={saving} onClick={submitClose} disabled={!closeBal}>বন্ধ করুন</Button>
+        </>}>
+        <div className="space-y-4">
+          <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-700 dark:bg-amber-900/20">
+            বন্ধ করলে এই তারিখ পর্যন্ত সব হিসাব জমাট হয়ে যায়, ফেরানো যায় না। পরে এই দিনের কোনো এন্ট্রি এলে সেটা আজকের তারিখে বসবে।
+          </p>
+          <Select label="কোন তারিখ পর্যন্ত বন্ধ করবেন" value={closeDate} onChange={e => pickCloseDate(e.target.value)}
+            options={(closeStatus?.pending_dates || []).map(d => ({ value: d, label: fmtDate(d) }))} />
+          <div className="space-y-2">
+            {ACCOUNTS.map(a => {
+              const d = diffOf(a.value)
+              return (
+                <div key={a.value} className="grid grid-cols-3 items-end gap-2">
+                  <div>
+                    <div className="text-xs text-gray-500">{a.label} — খাতায়</div>
+                    <div className="font-semibold">{closeBal ? fmtMoney(closeBal[a.value]) : '…'}</div>
+                  </div>
+                  <Input label="হাতে/অ্যাপে গুনে পাওয়া" type="number" step="0.01" value={counts[a.value] ?? ''}
+                    onChange={e => setCounts(c => ({ ...c, [a.value]: e.target.value }))} placeholder="ঐচ্ছিক" />
+                  <div className={`pb-2 text-sm font-semibold ${d ? 'text-red-600' : 'text-green-600'}`}>
+                    {d === null || Number.isNaN(d) ? '' : d === 0 ? '✓ মিলেছে' : `ফারাক ${fmtMoney(d)}`}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+          <Textarea label={anyDiff ? 'ফারাকের কারণ *' : 'নোট (ঐচ্ছিক)'} rows={2} value={closeNote} maxLength={500} onChange={e => setCloseNote(e.target.value)} />
+          {anyDiff && <p className="text-xs text-gray-500">ফারাক নিজে থেকে ঠিক হয় না। চাইলে বন্ধের পর অ্যাডজাস্টমেন্ট (আজকের তারিখে) দিয়ে সংশোধন করুন।</p>}
+        </div>
+      </Modal>
 
       <Modal isOpen={adjOpen} onClose={() => setAdjOpen(false)} title="➕ ম্যানুয়াল অ্যাডজাস্টমেন্ট"
         footer={<>

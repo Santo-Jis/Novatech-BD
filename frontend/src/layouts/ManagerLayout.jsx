@@ -82,6 +82,7 @@ const navGroups = [
       { path: '/manager/reports',         icon: <FiBarChart2 />,  label: 'রিপোর্ট' },
       { path: '/manager/commission/team', icon: <FiDollarSign />, label: 'টিম কমিশন' },
       { path: '/manager/salary-sheet',    icon: <FiBookOpen />,   label: 'বেতন শীট' },
+      { path: '/manager/cash-book',       icon: <FiBookOpen />,   label: 'ক্যাশ-বুক', onlyRoles: ['accountant'] },
     ],
   },
 ]
@@ -242,7 +243,7 @@ export default function ManagerLayout() {
 
           <div className="my-2 border-t border-white/10" />
 
-          {navGroups.map(group => (
+          {navGroups.map(g => ({ ...g, items: g.items.filter(it => !it.onlyRoles || it.onlyRoles.includes(user?.role)) })).map(group => (
             <SidebarGroup
               key={group.key}
               group={group}

@@ -638,6 +638,7 @@ function AppWithPermissions() {
                 <Route path="short-discounts"            element={<ManagerShortDiscounts />} />
                 <Route path="reports"                    element={<ManagerReports />} />
                 <Route path="salary-sheet"               element={<ManagerSalarySheet />} />
+                <Route path="cash-book"                  element={<AdminCashBook canAdjust={false} />} /> {/* accountant: দেখা + দিন বন্ধ */}
                 <Route path="portal-returns"             element={<ManagerPortalReturns />} />
                 <Route path="deliveries"                 element={<AdminDeliveryAssign />} /> {/* ✅ NEW — backend allows manager+admin, component reused (same pattern as network-discovery) */}
                 <Route path="coverage"                   element={<ManagerCoverage />} />

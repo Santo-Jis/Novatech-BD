@@ -28,6 +28,8 @@ const {
     getTenantStatus,
 } = require('../controllers/admin.controller');
 const { getCashBook, exportCashBook, createAdjustment, reverseAdjustment } = require('../controllers/cashBook.controller');
+const { getCloseStatus, previewClose, closeDay } = require('../controllers/cashDayClose.controller');
+const CAN_VIEW_CASHBOOK = allowRoles('admin', 'accountant');
 
 // ✅ NEW — কাস্টমার সেলফ-রেজিস্ট্রেশন লিংকের জন্য কোম্পানির slug
 
@@ -72,10 +74,15 @@ router.get('/stats',           auth, isAdmin, getSystemStats);
 router.get('/cash-balance',    auth, isAdmin, getCashBalance);  // কোম্পানির নগদ ব্যালেন্স (ড্যাশবোর্ড কার্ড)
 
 // ── ক্যাশ-বুক (Admin only): লেজারের তালিকা, CSV, ম্যানুয়াল অ্যাডজাস্টমেন্ট ──
-router.get('/cash-book',        auth, isAdmin, getCashBook);
-router.get('/cash-book/export', auth, isAdmin, exportCashBook);
+router.get('/cash-book',        auth, CAN_VIEW_CASHBOOK, getCashBook);
+router.get('/cash-book/export', auth, CAN_VIEW_CASHBOOK, exportCashBook);
 router.post('/cash-book/adjustments',             auth, isAdmin, createAdjustment);
 router.post('/cash-book/adjustments/:id/reverse', auth, isAdmin, reverseAdjustment);
+
+// দিন বন্ধ: Admin + Accountant
+router.get('/cash-book/closes',          auth, CAN_VIEW_CASHBOOK, getCloseStatus);
+router.get('/cash-book/closes/preview',  auth, CAN_VIEW_CASHBOOK, previewClose);
+router.post('/cash-book/closes',         auth, CAN_VIEW_CASHBOOK, closeDay);
 
 // ── SMS Logs (Admin only) — গেটওয়ে config/test এখন Super Admin panel-এ ──
 router.get('/sms-logs',        auth, isAdmin, getSmsLogs);      // SMS ইতিহাস
