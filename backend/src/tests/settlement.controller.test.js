@@ -21,6 +21,7 @@ jest.mock('../controllers/ledger.controller', () => ({ addLedgerEntry:       jes
 // collection.controller → commission.service → tenantScopedDb প্রথমেই DB_SSL_CA চায়; unit test-এ DB লাগে না
 jest.mock('../controllers/collection.controller', () => ({ submitCollectionsWithSettlement: jest.fn() }));
 // ক্যাশ লেজারে লেখা আলাদা টেস্টে (settlement.ledger.test.js) যাচাই হয়; এখানে শুধু বন্ধ রাখা
+jest.mock('../services/srHolding.service', () => ({ releaseSettlementCash: jest.fn().mockResolvedValue({}) }));
 jest.mock('../services/cashLedger.service', () => ({
     postCashByMethod: jest.fn().mockResolvedValue({ entry: {} }),
     toYmd: (v) => (v ? String(v).slice(0, 10) : null),
@@ -434,6 +435,12 @@ describe('approveSettlement — হিসাব অনুমোদন', () => {
 
         const res = mockRes();
         await approveSettlement({ params: { id: '31' }, body: {}, user: managerUser }, res);
+
+        // ক্যাশ লেজার: অনুমোদনে SR-এর হাতের নগদ খালাস + জমা নগদ কোম্পানির নগদে (একই transaction)
+        const { releaseSettlementCash } = require('../services/srHolding.service');
+        expect(releaseSettlementCash).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+            settlement: expect.objectContaining({ id: '31', worker_id: 'w1', cash_collected: '5000' }), status: 'approved',
+        }));
 
         expect(duesUpdateCalled).toBe(false);
         expect(res.json).toHaveBeenCalledWith(

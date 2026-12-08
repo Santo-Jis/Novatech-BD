@@ -14,11 +14,21 @@ const cashSource = () => (String(process.env.CASH_SOURCE || 'legacy').trim().toL
  */
 const buildLedgerCashData = async (tenantId, since, runner) => {
     const today = todayBD();
-    const [byCat, todayCat, accounts] = await Promise.all([
+    // কার্ডের মোট = নগদ + SR-এর হাতের নগদ (পুরনো কার্ডের মতো সব নগদ একসাথে); আলাদা ভাগ sr_holding/company_cash-এ
+    const merge = (a, b) => {
+        const m = new Map();
+        [...a, ...b].forEach(r => m.set(r.category, round2((m.get(r.category) || 0) + r.net)));
+        return [...m].map(([category, net]) => ({ category, net }));
+    };
+    const [cashCat, srCat, cashToday, srToday, accounts] = await Promise.all([
         getBalanceByCategory(tenantId, { account: 'cash' }, runner),
+        getBalanceByCategory(tenantId, { account: 'sr_holding' }, runner),
         getBalanceByCategory(tenantId, { account: 'cash', from: today, upTo: today }, runner),
+        getBalanceByCategory(tenantId, { account: 'sr_holding', from: today, upTo: today }, runner),
         getBalancesByAccount(tenantId, {}, runner),
     ]);
+    const byCat = merge(cashCat, srCat);
+    const todayCat = merge(cashToday, srToday);
     const net = (rows, c) => rows.find(r => r.category === c)?.net || 0;
 
     const inParts = {
@@ -35,9 +45,11 @@ const buildLedgerCashData = async (tenantId, since, runner) => {
     };
     // শুরুর ব্যালেন্স ও ম্যানুয়াল অ্যাডজাস্টমেন্ট আলাদা, যাতে লুকিয়ে না থাকে
     const other = round2(net(byCat, 'opening') + net(byCat, 'adjustment'));
+    // সেটেলমেন্টে SR-এর খাতার নগদের চেয়ে কম জমা পড়লে ঘাটতি (ঋণাত্মক), বেশি হলে উদ্বৃত্ত — যোগ/বিয়োগে আলাদা দেখানো
+    const srSettle = net(byCat, 'sr_settlement');
 
-    const totalIn  = round2(Object.values(inParts).reduce((a, b) => a + b, 0)  + Math.max(other, 0));
-    const totalOut = round2(Object.values(outParts).reduce((a, b) => a + b, 0) + Math.max(-other, 0));
+    const totalIn  = round2(Object.values(inParts).reduce((a, b) => a + b, 0)  + Math.max(other, 0) + Math.max(srSettle, 0));
+    const totalOut = round2(Object.values(outParts).reduce((a, b) => a + b, 0) + Math.max(-other, 0) + Math.max(-srSettle, 0));
     const todayIn  = round2(net(todayCat, 'cash_sale') + net(todayCat, 'collection') + net(todayCat, 'credit_payment'));
     const todayExp = round2(-net(todayCat, 'expense'));
 
@@ -49,6 +61,9 @@ const buildLedgerCashData = async (tenantId, since, runner) => {
         in_parts:  inParts,
         out_parts: outParts,
         opening_and_adjustments: other,
+        sr_settlement_net: srSettle,
+        sr_holding:   accounts.sr_holding.balance,   // এখনো SR-এর হাতে (সেটেলমেন্ট হয়নি)
+        company_cash: accounts.cash.balance,         // কোম্পানির নগদ (SR-এর হাতেরটা বাদে)
         today:     { cash_in: todayIn, expense: todayExp },
         accounts:  Object.fromEntries(ACCOUNTS.map(a => [a, accounts[a].balance])),
     };

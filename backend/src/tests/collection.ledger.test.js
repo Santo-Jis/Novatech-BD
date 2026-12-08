@@ -27,6 +27,7 @@ jest.mock('../services/teamAccess.service', () => ({
     denyWorkerOutsideTeamRoute: jest.fn().mockResolvedValue(false),
 }));
 jest.mock('../services/cashLedger.service', () => ({
+    srWorkerOf: () => null,
     postCashByMethod: jest.fn().mockResolvedValue({ entry: {} }),
     reverseCash: jest.fn().mockResolvedValue({ id: 'R' }),
     dhakaYmd: (v) => new Date(v).toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' }),

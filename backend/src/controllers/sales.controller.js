@@ -33,7 +33,7 @@ const { updateCommissionRealtime, getDailyCommissionableSales, getWorkerRateOver
 const { sendInvoiceWhatsApp } = require('../services/invoiceWhatsapp.service');
 const { allocatePaymentSafe } = require('../services/paymentAllocation.service');
 const { saveReceiptSnapshotSafe } = require('../services/collectionReceipt.service');
-const { postCashByMethod, toYmd, dhakaYmd } = require('../services/cashLedger.service');
+const { postCashByMethod, toYmd, dhakaYmd, srWorkerOf } = require('../services/cashLedger.service');
 
 // ─── Bangladesh Timezone Helper (UTC+6) ───────────────────────────────────────
 // settlement.controller.js-এর মতোই এক helper।
@@ -867,7 +867,7 @@ const createSale = async (req, res) => {
                 tenantId: req.tenantId, method: 'cash', entryDate: toYmd(result.rows[0].date) || today,
                 direction: 'in', amount: result.rows[0].cash_received, category: 'cash_sale',
                 sourceTable: 'sales_transactions', sourceId: result.rows[0].id,
-                note: `বিক্রি ${invoiceNumber}`, createdBy: req.user.id,
+                note: `বিক্রি ${invoiceNumber}`, createdBy: req.user.id, srWorkerId: srWorkerOf(req.user),
             });
 
             // ছাড় থাকলে সেটা pending হিসেবে বিক্রির সারিতে লিখে রাখো (একই transaction)
@@ -1031,7 +1031,7 @@ const createSale = async (req, res) => {
                     tenantId: req.tenantId, method: 'cash', entryDate: dhakaYmd(colInsert.rows[0].created_at),
                     direction: 'in', amount: duePayment, category: 'collection',
                     sourceTable: 'collections', sourceId: colInsert.rows[0].id,
-                    note: `বিক্রির সাথে বাকি আদায় ${invoiceNumber}`, createdBy: req.user.id,
+                    note: `বিক্রির সাথে বাকি আদায় ${invoiceNumber}`, createdBy: req.user.id, srWorkerId: srWorkerOf(req.user),
                 });
 
                 await client.query(

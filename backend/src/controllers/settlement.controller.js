@@ -5,6 +5,7 @@ const logger = require('../config/logger');
 const { sendPushNotification } = require('../services/fcm.service');
 const { addLedgerEntry } = require('./ledger.controller');
 const { postCashByMethod, toYmd, dhakaYmd } = require('../services/cashLedger.service');
+const { releaseSettlementCash } = require('../services/srHolding.service');
 const { addDuesLedgerEntry } = require('../services/dues.service'); // ← নতুন: dues mutation-এর একমাত্র জায়গা
 const { getTodayCashBreakdown, getStockSummary, getSettlementBreakdown } = require('../services/settlementCash.service'); // ✅ সিস্টেম নগদ হিসাবের একমাত্র উৎস
 
@@ -542,6 +543,9 @@ const approveSettlement = async (req, res) => {
                 [s.worker_id, s.settlement_date, req.tenantId]
             );
 
+            // ক্যাশ লেজার: SR-এর হাতের নগদ খালাস, জমা দেওয়া নগদ কোম্পানির নগদে — একই transaction
+            await releaseSettlementCash(client, { tenantId: req.tenantId, settlement: s, userId: req.user.id, status: 'approved' });
+
             // ✅ FIX (rev2): dues_ledger insert + outstanding_dues update — এখন
             // একটাই shared function দিয়ে: addDuesLedgerEntry() (দেখুন
             // services/dues.service.js)। আগে এই SQL block settlement
@@ -647,6 +651,12 @@ const disputeSettlement = async (req, res) => {
              AND tenant_id = $5`,
                 [req.user.id, note || null, finalShortage, id, req.tenantId]
             );
+
+            // ক্যাশ লেজার: বিতর্কিত হলেও SR যে নগদ জমা দিয়েছে তা কোম্পানির নগদে ঢোকে
+            // (আগেই অনুমোদিত হয়ে থাকলে আবার খালাস নয় — নইলে SR-এর পরের দিনের জমা নগদ উঠে যেত)
+            if (s.status === 'pending') {
+                await releaseSettlementCash(client, { tenantId: req.tenantId, settlement: s, userId: req.user.id, status: 'disputed' });
+            }
 
             // ✅ FIX (rev2): shared addDuesLedgerEntry() — approveSettlement-এর
             // মতো একই কারণে।

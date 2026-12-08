@@ -30,7 +30,7 @@ describe('postCash — নতুন এন্ট্রি', () => {
         expect(r).toEqual({ entry: { id: 'L1', revision: 1 }, duplicate: false });
         const insertArgs = client.query.mock.calls[1][1];
         expect(insertArgs).toEqual([T, '2026-12-06', 'cash', 'out', 500, 'salary_advance',
-                                    'salary_advances', 'a1', 1, null, null, null]);
+                                    'salary_advances', 'a1', 1, null, null, null, null]);
     });
 
     test('অঙ্ক ০ বা ঋণাত্মক হলে কিছু লেখে না, query-ও করে না', async () => {
@@ -184,6 +184,7 @@ describe('একাধিক অ্যাকাউন্ট', () => {
 
 describe('মাইগ্রেশন ফাইলের সুরক্ষা', () => {
     const sql = fs.readFileSync(path.join(__dirname, '../../../migration_cash_ledger.sql'), 'utf8');
+    const srSql = fs.readFileSync(path.join(__dirname, '../../../migration_sr_holding.sql'), 'utf8');
 
     test('বারবার চালানো নিরাপদ (IF NOT EXISTS / OR REPLACE)', () => {
         expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS cash_ledger/);
@@ -198,11 +199,11 @@ describe('মাইগ্রেশন ফাইলের সুরক্ষা',
 
     test('সার্ভিসের সব account ধাপ ২-এর CHECK-এ আছে', () => {
         const s2 = fs.readFileSync(path.join(__dirname, '../../../migration_cash_ledger_backfill.sql'), 'utf8');
-        ACCOUNTS.forEach(a => expect(s2).toContain(`'${a}'`));
+        ACCOUNTS.forEach(a => expect(s2 + srSql).toContain(`'${a}'`));
     });
 
     test('সার্ভিসের সব category মাইগ্রেশনের CHECK-এও আছে', () => {
-        CATEGORIES.forEach(c => expect(sql).toContain(`'${c}'`));
+        CATEGORIES.forEach(c => expect(sql + srSql).toContain(`'${c}'`));
     });
 });
 

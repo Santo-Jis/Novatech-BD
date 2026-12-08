@@ -21,7 +21,7 @@
 // ─────────────────────────────────────────────────────────────
 
 const { query, withTransaction }   = require('../config/db');
-const { postCashByMethod, reverseCash, dhakaYmd } = require('../services/cashLedger.service');
+const { postCashByMethod, reverseCash, dhakaYmd, srWorkerOf } = require('../services/cashLedger.service');
 const multer                       = require('multer');
 const sharp                        = require('sharp');
 const { uploadToStorage }          = require('../config/firebase'); // existing upload helper
@@ -213,7 +213,7 @@ const createCollection = async (req, res) => {
                 tenantId: req.tenantId, method: payment_mode, entryDate: dhakaYmd(collection.created_at),
                 direction: 'in', amount: parsedAmount, category: 'collection',
                 sourceTable: 'collections', sourceId: collection.id,
-                note: 'SR আদায়', createdBy: req.user.id,
+                note: 'SR আদায়', createdBy: req.user.id, srWorkerId: srWorkerOf(req.user),
             });
 
             // বাকি কমাও (minimum 0)
@@ -402,10 +402,17 @@ const verifyCollection = async (req, res) => {
                     [id, reject_reason || null, adminId]
                 );
 
-                // আদায় বাতিল → লেজারে উল্টো এন্ট্রি (নগদ আর ঢোকেনি ধরা)
+                // আদায় বাতিল → লেজারে উল্টো এন্ট্রি (নগদ আর ঢোকেনি ধরা)।
+                // সেটেলমেন্ট এখনো পেন্ডিং হলে টাকা SR-এর হাতের অ্যাকাউন্টে, অনুমোদিত হলে কোম্পানির নগদে — সেই অনুযায়ী উল্টানো
+                let settlementPending = false;
+                if (col.settlement_id) {
+                    const st = await client.query('SELECT status FROM daily_settlements WHERE id = $1 AND tenant_id = $2', [col.settlement_id, req.tenantId]);
+                    settlementPending = st.rows[0]?.status === 'pending';
+                }
                 await reverseCash(client, {
                     tenantId: req.tenantId, sourceTable: 'collections', sourceId: id,
                     reason: 'আদায় বাতিল', createdBy: adminId,
+                    srSettlement: { workerId: col.sr_id, settlementPending },
                 });
 
                 // ✅ আদায়ের সময়ই বাকি কমে গিয়ে থাকলে এখন ফেরত দাও (reversal) —

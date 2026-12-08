@@ -15,6 +15,7 @@ const ACCOUNTS = [
   { value: 'nagad', label: 'Nagad' },
   { value: 'rocket', label: 'Rocket' },
   { value: 'bank', label: 'ব্যাংক' },
+  { value: 'sr_holding', label: 'SR-এর হাতে' },
 ]
 const CATEGORIES = [
   { value: 'cash_sale', label: 'নগদ বিক্রি' },
@@ -27,6 +28,7 @@ const CATEGORIES = [
   { value: 'salary_advance', label: 'অগ্রিম বেতন' },
   { value: 'opening', label: 'শুরুর ব্যালেন্স' },
   { value: 'adjustment', label: 'ম্যানুয়াল অ্যাডজাস্টমেন্ট' },
+  { value: 'sr_settlement', label: 'SR সেটেলমেন্ট' },
 ]
 
 const monthStart = () => todayBD().slice(0, 8) + '01'
@@ -198,7 +200,7 @@ export default function CashBook({ canAdjust = true }) {
       </div>
     ) },
     { title: 'বিবরণ', dataIndex: 'note', render: (v, r) => (
-      <div className="max-w-xs text-xs text-gray-500">{v || '—'}{r.created_by_name ? <div className="text-gray-400">{r.created_by_name}</div> : null}</div>
+      <div className="max-w-xs text-xs text-gray-500">{r.worker_name ? <span className="font-medium text-gray-600">SR: {r.worker_name} · </span> : null}{v || '—'}{r.created_by_name ? <div className="text-gray-400">{r.created_by_name}</div> : null}</div>
     ) },
     { title: 'ঢোকা', dataIndex: 'amount', render: (v, r) => r.direction === 'in' ? <span className="font-semibold text-green-600">{fmtMoney(v)}</span> : '' },
     { title: 'বেরোনো', dataIndex: 'amount', render: (v, r) => r.direction === 'out' ? <span className="font-semibold text-red-600">{fmtMoney(v)}</span> : '' },
@@ -249,7 +251,7 @@ export default function CashBook({ canAdjust = true }) {
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
         {ACCOUNTS.map(a => (
           <button key={a.value} type="button" onClick={() => setAccount(a.value)}
             className={`rounded-xl border p-3 text-left transition ${account === a.value ? 'border-primary bg-primary/5' : 'border-gray-200 bg-white dark:border-slate-700 dark:bg-slate-800'}`}>

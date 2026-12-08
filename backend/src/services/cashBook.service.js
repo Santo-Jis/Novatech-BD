@@ -11,7 +11,7 @@ const isYmd = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !Number.isNaN(new Da
 const CATEGORY_LABELS = {
     cash_sale: 'নগদ বিক্রি', collection: 'বাকি আদায় (SR)', credit_payment: 'বাকি পরিশোধ',
     shortage_payment: 'SR ঘাটতি পরিশোধ', expense: 'খরচ', supplier_payment: 'সাপ্লায়ার পেমেন্ট',
-    salary: 'বেতন', salary_advance: 'অগ্রিম বেতন', opening: 'শুরুর ব্যালেন্স', adjustment: 'ম্যানুয়াল অ্যাডজাস্টমেন্ট',
+    salary: 'বেতন', salary_advance: 'অগ্রিম বেতন', opening: 'শুরুর ব্যালেন্স', adjustment: 'ম্যানুয়াল অ্যাডজাস্টমেন্ট', sr_settlement: 'SR সেটেলমেন্ট',
 };
 
 const MAX_CSV_ROWS = 20000;
@@ -51,11 +51,13 @@ const listEntries = async (tenantId, { account = 'cash', from, to, category = nu
          SELECT r.id, r.entry_date, r.created_at, r.account, r.direction, r.amount, r.category, r.source_table, r.source_id,
                 r.revision, r.reverses_id, r.note, r.balance_after,
                 COALESCE(u.name_bn, u.name_en) AS created_by_name,
+                COALESCE(w.name_bn, w.name_en) AS worker_name,
                 (r.category = 'adjustment' AND r.reverses_id IS NULL
                    AND NOT EXISTS (SELECT 1 FROM cash_ledger x WHERE x.reverses_id = r.id)) AS can_reverse,
                 COUNT(*) OVER () AS total_rows
            FROM ranged r
            LEFT JOIN users u ON u.id = r.created_by
+           LEFT JOIN users w ON w.id = r.worker_id
           WHERE ($6::text IS NULL OR r.category = $6)
           ORDER BY r.entry_date DESC, r.created_at DESC, r.id DESC
           LIMIT $7 OFFSET $8`,
@@ -93,7 +95,7 @@ const buildCsv = async (tenantId, opts) => {
         const time = new Date(x.created_at).toLocaleTimeString('en-GB', { timeZone: 'Asia/Dhaka', hour: '2-digit', minute: '2-digit' });
         const label = x.is_reversal ? `${x.category_label} (উল্টো এন্ট্রি)` : x.category_label;
         lines.push([
-            x.entry_date, time, x.account, label, x.note || '',
+            x.entry_date, time, x.account, label, [x.worker_name ? `SR: ${x.worker_name}` : '', x.note || ''].filter(Boolean).join(' — '),
             x.direction === 'in' ? x.amount : '', x.direction === 'out' ? x.amount : '', x.balance_after, x.created_by_name || '',
         ].map(csvCell).join(','));
     });

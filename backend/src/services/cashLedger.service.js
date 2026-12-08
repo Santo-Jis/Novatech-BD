@@ -11,12 +11,18 @@ const logger = require('../config/logger');
 
 const DIRECTIONS = ['in', 'out'];
 // প্রতিটা অ্যাকাউন্টের ব্যালেন্স আলাদা। (SR-এর হাতের নগদের জন্য 'sr_holding' ধাপ ৬-এর পরে যোগ হবে।)
-const ACCOUNTS = ['cash', 'bkash', 'nagad', 'rocket', 'bank'];
+// sr_holding = SR-এর (worker) হাতে থাকা নগদ — সেটেলমেন্ট অনুমোদনের আগ পর্যন্ত কোম্পানির নগদে ধরা হয় না
+const ACCOUNTS = ['cash', 'bkash', 'nagad', 'rocket', 'bank', 'sr_holding'];
 const CATEGORIES = [
     'cash_sale', 'collection', 'credit_payment', 'shortage_payment',
     'expense', 'supplier_payment', 'salary', 'salary_advance',
-    'opening', 'adjustment',
+    'opening', 'adjustment', 'sr_settlement',
 ];
+
+// SR-এর হাতে আসা নগদ যে ক্যাটাগরিগুলো থেকে হয়
+const SR_HOLDABLE = ['cash_sale', 'collection', 'credit_payment'];
+// কাজটা SR (worker) করলে তার id, নইলে null — ম্যানেজার/অ্যাডমিন/অ্যাকাউন্ট্যান্টের নেওয়া নগদ সরাসরি কোম্পানির নগদ
+const srWorkerOf = (user) => (user && user.role === 'worker' && user.id ? user.id : null);
 
 // পেমেন্ট পদ্ধতি → অ্যাকাউন্ট (SQL ফাংশন cash_ledger_account_of()-এর সাথে হুবহু এক)।
 // cheque → ব্যাংক, other → নগদ (মালিকের সিদ্ধান্ত)। এর বাইরের অচেনা পদ্ধতি (যেমন card) null —
@@ -38,7 +44,7 @@ const fail = (message, code) => Object.assign(new Error(message), { code });
 
 // একই উৎসের সর্বশেষ মূল (উল্টো নয়) এন্ট্রি এবং সেটা উল্টানো কিনা
 const LATEST_SQL = `
-    SELECT o.id, o.revision, o.direction, o.amount, o.category, o.account,
+    SELECT o.id, o.revision, o.direction, o.amount, o.category, o.account, o.worker_id,
            EXISTS (SELECT 1 FROM cash_ledger r WHERE r.reverses_id = o.id) AS reversed
       FROM cash_ledger o
      WHERE o.tenant_id = $1 AND o.source_table = $2 AND o.source_id = $3
@@ -49,8 +55,8 @@ const LATEST_SQL = `
 const INSERT_SQL = `
     INSERT INTO cash_ledger
         (tenant_id, entry_date, account, direction, amount, category,
-         source_table, source_id, revision, reverses_id, note, created_by)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         source_table, source_id, revision, reverses_id, note, created_by, worker_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
     RETURNING *`;
 
 /**
@@ -67,7 +73,7 @@ const INSERT_SQL = `
 const postCash = async (client, {
     tenantId, entryDate, direction, amount, category,
     sourceTable = null, sourceId = null, account = 'cash',
-    note = null, createdBy = null,
+    note = null, createdBy = null, workerId = null,
 }) => {
     if (!tenantId) throw fail('tenantId দরকার', 'CASH_LEDGER_INVALID');
     if (!DIRECTIONS.includes(direction)) throw fail('direction শুধু in বা out', 'CASH_LEDGER_INVALID');
@@ -101,7 +107,7 @@ const postCash = async (client, {
     const inserted = await client.query(INSERT_SQL, [
         tenantId, date, account, direction, amt, category,
         sourceTable, sourceId === null || sourceId === undefined ? null : String(sourceId),
-        revision, null, note, createdBy,
+        revision, null, note, createdBy, workerId,
     ]);
     return { entry: inserted.rows[0], duplicate: false };
 };
@@ -113,6 +119,10 @@ const postCash = async (client, {
  */
 const reverseCash = async (client, {
     tenantId, sourceTable, sourceId, reason = null, createdBy = null, entryDate = null,
+    // SR-এর আদায় বাতিলের সময় টাকা কোথায় আছে তার ওপর উল্টো এন্ট্রির অ্যাকাউন্ট নির্ভর করে:
+    //   settlementPending=true  → সেটেলমেন্ট এখনো অনুমোদন হয়নি, টাকা SR-এর হাতের অ্যাকাউন্টে → সেখান থেকে উল্টানো
+    //   settlementPending=false → অনুমোদনে টাকা কোম্পানির নগদে ঢুকে গেছে → নগদ থেকে উল্টানো
+    srSettlement = null,   // { workerId, settlementPending }
 }) => {
     if (!tenantId || !sourceTable || sourceId === null || sourceId === undefined) {
         throw fail('tenantId, sourceTable, sourceId দরকার', 'CASH_LEDGER_INVALID');
@@ -123,11 +133,25 @@ const reverseCash = async (client, {
     const latest = (await client.query(LATEST_SQL, [tenantId, sourceTable, String(sourceId)])).rows[0];
     if (!latest || latest.reversed) return null;
 
+    let revAccount = latest.account;
+    let revWorker  = latest.worker_id || null;
+    if (srSettlement && ['cash', 'sr_holding'].includes(latest.account) && SR_HOLDABLE.includes(latest.category)) {
+        if (!srSettlement.settlementPending) {
+            revAccount = 'cash';
+        } else if (latest.account === 'sr_holding') {
+            revAccount = 'sr_holding';
+        } else {
+            // মাইগ্রেশনের আগের নগদ-অ্যাকাউন্টে লেখা SR-আদায়: আসল SR হলে তার হাতের অ্যাকাউন্টে
+            const isSr = await client.query("SELECT 1 FROM users WHERE id = $1 AND tenant_id = $2 AND role = 'worker'", [srSettlement.workerId, tenantId]);
+            if (isSr.rows.length) { revAccount = 'sr_holding'; revWorker = srSettlement.workerId; }
+        }
+    }
+
     const inserted = await client.query(INSERT_SQL, [
-        tenantId, date, latest.account, latest.direction === 'in' ? 'out' : 'in',
+        tenantId, date, revAccount, latest.direction === 'in' ? 'out' : 'in',
         round2(latest.amount), latest.category,
         sourceTable, String(sourceId), latest.revision, latest.id,
-        reason ? `উল্টো এন্ট্রি: ${reason}` : 'উল্টো এন্ট্রি', createdBy,
+        reason ? `উল্টো এন্ট্রি: ${reason}` : 'উল্টো এন্ট্রি', createdBy, revWorker,
     ]);
     return inserted.rows[0];
 };
@@ -224,7 +248,7 @@ const toYmd = (v) => {
  * - অচেনা method (cheque/other/card) হলে লেখে না, লগে সতর্কতা দেয়, null ফেরত দেয়
  * - entryDate হিসাব শুরুর আগের হলে লেখে না
  */
-const postCashByMethod = async (client, { method, entryDate, ...rest }) => {
+const postCashByMethod = async (client, { method, entryDate, srWorkerId = null, ...rest }) => {
     // গ্রাহকের কাছ থেকে পাওয়া চেক ব্যাংকে জমা/ক্লিয়ার না হওয়া পর্যন্ত টাকা নয় — লেজারে ওঠে না।
     // (আমরা চেক দিলে সেটা ব্যাংক থেকে বেরোনো ধরা হয়, তাই শুধু 'in' দিকে এই নিয়ম।)
     if (rest.direction === 'in' && String(method ?? '').trim().toLowerCase() === 'cheque') return null;
@@ -235,7 +259,11 @@ const postCashByMethod = async (client, { method, entryDate, ...rest }) => {
     }
     const date = toYmd(entryDate) || todayBD();
     if (date < ledgerStart()) return null;
+    // SR নিজে নগদ নিলে সেটা সেটেলমেন্ট না হওয়া পর্যন্ত তার হাতেই (কোম্পানির নগদে নয়)
+    if (account === 'cash' && srWorkerId && rest.direction === 'in' && SR_HOLDABLE.includes(rest.category)) {
+        return postCash(client, { ...rest, entryDate: date, account: 'sr_holding', workerId: srWorkerId });
+    }
     return postCash(client, { ...rest, entryDate: date, account });
 };
 
-module.exports = { postCash, reverseCash, getBalance, getBalancesByAccount, getBalanceByCategory, CATEGORIES, DIRECTIONS, ACCOUNTS, accountOf, todayBD, postCashByMethod, toYmd, dhakaYmd, ledgerStart };
+module.exports = { postCash, reverseCash, getBalance, getBalancesByAccount, getBalanceByCategory, CATEGORIES, DIRECTIONS, ACCOUNTS, accountOf, todayBD, postCashByMethod, toYmd, dhakaYmd, ledgerStart, srWorkerOf, SR_HOLDABLE };

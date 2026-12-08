@@ -1,6 +1,6 @@
 const logger = require('../config/logger');
 const { query, withTransaction } = require('../config/db');
-const { postCashByMethod, toYmd } = require('../services/cashLedger.service');
+const { postCashByMethod, toYmd, srWorkerOf } = require('../services/cashLedger.service');
 const { uploadToCloudinary, generateCustomerCode } = require('../services/employee.service');
 const { sendWelcomeEmail, sendOTPEmail } = require('../services/email.service');
 const { generateOTP } = require('../config/encryption');
@@ -983,7 +983,7 @@ const collectCredit = async (req, res) => {
                 entryDate: toYmd(paymentInsert.rows[0].payment_date),
                 direction: 'in', amount: parseFloat(amount), category: 'credit_payment',
                 sourceTable: 'credit_payments', sourceId: paymentInsert.rows[0].id,
-                note: 'বাকি পরিশোধ', createdBy: req.user.id,
+                note: 'বাকি পরিশোধ', createdBy: req.user.id, srWorkerId: srWorkerOf(req.user),
             });
 
             // এই আদায় কোন ইনভয়েসগুলোর বাকি শোধ করল তা রেকর্ড (FIFO)। best-effort (SAVEPOINT) —

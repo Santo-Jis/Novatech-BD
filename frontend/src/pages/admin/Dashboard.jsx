@@ -702,6 +702,11 @@ function CashBalanceCard({ state, onRetry }) {
                 <span className="block text-xs text-gray-500 dark:text-gray-400 mt-1">
                   আজ ঢুকেছে {fmtMoney(num(d.today?.cash_in))} · আজ নগদ খরচ {fmtMoney(num(d.today?.expense))}
                 </span>
+                {d.sr_holding !== undefined && num(d.sr_holding) !== 0 && (
+                  <span className="block text-xs text-amber-600 dark:text-amber-400 mt-0.5">
+                    এর মধ্যে SR-দের হাতে (সেটেলমেন্ট হয়নি) {fmtMoney(num(d.sr_holding))} · কোম্পানির হাতে {fmtMoney(num(d.company_cash))}
+                  </span>
+                )}
               </span>
               {open ? <FiChevronDown className="mt-1 flex-shrink-0 text-gray-400" /> : <FiChevronRight className="mt-1 flex-shrink-0 text-gray-400" />}
             </button>
@@ -713,6 +718,7 @@ function CashBalanceCard({ state, onRetry }) {
                   <Row title="নগদ বিক্রি" value={fmtMoney(num(d.in_parts?.cash_sales))} />
                   <Row title="বাকি আদায় (নগদ)" sub={`${fmtNum(d.collections_count || 0)}টি আদায়`} value={fmtMoney(num(d.in_parts?.collections))} />
                   <Row title="SR-এর ঘাটতি পরিশোধ" value={fmtMoney(num(d.in_parts?.shortage_payments))} />
+                  {num(d.sr_settlement_net) > 0 && <Row title="সেটেলমেন্টে বেশি জমা" value={fmtMoney(num(d.sr_settlement_net))} />}
                 </div>
                 <div>
                   <p className="text-xs font-semibold text-red-700 dark:text-red-400 mb-1">নগদ বেরিয়েছে — মোট {fmtMoney(num(d.total_out))}</p>
@@ -720,9 +726,10 @@ function CashBalanceCard({ state, onRetry }) {
                   <Row title="সাপ্লায়ারকে নগদ পরিশোধ" value={fmtMoney(num(d.out_parts?.supplier_payments))} />
                   <Row title="নগদে বেতন" value={fmtMoney(num(d.out_parts?.salaries))} />
                   <Row title="নগদে অগ্রিম বেতন" value={fmtMoney(num(d.out_parts?.salary_advances))} />
+                  {num(d.sr_settlement_net) < 0 && <Row title="সেটেলমেন্টে SR-এর নগদ ঘাটতি" value={fmtMoney(Math.abs(num(d.sr_settlement_net)))} />}
                 </div>
                 <p className="text-[11px] text-gray-400">
-                  {d.since ? `${d.since} থেকে হিসাব শুরু; তার আগের লেনদেন ও শুরুর (opening) ব্যালেন্স ধরা হয়নি।` : 'শুরুর (opening) ব্যালেন্স ধরা হয়নি।'} শুধু নগদ — ব্যাংক/বিকাশ/চেক বাদ। প্রতিটা লেনদেন নিজের তারিখে ধরা হয়; SR-এর হাতে থাকা (এখনো জমা না দেওয়া) নগদও এতে ধরা।
+                  {d.since ? `${d.since} থেকে হিসাব শুরু; তার আগের লেনদেন ও শুরুর (opening) ব্যালেন্স ধরা হয়নি।` : 'শুরুর (opening) ব্যালেন্স ধরা হয়নি।'} শুধু নগদ — ব্যাংক/বিকাশ/চেক বাদ। প্রতিটা লেনদেন নিজের তারিখে ধরা হয়; SR-এর হাতে থাকা (এখনো সেটেলমেন্ট না হওয়া) নগদও মোটের মধ্যে ধরা — আলাদা ভাগ ক্যাশ-বুকে।
                 </p>
               </div>
             )}

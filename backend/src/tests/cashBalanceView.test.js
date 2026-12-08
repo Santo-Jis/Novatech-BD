@@ -2,7 +2,7 @@
 jest.mock('../services/cashLedger.service', () => ({
     getBalanceByCategory: jest.fn(),
     getBalancesByAccount: jest.fn(),
-    ACCOUNTS: ['cash', 'bkash', 'nagad', 'rocket', 'bank'],
+    ACCOUNTS: ['cash', 'bkash', 'nagad', 'rocket', 'bank', 'sr_holding'],
 }));
 const svc = require('../services/cashLedger.service');
 const { resolveCashBalance, buildLedgerCashData, cashSource } = require('../services/cashBalanceView.service');
@@ -18,12 +18,12 @@ const allTime = [
     { category: 'expense', net: -6660 }, { category: 'supplier_payment', net: -24000 },
     { category: 'salary_advance', net: -500 },
 ];
-const accounts = { cash: { balance: -7764 }, bkash: { balance: 0 }, nagad: { balance: 0 }, rocket: { balance: 0 }, bank: { balance: 0 } };
+const accounts = { cash: { balance: -7764 }, bkash: { balance: 0 }, nagad: { balance: 0 }, rocket: { balance: 0 }, bank: { balance: 0 }, sr_holding: { balance: 0 } };
 
 beforeEach(() => {
     jest.clearAllMocks();
     delete process.env.CASH_SOURCE;
-    svc.getBalanceByCategory.mockImplementation(async (t, o) => (o.from ? [] : allTime));
+    svc.getBalanceByCategory.mockImplementation(async (t, o) => o.account === 'sr_holding' ? [] : (o.from ? [] : allTime));
     svc.getBalancesByAccount.mockResolvedValue(accounts);
 });
 
@@ -39,14 +39,14 @@ describe('buildLedgerCashData', () => {
     });
 
     test('বাতিল এন্ট্রি নেট হয়ে খরচের অংক কমে (৬৬৬০ − ১০০০ বাতিল)', async () => {
-        svc.getBalanceByCategory.mockImplementation(async (t, o) => (o.from ? [] : [{ category: 'expense', net: -5660 }]));
+        svc.getBalanceByCategory.mockImplementation(async (t, o) => o.account === 'sr_holding' ? [] : (o.from ? [] : [{ category: 'expense', net: -5660 }]));
         const d = await buildLedgerCashData('T', '2026-12-01');
         expect(d.out_parts.expenses).toBe(5660);
         expect(d.balance).toBe(-5660);
     });
 
     test('opening ও adjustment আলাদা দেখায় এবং ব্যালেন্সে ধরা হয়', async () => {
-        svc.getBalanceByCategory.mockImplementation(async (t, o) => (o.from ? [] : [
+        svc.getBalanceByCategory.mockImplementation(async (t, o) => o.account === 'sr_holding' ? [] : (o.from ? [] : [
             { category: 'opening', net: 10000 }, { category: 'adjustment', net: -300 }, { category: 'cash_sale', net: 500 },
         ]));
         const d = await buildLedgerCashData('T', '2026-12-01');
@@ -57,7 +57,7 @@ describe('buildLedgerCashData', () => {
     });
 
     test('ঋণাত্মক অ্যাডজাস্টমেন্ট total_out-এ যায়, ব্যালেন্স = in − out', async () => {
-        svc.getBalanceByCategory.mockImplementation(async (t, o) => (o.from ? [] : [
+        svc.getBalanceByCategory.mockImplementation(async (t, o) => o.account === 'sr_holding' ? [] : (o.from ? [] : [
             { category: 'adjustment', net: -300 }, { category: 'cash_sale', net: 500 },
         ]));
         const d = await buildLedgerCashData('T', '2026-12-01');
@@ -66,13 +66,33 @@ describe('buildLedgerCashData', () => {
     });
 
     test('আজকের ঢোকা/খরচ আজকের তারিখ ফিল্টারে আসে', async () => {
-        svc.getBalanceByCategory.mockImplementation(async (t, o) => (o.from
+        svc.getBalanceByCategory.mockImplementation(async (t, o) => o.account === 'sr_holding' ? [] : (o.from
             ? [{ category: 'cash_sale', net: 700 }, { category: 'credit_payment', net: 100 }, { category: 'expense', net: -250 }]
             : allTime));
         const d = await buildLedgerCashData('T', '2026-12-01');
         expect(d.today).toEqual({ cash_in: 800, expense: 250 });
         const todayCall = svc.getBalanceByCategory.mock.calls.find(c => c[1].from);
         expect(todayCall[1].from).toBe(todayCall[1].upTo);
+    });
+});
+
+describe('SR-এর হাতের নগদ (sr_holding)', () => {
+    test('মোট = নগদ + SR-এর হাত; আলাদা ভাগও আসে; সেটেলমেন্ট ঘাটতি বেরোনোয় যায়', async () => {
+        svc.getBalanceByCategory.mockImplementation(async (t, o) => {
+            if (o.from) return [];
+            return o.account === 'sr_holding'
+                ? [{ category: 'collection', net: 800 }, { category: 'sr_settlement', net: -1000 }]   // ১০০০ খালাস, ৮০০ আদায় ঢুকেছিল... নেট −২০০
+                : [{ category: 'cash_sale', net: 5000 }, { category: 'sr_settlement', net: 900 }];     // জমা ৯০০
+        });
+        svc.getBalancesByAccount.mockResolvedValue({ ...accounts, cash: { balance: 5900 }, sr_holding: { balance: -200 } });
+        const d = await buildLedgerCashData('T', '2026-12-01');
+        expect(d.in_parts.cash_sales).toBe(5000);
+        expect(d.in_parts.collections).toBe(800);
+        expect(d.sr_settlement_net).toBe(-100);          // −১০০০ + ৯০০ = ঘাটতি ১০০
+        expect(d.total_out).toBe(100);
+        expect(d.balance).toBe(5700);                     // ৫০০০ + ৮০০ − ১০০
+        expect(d.sr_holding).toBe(-200);
+        expect(d.company_cash).toBe(5900);
     });
 });
 

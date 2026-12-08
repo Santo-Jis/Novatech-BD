@@ -43,7 +43,7 @@ ledger AS (
     SELECT tenant_id, category,
            SUM(CASE direction WHEN 'in' THEN amount ELSE -amount END) AS amt
       FROM cash_ledger, p
-     WHERE account = 'cash' AND category <> 'adjustment' AND category <> 'opening' AND entry_date >= p.since
+     WHERE account IN ('cash', 'sr_holding') AND category NOT IN ('adjustment', 'opening', 'sr_settlement') AND entry_date >= p.since
      GROUP BY tenant_id, category
 )
 SELECT COALESCE(l.tenant_id, g.tenant_id) AS tenant_id,
