@@ -29,7 +29,7 @@ beforeEach(() => { jest.clearAllMocks(); led.getBalancesByAccount.mockResolvedVa
 
 const mockBook = (rows = []) => {
     db.query
-        .mockResolvedValueOnce({ rows: [{ opening: '100', total_in: '50', total_out: '20' }] })
+        .mockResolvedValueOnce({ rows: [{ opening: '100', total_in: '50', total_out: '20', transfer_in: '0', transfer_out: '0' }] })
         .mockResolvedValueOnce({ rows });
 };
 
@@ -38,6 +38,14 @@ describe('listEntries', () => {
         mockBook();
         const r = await listEntries('T', { account: 'cash', from: '2026-12-01', to: '2026-12-07' });
         expect(r).toMatchObject({ opening: 100, total_in: 50, total_out: 20, closing: 130, total: 0 });
+    });
+    test('SR স্থানান্তর আলাদা: in/out-এ নেই, closing-এ আছে', async () => {
+        db.query
+            .mockResolvedValueOnce({ rows: [{ opening: '0', total_in: '100', total_out: '40', transfer_in: '10', transfer_out: '30' }] })
+            .mockResolvedValueOnce({ rows: [] });
+        const r = await listEntries('T', { account: 'cash', from: '2026-12-01', to: '2026-12-07' });
+        expect(r).toMatchObject({ total_in: 100, total_out: 40, transfer_in: 10, transfer_out: 30, closing: 40 });   // 100 − 40 + 10 − 30
+        expect(db.query.mock.calls[0][0]).toMatch(/category <> 'sr_settlement'/);
     });
     test('ভুল ইনপুট বাতিল', async () => {
         await expect(listEntries('T', { account: 'xx', from: '2026-12-01', to: '2026-12-07' })).rejects.toMatchObject({ code: 'CASH_BOOK_INVALID' });

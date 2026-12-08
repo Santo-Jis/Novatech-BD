@@ -41,7 +41,7 @@ const getCashBook = async (req, res) => {
         return res.status(200).json({
             success: true,
             data: book.rows,
-            summary: { account: f.account, from: f.from, to: f.to, opening: book.opening, total_in: book.total_in, total_out: book.total_out, closing: book.closing },
+            summary: { account: f.account, from: f.from, to: f.to, opening: book.opening, total_in: book.total_in, total_out: book.total_out, transfer_in: book.transfer_in, transfer_out: book.transfer_out, closing: book.closing },
             accounts: Object.fromEntries(ACCOUNTS.map(a => [a, accounts[a].balance])),
             ledger_start: ledgerStart(),
             pagination: { page, limit, total: book.total, totalPages: Math.max(1, Math.ceil(book.total / limit)) },

@@ -18,7 +18,7 @@ const MAX_CSV_ROWS = 20000;
 
 /**
  * @returns {{opening, total_in, total_out, closing, rows, total}}
- *  opening = from-এর আগের সব এন্ট্রির নেট; closing = opening + in − out (to পর্যন্ত, ক্যাটাগরি ফিল্টার ছাড়া)
+ *  opening = from-এর আগের সব এন্ট্রির নেট; closing = opening + in − out + স্থানান্তর ঢোকা − স্থানান্তর বেরোনো (to পর্যন্ত, ক্যাটাগরি ফিল্টার ছাড়া); in/out-এ SR সেটেলমেন্ট স্থানান্তর (sr_settlement) নেই, সেটা transfer_in/out-এ
  *  চলতি ব্যালেন্স (balance_after) সবসময় পুরো অ্যাকাউন্টের — ক্যাটাগরি ফিল্টার দিলেও সঠিক থাকে।
  */
 const listEntries = async (tenantId, { account = 'cash', from, to, category = null, limit = 50, offset = 0 } = {}) => {
@@ -31,14 +31,19 @@ const listEntries = async (tenantId, { account = 'cash', from, to, category = nu
     const sum = await query(
         `SELECT
             COALESCE(SUM(CASE WHEN direction='in' THEN amount ELSE -amount END) FILTER (WHERE entry_date < $3::date), 0) AS opening,
-            COALESCE(SUM(amount) FILTER (WHERE direction='in'  AND entry_date >= $3::date AND entry_date <= $4::date), 0) AS total_in,
-            COALESCE(SUM(amount) FILTER (WHERE direction='out' AND entry_date >= $3::date AND entry_date <= $4::date), 0) AS total_out
+            COALESCE(SUM(amount) FILTER (WHERE direction='in'  AND category <> 'sr_settlement' AND entry_date >= $3::date AND entry_date <= $4::date), 0) AS total_in,
+            COALESCE(SUM(amount) FILTER (WHERE direction='out' AND category <> 'sr_settlement' AND entry_date >= $3::date AND entry_date <= $4::date), 0) AS total_out,
+            COALESCE(SUM(amount) FILTER (WHERE direction='in'  AND category = 'sr_settlement' AND entry_date >= $3::date AND entry_date <= $4::date), 0) AS transfer_in,
+            COALESCE(SUM(amount) FILTER (WHERE direction='out' AND category = 'sr_settlement' AND entry_date >= $3::date AND entry_date <= $4::date), 0) AS transfer_out
            FROM cash_ledger WHERE tenant_id = $1 AND account = $2 AND entry_date <= $4::date`,
         [tenantId, account, from, to]
     );
     const opening  = round2(sum.rows[0].opening);
     const totalIn  = round2(sum.rows[0].total_in);
     const totalOut = round2(sum.rows[0].total_out);
+    // SR সেটেলমেন্টের স্থানান্তর (নগদ ↔ SR-এর হাতে) আসল আয়-ব্যয় নয় — আলাদা দেখানো হয়
+    const transferIn  = round2(sum.rows[0].transfer_in);
+    const transferOut = round2(sum.rows[0].transfer_out);
 
     // চলতি ব্যালেন্স: from থেকে to-র সব এন্ট্রির ওপর window, তারপর ক্যাটাগরি/পাতা ছাঁকা
     const rowsRes = await query(
@@ -65,7 +70,8 @@ const listEntries = async (tenantId, { account = 'cash', from, to, category = nu
     );
 
     return {
-        opening, total_in: totalIn, total_out: totalOut, closing: round2(opening + totalIn - totalOut),
+        opening, total_in: totalIn, total_out: totalOut, transfer_in: transferIn, transfer_out: transferOut,
+        closing: round2(opening + totalIn - totalOut + transferIn - transferOut),
         rows: rowsRes.rows.map(r => ({
             ...r,
             amount: round2(r.amount), balance_after: round2(r.balance_after),
@@ -99,7 +105,8 @@ const buildCsv = async (tenantId, opts) => {
             x.direction === 'in' ? x.amount : '', x.direction === 'out' ? x.amount : '', x.balance_after, x.created_by_name || '',
         ].map(csvCell).join(','));
     });
-    lines.push(['', '', '', 'মোট', '', r.total_in, r.total_out, r.closing, ''].map(csvCell).join(','));
+    lines.push(['', '', '', 'মোট (স্থানান্তর বাদে)', '', r.total_in, r.total_out, '', ''].map(csvCell).join(','));
+    lines.push(['', '', '', 'SR সেটেলমেন্ট স্থানান্তর', '', r.transfer_in, r.transfer_out, r.closing, ''].map(csvCell).join(','));
     return { csv: '﻿' + lines.join('\r\n') + '\r\n', truncated: r.total > MAX_CSV_ROWS };
 };
 

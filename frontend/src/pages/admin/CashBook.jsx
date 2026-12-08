@@ -277,6 +277,12 @@ export default function CashBook({ canAdjust = true }) {
           {card('শেষ ব্যালেন্স', summary.closing, summary.closing < 0 ? 'text-red-600' : '')}
         </div>
       )}
+      {summary && (summary.transfer_in > 0 || summary.transfer_out > 0) && (
+        <p className="text-xs text-gray-500">
+          SR সেটেলমেন্ট স্থানান্তর (আসল আয়-ব্যয় নয়, নগদ ↔ SR-এর হাতে): ঢুকেছে {fmtMoney(summary.transfer_in)} · বেরিয়েছে {fmtMoney(summary.transfer_out)}।
+          শেষ ব্যালেন্স = শুরু + ঢোকা − বেরোনো + স্থানান্তর ঢোকা − স্থানান্তর বেরোনো।
+        </p>
+      )}
       {category && <p className="text-xs text-amber-600">ধরন ফিল্টার চালু — ব্যালেন্স কলাম পুরো অ্যাকাউন্টের, শুধু এই ধরনের নয়।</p>}
 
       <Table columns={columns} data={rows} loading={loading} emptyText="এই সময়ে কোনো এন্ট্রি নেই।" compact />
