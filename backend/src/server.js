@@ -203,6 +203,7 @@ const customerOrderReqRoutes    = require('./routes/customerOrderRequest.routes'
 const appRoutes                 = require('./routes/app.routes');
 const customerRequestsRoutes    = require('./routes/customerRequests.routes');       // ← নতুন
 const expenseRoutes             = require('./routes/expense.routes');
+const accountingRoutes          = require('./routes/accounting.routes');   // ✅ Accounting Phase 1 — General Ledger
 const returnRoutes              = require('./routes/return.routes');
 const settingsRoutes            = require('./routes/settings.routes');   // ✅ public settings
 const creditApprovalRoutes      = require('./routes/creditApproval.routes'); // ✅ credit approval
@@ -273,6 +274,7 @@ app.use('/api/customer-order-requests', customerOrderReqRoutes);
 app.use('/api/app',                     appRoutes);
 app.use('/api/customer-requests',       customerRequestsRoutes);            // ← নতুন
 app.use('/api/expense',                 expenseRoutes);
+app.use('/api/accounting',              accountingRoutes);                         // ✅ Accounting Phase 1 — General Ledger
 app.use('/api/settings',                settingsRoutes);       // ✅ public settings (expense limits etc.)
 app.use('/api/return',                  returnRoutes);
 app.use('/api/credit-approvals',        creditApprovalRoutes); // ✅ credit approval workflow

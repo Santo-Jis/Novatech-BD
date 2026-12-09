@@ -22,7 +22,7 @@ const pinnedItems = [
 ]
 
 // বাকি সব আইটেম বিষয়ভিত্তিক গ্রুপে ভাগ করা — collapsible sidebar-এর জন্য
-const navGroups = [
+const baseNavGroups = [
   {
     key: 'team-field',
     label: 'Team & Field',
@@ -193,6 +193,18 @@ function SidebarGroup({ group, isOpen, hasActiveItem, onToggle, onItemClick }) {
   )
 }
 
+// ✅ Accounting Phase 1 — শুধু accountant রোলে দেখা যায় (Phase 0-তে আলাদা Accountant প্যানেল হবে)
+const accountingGroup = {
+  key: 'accounting',
+  label: 'হিসাব (Accounting)',
+  icon: <FiBookOpen />,
+  items: [
+    { path: '/accounting/accounts', icon: <FiFileText />, label: 'অ্যাকাউন্ট তালিকা' },
+    { path: '/accounting/journals', icon: <FiFileText />, label: 'জার্নাল ভাউচার' },
+    { path: '/accounting/ledger',   icon: <FiBookOpen />, label: 'জেনারেল লেজার' },
+  ],
+}
+
 export default function ManagerLayout() {
   const { user, logout }                       = useAuthStore()
   const { unreadCount, aiUnreadCount, darkMode, toggleDarkMode } = useAppStore()
@@ -200,6 +212,12 @@ export default function ManagerLayout() {
   const [sidebarOpen,      setSidebarOpen]     = useState(false)
   const [notifPanelOpen,   setNotifPanelOpen]  = useState(false)
   const location = useLocation()
+
+  // ✅ Accounting Phase 1 — accountant হলে সবার ওপরে হিসাব গ্রুপ
+  const navGroups = useMemo(
+    () => (user?.role === 'accountant' ? [accountingGroup, ...baseNavGroups] : baseNavGroups),
+    [user?.role]
+  )
 
   // যে গ্রুপে current route আছে সেটা বের করা
   const activeGroupKey = useMemo(() => {

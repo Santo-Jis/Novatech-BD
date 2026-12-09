@@ -40,6 +40,11 @@ const CustomerLayout = IS_WORKER_APP ? null : lazy(() => import('./layouts/Custo
 // Admin/Manager layouts — Customer APK ও SR APK কোনোটাতেই import হবে না
 const AdminLayout   = IS_LIMITED_APP ? null : lazy(() => import('./layouts/AdminLayout'))
 const ManagerLayout = IS_LIMITED_APP ? null : lazy(() => import('./layouts/ManagerLayout'))
+// ✅ Accounting Phase 1 — General Ledger (admin + accountant)
+const AccountingLayout  = IS_LIMITED_APP ? null : lazy(() => import('./pages/accounting/AccountingLayout'))
+const ChartOfAccounts   = IS_LIMITED_APP ? null : lazy(() => import('./pages/accounting/ChartOfAccounts'))
+const JournalVouchers   = IS_LIMITED_APP ? null : lazy(() => import('./pages/accounting/JournalVouchers'))
+const GeneralLedger     = IS_LIMITED_APP ? null : lazy(() => import('./pages/accounting/GeneralLedger'))
 
 // Worker(SR) layout — Customer APK-এ import হবে না (Main + SR APK দুটোতেই থাকবে)
 const WorkerLayout  = IS_CUSTOMER_APP ? null : lazy(() => import('./layouts/WorkerLayout'))
@@ -644,6 +649,18 @@ function AppWithPermissions() {
                 <Route path="coverage"                   element={<ManagerCoverage />} />
                 <Route path="promotions"                 element={<ManagerPromotions />} /> {/* ← Promotions Phase ৩ */}
                 <Route path="chat"                       element={<ChatInbox />} />
+              </Route>
+
+              {/* ── ACCOUNTING (Phase 1) — admin ও accountant ── */}
+              <Route path="/accounting" element={
+                <ProtectedRoute allowedRoles={['admin', 'accountant']}>
+                  <AccountingLayout />
+                </ProtectedRoute>
+              }>
+                <Route index           element={<Navigate to="accounts" replace />} />
+                <Route path="accounts" element={<ChartOfAccounts />} />
+                <Route path="journals" element={<JournalVouchers />} />
+                <Route path="ledger"   element={<GeneralLedger />} />
               </Route>
               </>
               )}

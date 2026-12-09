@@ -83,6 +83,7 @@ const navGroups = [
     items: [
       { path: '/admin/reports',     icon: <FiBarChart2 />, label: 'রিপোর্ট' },
       { path: '/admin/company-expenses', icon: <FiDollarSign />, label: 'খরচের হিসাব' },
+      { path: '/accounting/accounts', icon: <FiFileText />, label: 'হিসাব (Accounting)' },
       { path: '/admin/cash-book', icon: <FiFileText />, label: 'ক্যাশ-বুক' },
       { path: '/admin/ai-insights', icon: <FiCpu />,       label: 'AI বিশ্লেষণ' },
       { path: '/admin/audit-logs', icon: <FiShield />,    label: 'অডিট লগ' },
