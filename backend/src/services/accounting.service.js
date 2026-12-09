@@ -468,7 +468,7 @@ const getJournal = async (client, tenantId, id) => {
                 j.description, j.status, j.source_table, j.source_id, j.reverses_id,
                 j.created_by, j.posted_by, j.posted_at, j.created_at, j.period_id,
                 p.name AS period_name, p.status AS period_status,
-                cu.name AS created_by_name, pu.name AS posted_by_name,
+                COALESCE(cu.name_bn, cu.name_en) AS created_by_name, COALESCE(pu.name_bn, pu.name_en) AS posted_by_name,
                 rv.voucher_no AS reverses_voucher_no,
                 rb.id AS reversed_by_id, rb.voucher_no AS reversed_by_voucher_no
            FROM gl_journals j

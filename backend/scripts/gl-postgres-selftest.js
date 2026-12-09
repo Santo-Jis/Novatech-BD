@@ -35,8 +35,8 @@ const rejects = async (p, re, name) => {
   const c = new (require('pg').Client)({ host:'localhost', port:54329, user:'postgres', password:'pw', database:'gl' });
   await c.connect();
   try {
-    await c.query(`CREATE TABLE tenants (id UUID PRIMARY KEY); CREATE TABLE users (id UUID PRIMARY KEY, name TEXT);
-                   INSERT INTO tenants VALUES ('${T}'),('${T2}'); INSERT INTO users VALUES ('${U}','Acct');`);
+    await c.query(`CREATE TABLE tenants (id UUID PRIMARY KEY); CREATE TABLE users (id UUID PRIMARY KEY, name_bn TEXT, name_en TEXT);
+                   INSERT INTO tenants VALUES ('${T}'),('${T2}'); INSERT INTO users VALUES ('${U}','হিসাবরক্ষক',NULL);`);
     const sql = fs.readFileSync(path.join(__dirname, '../../migration_gl_core.sql'), 'utf8');
     await c.query(sql); ok('migration প্রথমবার চলে');
     await c.query(sql); ok('migration দ্বিতীয়বার চলে (idempotent)');
