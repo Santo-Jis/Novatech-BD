@@ -1,5 +1,5 @@
 import { NavLink, Outlet, Link } from 'react-router-dom'
-import { FiBookOpen, FiList, FiFileText, FiArrowLeft } from 'react-icons/fi'
+import { FiBookOpen, FiList, FiFileText, FiArrowLeft, FiZap } from 'react-icons/fi'
 import { useAuthStore } from '../../store/auth.store'
 import ErrorBoundary from '../../components/ErrorBoundary'
 
@@ -8,6 +8,7 @@ const tabs = [
   { to: '/accounting/accounts', icon: <FiList />,     label: 'অ্যাকাউন্ট তালিকা' },
   { to: '/accounting/journals', icon: <FiFileText />, label: 'জার্নাল ভাউচার' },
   { to: '/accounting/ledger',   icon: <FiBookOpen />, label: 'জেনারেল লেজার' },
+  { to: '/accounting/autopost', icon: <FiZap />,      label: 'অটো-পোস্টিং' },
 ]
 
 export default function AccountingLayout() {

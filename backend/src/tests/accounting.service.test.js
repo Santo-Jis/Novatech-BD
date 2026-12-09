@@ -34,6 +34,11 @@ describe('monthBounds', () => {
 });
 
 describe('normalizeLines — লাইন যাচাই', () => {
+    test('একই অ্যাকাউন্ট Debit ও Credit দুই পাশে — ম্যানুয়ালে ব্লক, অটো/রিভার্সালে অনুমোদিত', () => {
+        const two = [{ account_id: A, debit: 5 }, { account_id: A, credit: 5 }];
+        expect(() => svc.normalizeLines(two)).toThrow(/দুই পাশে/);
+        expect(svc.normalizeLines(two, { allowSameAccountBothSides: true }).total).toBe(5);
+    });
     const A = 'acc-a'; const B = 'acc-b';
     test('সমতুল জার্নাল ঠিক ফেরত দেয়, মোট দশমিকসহ', () => {
         const r = svc.normalizeLines([{ account_id: A, debit: 100.1 }, { account_id: B, credit: '100.10' }]);
@@ -205,8 +210,11 @@ describe('accounting.routes — শুধু admin/accountant', () => {
         const src = fs.readFileSync(path.join(__dirname, '../routes/accounting.routes.js'), 'utf8');
         expect(src).toMatch(/const fin = \[auth, allowRoles\('admin', 'accountant'\)\]/);
         const routeLines = src.split('\n').filter(l => /^router\.(get|post|put|delete)\(/.test(l));
-        expect(routeLines.length).toBe(15);
-        for (const l of routeLines) expect(l).toContain('...fin');
+        expect(routeLines.length).toBe(20);
+        // একমাত্র ব্যতিক্রম: অটো-পোস্টিং সুইচ বদলানো — শুধু admin (accountant নয়)
+        const adminOnly = routeLines.filter(l => !l.includes('...fin'));
+        expect(adminOnly).toHaveLength(1);
+        expect(adminOnly[0]).toMatch(/put\('\/autopost\/settings',\s+auth, allowRoles\('admin'\)/);
     });
     test('/accounts/balances, /accounts/:id-এর আগে', () => {
         const src = fs.readFileSync(path.join(__dirname, '../routes/accounting.routes.js'), 'utf8');

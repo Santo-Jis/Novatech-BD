@@ -1,6 +1,7 @@
 const logger = require('../config/logger');
 const { query, withTransaction } = require('../config/db');
 const svc = require('../services/accounting.service');
+const glAuto = require('../services/glAutoPost.service');
 
 // ============================================================
 // Accounting Phase 1 — Core General Ledger API (/api/accounting)
@@ -203,9 +204,59 @@ const getLedger = async (req, res) => {
     } catch (e) { return send(res, e, 'getLedger'); }
 };
 
+// ── অটো-পোস্টিং (Phase 2) ───────────────────────────────────
+//   GET  /autopost/settings            সুইচ, go-live তারিখ, পরিসংখ্যান
+//   PUT  /autopost/settings            চালু/বন্ধ (শুধু admin)
+//   GET  /autopost/failures            ব্যর্থ পোস্টিং (?resolved=true হলে মীমাংসিত)
+//   POST /autopost/failures/:id/retry  আবার চেষ্টা
+//   GET  /autopost/reconciliation      অটো-জার্নাল বনাম ক্যাশ বুক
+
+const getAutoPostSettings = async (req, res) => {
+    try {
+        return res.json({ success: true, data: await glAuto.getSettings({ query }, req.tenantId) });
+    } catch (e) { return send(res, e, 'getAutoPostSettings'); }
+};
+
+const updateAutoPostSettings = async (req, res) => {
+    try {
+        const data = await withTransaction(async (client) => {
+            const s = await glAuto.updateSettings(client, req.tenantId, req.body || {}, req.user.id);
+            await audit(client, req, 'GL_AUTOPOST_SETTINGS', 'gl_settings',
+                { auto_post_enabled: s.auto_post_enabled, go_live_date: s.go_live_date });
+            return s;
+        });
+        return res.json({ success: true, data, message: data.auto_post_enabled ? 'অটো-পোস্টিং চালু হয়েছে।' : 'অটো-পোস্টিং বন্ধ আছে।' });
+    } catch (e) { return send(res, e, 'updateAutoPostSettings'); }
+};
+
+const listPostingFailures = async (req, res) => {
+    try {
+        const data = await glAuto.listFailures({ query }, req.tenantId, { resolved: req.query.resolved === 'true' });
+        return res.json({ success: true, data });
+    } catch (e) { return send(res, e, 'listPostingFailures'); }
+};
+
+const retryPostingFailure = async (req, res) => {
+    try {
+        const data = await withTransaction(async (client) => {
+            const r = await glAuto.retryFailure(client, req.tenantId, req.params.id, req.user.id);
+            await audit(client, req, 'GL_AUTOPOST_RETRY', 'gl_posting_failures', { id: req.params.id });
+            return r;
+        });
+        return res.json({ success: true, data, message: 'জার্নাল পোস্ট হয়েছে।' });
+    } catch (e) { return send(res, e, 'retryPostingFailure'); }
+};
+
+const autoPostReconciliation = async (req, res) => {
+    try {
+        return res.json({ success: true, data: await glAuto.getCashReconciliation({ query }, req.tenantId) });
+    } catch (e) { return send(res, e, 'autoPostReconciliation'); }
+};
+
 module.exports = {
     listAccounts, accountBalances, createAccount, updateAccount, deleteAccount,
     listPeriods, generatePeriods,
     listJournals, getJournal, createJournal, updateJournal, deleteJournal, postJournal, reverseJournal,
     getLedger,
+    getAutoPostSettings, updateAutoPostSettings, listPostingFailures, retryPostingFailure, autoPostReconciliation,
 };

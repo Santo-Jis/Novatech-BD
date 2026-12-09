@@ -413,7 +413,7 @@ const generateFiscalYearPeriods = async (client, tenantId, startYear) => {
  * লাইন যাচাই ও স্বাভাবিকীকরণ। প্রতিটি লাইনে ঠিক এক পাশে (debit অথবা credit) অঙ্ক > ০ থাকতে হবে।
  * ফেরত: { lines, total } — total টাকায় (দশমিকসহ)।
  */
-const normalizeLines = (rawLines) => {
+const normalizeLines = (rawLines, { allowSameAccountBothSides = false } = {}) => {
     if (!Array.isArray(rawLines) || rawLines.length < 2) throw fail('জার্নালে কমপক্ষে ২টি লাইন লাগবে।', 'TOO_FEW_LINES');
     if (rawLines.length > MAX_LINES) throw fail(`একটি জার্নালে সর্বোচ্চ ${MAX_LINES}টি লাইন দেওয়া যায়।`, 'TOO_MANY_LINES');
 
@@ -429,6 +429,12 @@ const normalizeLines = (rawLines) => {
         return { account_id: l.account_id, debit: debit / 100, credit: credit / 100,
                  description: cleanText(l.description, 300), line_no: n };
     });
+    if (!allowSameAccountBothSides) {
+        const dr = new Set(lines.filter(l => l.debit > 0).map(l => l.account_id));
+        if (lines.some(l => l.credit > 0 && dr.has(l.account_id))) {
+            throw fail('একই অ্যাকাউন্ট একই জার্নালে Debit ও Credit দুই পাশে দেওয়া যাবে না।', 'SAME_ACCOUNT_BOTH_SIDES');
+        }
+    }
     if (dSum !== cSum) throw fail(`জার্নাল সমতুল নয়: Debit ${dSum / 100} ≠ Credit ${cSum / 100}`, 'UNBALANCED');
     if (dSum <= 0) throw fail('জার্নালের মোট অঙ্ক শূন্য হতে পারবে না।', 'ZERO_TOTAL');
     return { lines, total: dSum / 100 };
@@ -499,7 +505,7 @@ const createJournal = async (client, tenantId, input, userId, { allowedTypes = M
     const voucherType = input.voucher_type || 'journal';
     if (!allowedTypes.includes(voucherType)) throw fail('এই ভাউচার ধরন এখানে তৈরি করা যায় না।', 'BAD_VOUCHER_TYPE');
 
-    const { lines } = normalizeLines(input.lines);
+    const { lines } = normalizeLines(input.lines, { allowSameAccountBothSides: ['auto', 'reversal'].includes(voucherType) });
     await assertPostableAccounts(client, tenantId, lines);
     const period = await ensurePeriod(client, tenantId, entryDate);
 

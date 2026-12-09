@@ -45,6 +45,7 @@ const AccountingLayout  = IS_LIMITED_APP ? null : lazy(() => import('./pages/acc
 const ChartOfAccounts   = IS_LIMITED_APP ? null : lazy(() => import('./pages/accounting/ChartOfAccounts'))
 const JournalVouchers   = IS_LIMITED_APP ? null : lazy(() => import('./pages/accounting/JournalVouchers'))
 const GeneralLedger     = IS_LIMITED_APP ? null : lazy(() => import('./pages/accounting/GeneralLedger'))
+const AutoPosting       = IS_LIMITED_APP ? null : lazy(() => import('./pages/accounting/AutoPosting'))
 
 // Worker(SR) layout — Customer APK-এ import হবে না (Main + SR APK দুটোতেই থাকবে)
 const WorkerLayout  = IS_CUSTOMER_APP ? null : lazy(() => import('./layouts/WorkerLayout'))
@@ -661,6 +662,7 @@ function AppWithPermissions() {
                 <Route path="accounts" element={<ChartOfAccounts />} />
                 <Route path="journals" element={<JournalVouchers />} />
                 <Route path="ledger"   element={<GeneralLedger />} />
+                <Route path="autopost" element={<AutoPosting />} />
               </Route>
               </>
               )}

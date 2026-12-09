@@ -34,6 +34,7 @@ const { sendInvoiceWhatsApp } = require('../services/invoiceWhatsapp.service');
 const { allocatePaymentSafe } = require('../services/paymentAllocation.service');
 const { saveReceiptSnapshotSafe } = require('../services/collectionReceipt.service');
 const { postCashByMethod, toYmd, dhakaYmd, srWorkerOf } = require('../services/cashLedger.service');
+const glAutoPost = require('../services/glAutoPost.service');   // ✅ Accounting Phase 2 — অটো-পোস্টিং
 
 // ─── Bangladesh Timezone Helper (UTC+6) ───────────────────────────────────────
 // settlement.controller.js-এর মতোই এক helper।
@@ -869,6 +870,9 @@ const createSale = async (req, res) => {
                 sourceTable: 'sales_transactions', sourceId: result.rows[0].id,
                 note: `বিক্রি ${invoiceNumber}`, createdBy: req.user.id, srWorkerId: srWorkerOf(req.user),
             });
+
+            // ✅ Accounting Phase 2 — GL-HOOK:sale — আয়, ছাড়, VAT, COGS-এর জার্নাল (সুইচ বন্ধ/ব্যর্থ হলে বিক্রয় অক্ষত)
+            await glAutoPost.postSale(client, result.rows[0], { userId: req.user.id });
 
             // ছাড় থাকলে সেটা pending হিসেবে বিক্রির সারিতে লিখে রাখো (একই transaction)
             if (shortDiscount > 0) {

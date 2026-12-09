@@ -31,4 +31,11 @@ router.post('/journals/:id/reverse',  ...fin, c.reverseJournal);
 // General Ledger
 router.get('/ledger/:accountId', ...fin, c.getLedger);
 
+// অটো-পোস্টিং (Phase 2) — সুইচ বদলাতে পারবেন শুধু admin
+router.get('/autopost/settings',               ...fin, c.getAutoPostSettings);
+router.put('/autopost/settings',               auth, allowRoles('admin'), c.updateAutoPostSettings);
+router.get('/autopost/failures',               ...fin, c.listPostingFailures);
+router.post('/autopost/failures/:id/retry',    ...fin, c.retryPostingFailure);
+router.get('/autopost/reconciliation',         ...fin, c.autoPostReconciliation);
+
 module.exports = router;

@@ -8,6 +8,7 @@
 //   postCash()     → উল্টানোর পর একই উৎসের নতুন সঠিক এন্ট্রি (revision + 1)
 const { query } = require('../config/db');
 const logger = require('../config/logger');
+const glAutoPost = require('./glAutoPost.service');   // ✅ Accounting Phase 2 — অটো-পোস্টিং
 
 const DIRECTIONS = ['in', 'out'];
 // প্রতিটা অ্যাকাউন্টের ব্যালেন্স আলাদা। (SR-এর হাতের নগদের জন্য 'sr_holding' ধাপ ৬-এর পরে যোগ হবে।)
@@ -109,6 +110,9 @@ const postCash = async (client, {
         sourceTable, sourceId === null || sourceId === undefined ? null : String(sourceId),
         revision, null, note, createdBy, workerId,
     ]);
+    // ✅ Accounting Phase 2 — GL-HOOK:postCash — একই transaction-এ জেনারেল লেজারে প্রতিফলন
+    // (সুইচ বন্ধ বা ব্যর্থ হলেও মূল লেনদেন অক্ষত থাকে; ব্যর্থতা gl_posting_failures-এ জমে)
+    await glAutoPost.mirrorCashEntry(client, inserted.rows[0], { userId: createdBy });
     return { entry: inserted.rows[0], duplicate: false };
 };
 
@@ -153,6 +157,8 @@ const reverseCash = async (client, {
         sourceTable, String(sourceId), latest.revision, latest.id,
         reason ? `উল্টো এন্ট্রি: ${reason}` : 'উল্টো এন্ট্রি', createdBy, revWorker,
     ]);
+    // ✅ Accounting Phase 2 — GL-HOOK:reverseCash
+    await glAutoPost.mirrorCashEntry(client, inserted.rows[0], { userId: createdBy });
     return inserted.rows[0];
 };
 
