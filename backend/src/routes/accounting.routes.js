@@ -1,0 +1,34 @@
+const express = require('express');
+const router  = express.Router();
+const { auth }       = require('../middlewares/auth');
+const { allowRoles } = require('../middlewares/roleCheck');
+const c = require('../controllers/accounting.controller');
+
+// Accounting Phase 1 — শুধু admin ও accountant।
+// (Phase 3-এ maker-checker: তৈরিকারক ≠ অনুমোদনকারী — এখানে শুধু created_by/posted_by রেকর্ড হয়।)
+const fin = [auth, allowRoles('admin', 'accountant')];
+
+// Chart of Accounts — '/accounts/balances' অবশ্যই '/accounts/:id'-এর আগে
+router.get('/accounts',          ...fin, c.listAccounts);
+router.get('/accounts/balances', ...fin, c.accountBalances);
+router.post('/accounts',         ...fin, c.createAccount);
+router.put('/accounts/:id',      ...fin, c.updateAccount);
+router.delete('/accounts/:id',   ...fin, c.deleteAccount);
+
+// পিরিয়ড
+router.get('/periods',           ...fin, c.listPeriods);
+router.post('/periods/generate', ...fin, c.generatePeriods);
+
+// জার্নাল ভাউচার
+router.get('/journals',               ...fin, c.listJournals);
+router.post('/journals',              ...fin, c.createJournal);
+router.get('/journals/:id',           ...fin, c.getJournal);
+router.put('/journals/:id',           ...fin, c.updateJournal);
+router.delete('/journals/:id',        ...fin, c.deleteJournal);
+router.post('/journals/:id/post',     ...fin, c.postJournal);
+router.post('/journals/:id/reverse',  ...fin, c.reverseJournal);
+
+// General Ledger
+router.get('/ledger/:accountId', ...fin, c.getLedger);
+
+module.exports = router;
