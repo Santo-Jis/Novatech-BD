@@ -51,14 +51,17 @@ const analysisWindow = ({ today, dataStart }) => {
     return { ready: true, age_days: age, months, window_days: windowDays, from: addDays(today, -(windowDays - 1)), to: today, stage, note };
 };
 
-// ── ড্যাশবোর্ডের "মাসের লক্ষ্য" (ব্রেক-ইভেন ও বর্তমান গতি) শুধু শেষ ১৮ দিনের ডেটায় ──
+// ── ড্যাশবোর্ডের "মাসের লক্ষ্য" (ব্রেক-ইভেন ও বর্তমান গতি): অ্যাডমিনের ঠিক করা দিনের জানালা ──
+// ডিফল্ট শেষ ১৮ দিন; অ্যাডমিন ৭–৯০ এর মধ্যে নিজে বদলাতে পারে (system_settings.target_window_days)।
 // ৯০ দিনের জানালায় বিক্রি-শূন্য আগের মাসগুলো ঢুকে গতি কমিয়ে দেখাত (যেমন ১,৭০১/দিন, অথচ
 // চলতি মাসে ৬,৭৮৩/দিন)। অন্য সব জায়গা (ক্রয় পরিকল্পনা, গ্রাহক ইনসাইট, ভিজিট প্ল্যান)
 // আগের মতোই analysisWindow ব্যবহার করে — সেগুলো বদলায়নি।
-const TARGET_WINDOW_DAYS = 18;
-const targetWindow = (win, today) => {
+const TARGET_WINDOW_DEFAULT = 18, TARGET_WINDOW_MIN = 7, TARGET_WINDOW_MAX = 90;
+const validTargetWindow = (v) => { const n = parseInt(v, 10); return Number.isInteger(n) && n >= TARGET_WINDOW_MIN && n <= TARGET_WINDOW_MAX ? n : null; };
+const targetWindow = (win, today, requested = TARGET_WINDOW_DEFAULT) => {
     if (!win || !win.ready) return win;
-    const days = Math.max(1, Math.min(win.age_days, TARGET_WINDOW_DAYS));   // ডেটা ১৮ দিনের কম হলে যতটুকু আছে
+    const want = validTargetWindow(requested) || TARGET_WINDOW_DEFAULT;
+    const days = Math.max(1, Math.min(win.age_days, want));   // ডেটা কম হলে যতটুকু আছে
     return { ...win, months: 1, window_days: days, from: addDays(today, -(days - 1)), to: today,
              stage: `শেষ ${days} দিনের বিশ্লেষণ`, note: `গত ${days} দিনের ডেটার ভিত্তিতে।` };
 };
@@ -116,12 +119,32 @@ const getDataStart = async (tenant) => {
     return (r.rows[0] && r.rows[0].d) || null;
 };
 
+/** অ্যাডমিনের ঠিক করা জানালা (দিন); সেটিং না থাকলে বা ভুল হলে ডিফল্ট */
+const getTargetWindowSetting = async (tenant) => {
+    const r = await query(`SELECT value FROM system_settings WHERE tenant_id = $1 AND key = 'target_window_days'`, [tenant]);
+    const saved = validTargetWindow(r.rows[0] && r.rows[0].value);
+    return { days: saved || TARGET_WINDOW_DEFAULT, is_default: !saved, default: TARGET_WINDOW_DEFAULT, min: TARGET_WINDOW_MIN, max: TARGET_WINDOW_MAX };
+};
+
+/** শুধু অ্যাডমিন: { days } সেভ (৭–৯০) */
+const saveTargetWindow = async (req) => {
+    const days = validTargetWindow(req.body && req.body.days);
+    if (!days) { const e = new Error('invalid'); e.status = 400; throw e; }
+    await query(`INSERT INTO system_settings (key, value, updated_by, updated_at, tenant_id) VALUES ('target_window_days', $1, $2, NOW(), $3)
+                 ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+        [String(days), req.user && req.user.id, req.tenantId]);
+    await query(`INSERT INTO audit_logs (user_id, action, table_name, new_value, tenant_id) VALUES ($1, 'UPDATE_SETTINGS', 'system_settings', $2, $3)`,
+        [req.user && req.user.id, JSON.stringify([{ key: 'target_window_days', value: days }]), req.tenantId]);
+    return getTargetWindowSetting(req.tenantId);
+};
+
 const getTargetPlan = async (req, getPLStatement) => {
     const tenant = req.tenantId, today = todayBD();
     if (req.teamFilter) return { restricted: true };          // কোম্পানি-ব্যাপী হিসাব, টিম-ভিউতে নয়
 
     const dataStart = await getDataStart(tenant);
-    const win = targetWindow(analysisWindow({ today, dataStart }), today);
+    const setting = await getTargetWindowSetting(tenant);
+    const win = { ...targetWindow(analysisWindow({ today, dataStart }), today, setting.days), window_setting: setting };
     if (!win.ready) return { window: win, breakeven: null, sr_targets: [] };
 
     const mStart = monthShift(today, 0).start;
@@ -179,4 +202,4 @@ const applySrTargets = async (req) => {
     return { updated: r.rowCount };
 };
 
-module.exports = { getTargetPlan, applySrTargets, getDataStart, analysisWindow, targetWindow, TARGET_WINDOW_DAYS, breakEven, suggestSrTargets, MIN_DAYS };
+module.exports = { getTargetPlan, applySrTargets, saveTargetWindow, getTargetWindowSetting, getDataStart, analysisWindow, targetWindow, TARGET_WINDOW_DEFAULT, breakEven, suggestSrTargets, MIN_DAYS };

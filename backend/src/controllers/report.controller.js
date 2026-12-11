@@ -24,7 +24,7 @@ const { getCommissionReport, getCreditReport } =
     require('./report.commission-credit');
 
 const { getPLStatement, getLedger, getFinanceHealth, getInventoryHealth,
-        getReceivablesHealth, getSrPerformanceHealth, getActionList, getHealthDetail, getTargetPlan, applySrTargets, getPurchasePlan, savePurchaseSettings, getReorderPolicy, saveReorderPolicy, getVisitPlan, getSeasonality, getPayablesHealth, getSrIntegrity, getCustomerInsights } =
+        getReceivablesHealth, getSrPerformanceHealth, getActionList, getHealthDetail, getTargetPlan, applySrTargets, saveTargetWindow, getPurchasePlan, savePurchaseSettings, getReorderPolicy, saveReorderPolicy, getVisitPlan, getSeasonality, getPayablesHealth, getSrIntegrity, getCustomerInsights } =
     require('./report.financial');
 
 module.exports = {
@@ -44,6 +44,7 @@ module.exports = {
     getHealthDetail,
     getTargetPlan,
     applySrTargets,
+    saveTargetWindow,
     getPurchasePlan,
     savePurchaseSettings,
     getReorderPolicy,

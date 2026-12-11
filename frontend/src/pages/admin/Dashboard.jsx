@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import api from '../../api/axios'
+import toast from 'react-hot-toast'
 import { KPICard, Card } from '../../components/ui/Badge'
 import Badge from '../../components/ui/Badge'
 import { SalesChart, AttendancePieChart } from '../../components/charts/Charts'
@@ -294,6 +295,25 @@ export default function AdminDashboard() {
 
   // ---------- মাসের লক্ষ্য ----------
   const b = target.data && !target.data.restricted ? target.data.breakeven : null
+  // "মাসের লক্ষ্য"-এর হিসাব কত দিনের ডেটায় — অ্যাডমিন নিজে ঠিক করে (৭–৯০)
+  const winSet = target.data && !target.data.restricted ? target.data.window?.window_setting : null
+  const [winDraft, setWinDraft] = useState('')
+  const [winSaving, setWinSaving] = useState(false)
+  const winValue = winDraft !== '' ? winDraft : String(winSet?.days ?? '')
+  const winChanged = winSet && winDraft !== '' && parseInt(winDraft, 10) !== winSet.days
+  const saveWindow = async () => {
+    const d = parseInt(winDraft, 10)
+    if (!winSet || !(d >= winSet.min && d <= winSet.max)) { toast.error(`দিন ${winSet?.min}–${winSet?.max}-এর মধ্যে দিন`); return }
+    setWinSaving(true)
+    try {
+      const { data } = await api.put('/reports/plan-targets/window', { days: d })
+      toast.success(data.message)
+      setWinDraft('')
+      setNonce(n => n + 1)
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'সেভ করা যায়নি')
+    } finally { setWinSaving(false) }
+  }
   const TARGET_STATUS = {
     reached:   { text: 'ব্রেক-ইভেন পূর্ণ হয়েছে 🎉', cls: 'text-green-600' },
     on_track:  { text: 'এই গতিতে ব্রেক-ইভেন হবে', cls: 'text-green-600' },
@@ -455,6 +475,26 @@ export default function AdminDashboard() {
         <Section step="২" title="মাসের লক্ষ্য" state={target} onRetry={refresh}
           right={tStatus && <span className={`text-xs font-semibold ${tStatus.cls}`}>{b.status === 'behind' ? 'লক্ষ্যের পিছনে' : b.status === 'reached' ? 'লক্ষ্য পূর্ণ' : ''}</span>}
         >
+          {winSet && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+                <span>হিসাবের সময়কাল: শেষ</span>
+                <input type="number" inputMode="numeric" min={winSet.min} max={winSet.max} value={winValue}
+                  onChange={e => setWinDraft(e.target.value)}
+                  className="w-16 min-h-[36px] px-2 rounded-lg border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm text-gray-800 dark:text-gray-100" />
+                <span>দিন</span>
+                {[7, 14, 18, 30, 60, 90].map(n => (
+                  <button key={n} type="button" onClick={() => setWinDraft(String(n))}
+                    className={`min-h-[32px] px-2 rounded-full border text-xs ${parseInt(winValue, 10) === n ? 'bg-blue-50 border-blue-300 text-blue-700 dark:bg-blue-900/30 dark:border-blue-700 dark:text-blue-300' : 'border-gray-200 dark:border-slate-600'}`}>{n}</button>
+                ))}
+                {winChanged && (
+                  <button type="button" onClick={saveWindow} disabled={winSaving}
+                    className="min-h-[36px] px-3 rounded-lg bg-blue-600 text-white text-xs font-semibold disabled:opacity-50">{winSaving ? '...' : 'সংরক্ষণ'}</button>
+                )}
+              </div>
+              <p className="text-[11px] text-gray-400">বর্তমান গতি, ব্রেক-ইভেন ও SR টার্গেট এই ক’দিনের বিক্রি-খরচের গড় থেকে ধরা হয় ({winSet.min}–{winSet.max} দিন, ডিফল্ট {winSet.default})।</p>
+            </div>
+          )}
           <div className="flex justify-between text-sm text-gray-700 dark:text-gray-200">
             <span>এ পর্যন্ত {fmtMoney(b.mtd_revenue)}</span>
             <span>ব্রেক-ইভেন {b.feasible ? fmtMoney(b.breakeven_revenue) : '—'}</span>

@@ -551,6 +551,18 @@ const applySrTargets = async (req, res) => {
     }
 };
 
+// PUT /api/reports/plan-targets/window { days }  (শুধু অ্যাডমিন; ৭–৯০) — "মাসের লক্ষ্য"-এর হিসাব কত দিনের ডেটায়
+const saveTargetWindow = async (req, res) => {
+    try {
+        const data = await planning.saveTargetWindow(req);
+        return res.status(200).json({ success: true, data, message: `এখন থেকে শেষ ${data.days} দিনের ডেটায় লক্ষ্য হিসাব হবে।` });
+    } catch (error) {
+        if (error.status === 400) return res.status(400).json({ success: false, message: 'দিন ৭ থেকে ৯০-এর মধ্যে একটি পূর্ণসংখ্যা হতে হবে।' });
+        logger.error('❌ Save Target Window Error:', error.message);
+        return res.status(500).json({ success: false, message: 'সেভ করতে সমস্যা হয়েছে।' });
+    }
+};
+
 // ============================================================
 // PURCHASE PLAN: কোন পণ্য কত কিনতে হবে
 // GET  /api/reports/purchase-plan
@@ -752,4 +764,4 @@ const getLedger = async (req, res) => {
 };
 
 module.exports = { getPLStatement, getLedger, getFinanceHealth, getInventoryHealth,
-    getReceivablesHealth, getSrPerformanceHealth, getActionList, getHealthDetail, getTargetPlan, applySrTargets, getPurchasePlan, savePurchaseSettings, getReorderPolicy, saveReorderPolicy, getVisitPlan, getSeasonality, getPayablesHealth, getSrIntegrity, getCustomerInsights };
+    getReceivablesHealth, getSrPerformanceHealth, getActionList, getHealthDetail, getTargetPlan, applySrTargets, saveTargetWindow, getPurchasePlan, savePurchaseSettings, getReorderPolicy, saveReorderPolicy, getVisitPlan, getSeasonality, getPayablesHealth, getSrIntegrity, getCustomerInsights };
