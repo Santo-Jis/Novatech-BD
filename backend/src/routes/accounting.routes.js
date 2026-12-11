@@ -38,4 +38,16 @@ router.get('/autopost/failures',               ...fin, c.listPostingFailures);
 router.post('/autopost/failures/:id/retry',    ...fin, c.retryPostingFailure);
 router.get('/autopost/reconciliation',         ...fin, c.autoPostReconciliation);
 
+// ব্যক্তির পাওনা (Phase 3) — ব্যক্তি/SR/Ex-SR-কে ধার ও ফেরত
+router.get('/persons',                         ...fin, c.personsList);
+router.post('/persons',                        ...fin, c.personsCreate);
+router.get('/persons/:id',                     ...fin, c.personsGet);
+router.put('/persons/:id',                     ...fin, c.personsUpdate);
+router.post('/persons/:id/entries',            ...fin, c.personsAddEntry);
+router.post('/person-entries/:entryId/void',   ...fin, c.personsVoidEntry);
+
+// বিক্রয় ফেরতের নিষ্পত্তি (Phase 3b)
+router.get('/returns',                         ...fin, c.returnsList);
+router.post('/returns/:id/settle',             ...fin, c.returnsSettle);
+
 module.exports = router;

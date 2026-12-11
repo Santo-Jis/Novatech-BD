@@ -77,6 +77,7 @@ const DEFAULT_COA = [
     { code: '1300', bn: 'মজুত পণ্য',                    en: 'Inventory',                 type: 'asset', parent: '1100' },
     { code: '1400', bn: 'অগ্রিম খরচ',                   en: 'Prepaid Expenses',          type: 'asset', parent: '1100' },
     { code: '1410', bn: 'কর্মচারী অগ্রিম',              en: 'Employee Advances',         type: 'asset', parent: '1100' },
+    { code: '1440', bn: 'ব্যক্তি/SR-এর কাছে পাওনা',       en: 'Receivable from Persons/SRs', type: 'asset', parent: '1100' },
     { code: '1420', bn: 'ইনপুট ভ্যাট',                  en: 'Input VAT',                 type: 'asset', parent: '1100' },
     { code: '1430', bn: 'অগ্রিম/উৎসে কর (পাওনা)',       en: 'Advance Tax / TDS Receivable', type: 'asset', parent: '1100' },
     { code: '1500', bn: 'স্থায়ী সম্পদ',                 en: 'Fixed Assets',              type: 'asset', group: true, parent: '1000' },
@@ -772,7 +773,7 @@ const getLedger = async (client, tenantId, accountId, { from, to, page, limit } 
 
 module.exports = {
     ACCOUNT_TYPES, NORMAL_SIDE_BY_TYPE, CASH_ACCOUNTS, MANUAL_VOUCHER_TYPES, VOUCHER_PREFIX, DEFAULT_COA,
-    fiscalYearOf, monthBounds, normalizeLines,
+    fiscalYearOf, monthBounds, normalizeLines, todayBD,
     ensureChartOfAccounts, listAccounts, getAccount, createAccount, updateAccount, deleteAccount, getAccountBalances,
     ensurePeriod, listPeriods, generateFiscalYearPeriods,
     createJournal, getJournal, listJournals, updateDraftJournal, deleteDraftJournal, postJournal, reverseJournal,

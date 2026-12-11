@@ -2,6 +2,8 @@ const logger = require('../config/logger');
 const { query, withTransaction } = require('../config/db');
 const svc = require('../services/accounting.service');
 const glAuto = require('../services/glAutoPost.service');
+const persons = require('../services/glPersons.service');
+const salesReturn = require('../services/salesReturn.service');
 
 // ============================================================
 // Accounting Phase 1 — Core General Ledger API (/api/accounting)
@@ -253,10 +255,94 @@ const autoPostReconciliation = async (req, res) => {
     } catch (e) { return send(res, e, 'autoPostReconciliation'); }
 };
 
+// ── ব্যক্তির পাওনা (Phase 3) ─────────────────────────────────
+
+const personsList = async (req, res) => {
+    try {
+        const data = await withTransaction(async (client) => persons.listPersons(client, req.tenantId, { includeInactive: req.query.all === '1' }));
+        return res.json({ success: true, data });
+    } catch (e) { return send(res, e, 'personsList'); }
+};
+
+const personsGet = async (req, res) => {
+    try {
+        const data = await withTransaction(async (client) => persons.getPerson(client, req.tenantId, req.params.id));
+        return res.json({ success: true, data });
+    } catch (e) { return send(res, e, 'personsGet'); }
+};
+
+const personsCreate = async (req, res) => {
+    try {
+        const data = await withTransaction(async (client) => {
+            const p = await persons.createPerson(client, req.tenantId, req.body || {}, req.user.id, svc.todayBD());
+            await audit(client, req, 'GL_PERSON_CREATE', 'gl_persons', { id: p.id, name: p.name, kind: p.kind, opening_balance: req.body && req.body.opening_balance });
+            return p;
+        });
+        return res.status(201).json({ success: true, data, message: 'যোগ হয়েছে।' });
+    } catch (e) { return send(res, e, 'personsCreate'); }
+};
+
+const personsUpdate = async (req, res) => {
+    try {
+        const data = await withTransaction(async (client) => {
+            const p = await persons.updatePerson(client, req.tenantId, req.params.id, req.body || {});
+            await audit(client, req, 'GL_PERSON_UPDATE', 'gl_persons', { id: p.id, changes: req.body });
+            return p;
+        });
+        return res.json({ success: true, data, message: 'হালনাগাদ হয়েছে।' });
+    } catch (e) { return send(res, e, 'personsUpdate'); }
+};
+
+const personsAddEntry = async (req, res) => {
+    try {
+        const data = await withTransaction(async (client) => {
+            const r = await persons.addEntry(client, req.tenantId, req.params.id, req.body || {}, req.user.id, svc.todayBD());
+            await audit(client, req, 'GL_PERSON_ENTRY', 'gl_person_entries',
+                { id: r.entry.id, person_id: req.params.id, type: r.entry.entry_type, amount: r.entry.amount });
+            return r;
+        });
+        return res.status(201).json({ success: true, data, message: 'এন্ট্রি হয়েছে।' });
+    } catch (e) { return send(res, e, 'personsAddEntry'); }
+};
+
+const personsVoidEntry = async (req, res) => {
+    try {
+        const data = await withTransaction(async (client) => {
+            const r = await persons.voidEntry(client, req.tenantId, req.params.entryId, (req.body || {}).reason, req.user.id, svc.todayBD());
+            await audit(client, req, 'GL_PERSON_ENTRY_VOID', 'gl_person_entries', { id: req.params.entryId, reason: (req.body || {}).reason });
+            return r;
+        });
+        return res.json({ success: true, data, message: 'এন্ট্রি বাতিল হয়েছে।' });
+    } catch (e) { return send(res, e, 'personsVoidEntry'); }
+};
+
+// ── বিক্রয় ফেরতের নিষ্পত্তি (Phase 3b) ─────────────────────
+
+const returnsList = async (req, res) => {
+    try {
+        const data = await withTransaction(async (client) => salesReturn.listReturns(client, req.tenantId, { settled: req.query.settled === '1' }));
+        return res.json({ success: true, data });
+    } catch (e) { return send(res, e, 'returnsList'); }
+};
+
+const returnsSettle = async (req, res) => {
+    try {
+        const data = await withTransaction(async (client) => {
+            const r = await salesReturn.settleReturn(client, req.tenantId, req.params.id, req.body || {}, req.user.id, svc.todayBD());
+            await audit(client, req, 'GL_RETURN_SETTLE', 'return_requests',
+                { id: req.params.id, due: r.due, cash: r.cash, credit: r.credit, good_cost: r.good_cost });
+            return r;
+        });
+        return res.json({ success: true, data, message: 'ফেরত নিষ্পত্তি হয়েছে।' });
+    } catch (e) { return send(res, e, 'returnsSettle'); }
+};
+
 module.exports = {
     listAccounts, accountBalances, createAccount, updateAccount, deleteAccount,
     listPeriods, generatePeriods,
     listJournals, getJournal, createJournal, updateJournal, deleteJournal, postJournal, reverseJournal,
     getLedger,
     getAutoPostSettings, updateAutoPostSettings, listPostingFailures, retryPostingFailure, autoPostReconciliation,
+    personsList, personsGet, personsCreate, personsUpdate, personsAddEntry, personsVoidEntry,
+    returnsList, returnsSettle,
 };

@@ -210,7 +210,7 @@ describe('accounting.routes — শুধু admin/accountant', () => {
         const src = fs.readFileSync(path.join(__dirname, '../routes/accounting.routes.js'), 'utf8');
         expect(src).toMatch(/const fin = \[auth, allowRoles\('admin', 'accountant'\)\]/);
         const routeLines = src.split('\n').filter(l => /^router\.(get|post|put|delete)\(/.test(l));
-        expect(routeLines.length).toBe(20);
+        expect(routeLines.length).toBe(28);
         // একমাত্র ব্যতিক্রম: অটো-পোস্টিং সুইচ বদলানো — শুধু admin (accountant নয়)
         const adminOnly = routeLines.filter(l => !l.includes('...fin'));
         expect(adminOnly).toHaveLength(1);

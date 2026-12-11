@@ -203,7 +203,7 @@ describe('মাইগ্রেশন ফাইলের সুরক্ষা',
     });
 
     test('সার্ভিসের সব category মাইগ্রেশনের CHECK-এও আছে', () => {
-        CATEGORIES.forEach(c => expect(sql + srSql).toContain(`'${c}'`));
+        CATEGORIES.forEach(c => expect(sql + srSql + fs.readFileSync(path.join(__dirname, '../../../migration_gl_persons.sql'), 'utf8') + fs.readFileSync(path.join(__dirname, '../../../migration_sales_return_settlement.sql'), 'utf8')).toContain(`'${c}'`));
     });
 });
 

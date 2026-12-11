@@ -18,6 +18,8 @@ const CATEGORIES = [
     'cash_sale', 'collection', 'credit_payment', 'shortage_payment',
     'expense', 'supplier_payment', 'salary', 'salary_advance',
     'opening', 'adjustment', 'sr_settlement',
+    'person_lend', 'person_repay',   // ✅ Accounting Phase 3 — ব্যক্তির পাওনা
+    'sales_refund',   // ✅ Accounting Phase 3b — বিক্রয় ফেরতের নগদ
 ];
 
 // SR-এর হাতে আসা নগদ যে ক্যাটাগরিগুলো থেকে হয়

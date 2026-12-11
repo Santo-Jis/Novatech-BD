@@ -44,7 +44,7 @@ const buildLedgerCashData = async (tenantId, since, runner) => {
         salary_advances:   round2(-net(byCat, 'salary_advance')),
     };
     // শুরুর ব্যালেন্স ও ম্যানুয়াল অ্যাডজাস্টমেন্ট আলাদা, যাতে লুকিয়ে না থাকে
-    const other = round2(net(byCat, 'opening') + net(byCat, 'adjustment'));
+    const other = round2(net(byCat, 'opening') + net(byCat, 'adjustment') + net(byCat, 'person_lend') + net(byCat, 'person_repay') + net(byCat, 'sales_refund'));   // ✅ Phase 3 — ব্যক্তির ধার/ফেরতও ধরা
     // সেটেলমেন্টে SR-এর খাতার নগদের চেয়ে কম জমা পড়লে ঘাটতি (ঋণাত্মক), বেশি হলে উদ্বৃত্ত — যোগ/বিয়োগে আলাদা দেখানো
     const srSettle = net(byCat, 'sr_settlement');
 

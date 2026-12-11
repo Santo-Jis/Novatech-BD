@@ -29,6 +29,9 @@ const CATEGORIES = [
   { value: 'opening', label: 'শুরুর ব্যালেন্স' },
   { value: 'adjustment', label: 'ম্যানুয়াল অ্যাডজাস্টমেন্ট' },
   { value: 'sr_settlement', label: 'SR সেটেলমেন্ট' },
+  { value: 'person_lend', label: 'ব্যক্তিকে ধার' },
+  { value: 'person_repay', label: 'ব্যক্তির ফেরত' },
+  { value: 'sales_refund', label: 'বিক্রয় ফেরত (নগদ)' },
 ]
 
 const monthStart = () => todayBD().slice(0, 8) + '01'

@@ -50,6 +50,8 @@ const COUNTER_BY_CATEGORY = {
     shortage_payment: '6920', sr_settlement: '6920',
     supplier_payment: '2100', salary: '6100', salary_advance: '1410',
     expense: 'EXPENSE',           // খরচের ধরন দেখে ঠিক হয়
+    person_lend: '1440', person_repay: '1440',   // ব্যক্তির পাওনা (Phase 3)
+    sales_refund: '1200',                        // ফেরতের নগদ: Dr AR / Cr নগদ (বিক্রয় ফেরতের জার্নাল AR আগেই কমিয়েছে)
     opening: null, adjustment: null,
 };
 
@@ -177,6 +179,48 @@ const postAuto = (client, tenantId, { entryDate, description, sourceTable, sourc
     }, userId, { allowedTypes: ['auto'] });
 
 // ── কোর (ব্যর্থ হলে throw করে; retry এগুলোই ডাকে) ───────────────────
+
+/**
+ * বিক্রয় ফেরতের জার্নাল (নিষ্পত্তির সময়)। ভাগ: due (বাকি কমানো) + cash (নগদ ফেরত) + credit (ক্রেডিট ব্যালেন্স) = ফেরতের মোট মূল্য।
+ *   Dr 4120 বিক্রয় ফেরত (ভ্যাট-বাদে) · Dr 2200 ভ্যাট (ফেরত)
+ *   Cr 1200 (due + cash) · Cr 2400 (credit)
+ *   Dr 1300 / Cr 5100 — শুধু ভালো মালের কেনা দামে (নষ্ট মালের খরচ বিক্রয়ের সময়ই COGS-এ ধরা আছে, তাই সেটাই লোকসান)
+ * নগদ ফেরতের Dr AR / Cr নগদ আলাদাভাবে cash_ledger (sales_refund) হুক থেকে আসে।
+ */
+const buildReturnLines = (ret, split, goodCost) => {
+    const items = asArray(ret.items);
+    const total = round2(ret.total_value);
+    const due = round2(split.due); const cash = round2(split.cash); const credit = round2(split.credit);
+    if (Math.abs(round2(due + cash + credit) - total) > 0.01) {
+        throw fail(`ভাগের যোগফল (${round2(due + cash + credit)}) ফেরতের মূল্যের (${total}) সমান নয়।`, 'RETURN_UNBALANCED', 422);
+    }
+    const exVat = Math.min(total, round2(items.reduce((a, i) => a + (parseFloat(i.subtotal_ex_vat) || 0), 0)));
+    const vat = round2(total - exVat);
+    const cost = round2(goodCost);
+    const net_ = {};
+    const add = (code, d, c) => { if (d || c) net_[code] = round2((net_[code] || 0) + d - c); };
+    add('4120', exVat, 0); add('2200', vat, 0);
+    add('1200', 0, round2(due + cash)); add('2400', 0, credit);
+    add('1300', cost, 0); add('5100', 0, cost);
+    const lines = Object.entries(net_).filter(([, v]) => Math.abs(v) >= 0.005)
+        .map(([code, v]) => ({ code, debit: v > 0 ? round2(v) : 0, credit: v < 0 ? round2(-v) : 0 }));
+    return { lines, totals: { total, exVat, vat, cost } };
+};
+
+const postSaleReturnCore = async (client, tenantId, ret, split, goodCost, userId, entryDate) => {
+    await accounting.ensureChartOfAccounts(client, tenantId);
+    if (await alreadyPosted(client, tenantId, 'return_requests', ret.id)) return { duplicate: true };
+    const { lines } = buildReturnLines(ret, split, goodCost);
+    if (lines.length < 2) return { skipped: 'empty' };
+    const resolve = makeResolver(client, tenantId);
+    const glLines = [];
+    for (const l of lines) glLines.push({ account_id: await resolve({ code: l.code }), debit: l.debit, credit: l.credit });
+    const j = await postAuto(client, tenantId, {
+        entryDate: toYmd(entryDate), sourceTable: 'return_requests', sourceId: ret.id,
+        description: 'বিক্রয় ফেরত', lines: glLines,
+    }, userId);
+    return { journal: j };
+};
 
 const postSaleCore = async (client, tenantId, sale, userId) => {
     await accounting.ensureChartOfAccounts(client, tenantId);
@@ -310,6 +354,11 @@ const postSale = (client, sale, { userId = null } = {}) =>
     guarded(client, { tenantId: sale && sale.tenant_id, event: 'sale', sourceTable: 'sales_transactions', sourceId: sale && sale.id, entryDate: sale && sale.date },
         () => postSaleCore(client, sale.tenant_id, sale, userId));
 
+/** বিক্রয় ফেরতের নিষ্পত্তির পর (একই transaction-এ) ডাকুন। */
+const postSaleReturn = (client, ret, split, goodCost, { userId = null, date = null } = {}) =>
+    guarded(client, { tenantId: ret && ret.tenant_id, event: 'sale_return', sourceTable: 'return_requests', sourceId: ret && ret.id, entryDate: date },
+        () => postSaleReturnCore(client, ret.tenant_id, ret, split, goodCost, userId, date));
+
 /** cash_ledger সারি লেখার পর (postCash/reverseCash-এর ভেতর থেকে) ডাকুন। */
 const mirrorCashEntry = (client, entry, { userId = null } = {}) =>
     guarded(client, { tenantId: entry && entry.tenant_id, event: 'cash_entry', sourceTable: 'cash_ledger', sourceId: entry && entry.id, entryDate: entry && entry.entry_date },
@@ -369,6 +418,12 @@ const retryFailure = async (client, tenantId, id, userId) => {
         const s = (await client.query('SELECT * FROM sales_transactions WHERE id = $1 AND tenant_id = $2', [f.source_id, tenantId])).rows[0];
         if (!s) throw fail('মূল বিক্রয় পাওয়া যায়নি।', 'NOT_FOUND', 404);
         result = await postSaleCore(client, tenantId, s, userId);
+    } else if (f.event === 'sale_return') {
+        const r = (await client.query('SELECT * FROM return_requests WHERE id = $1 AND tenant_id = $2', [f.source_id, tenantId])).rows[0];
+        if (!r || !r.settled_at) throw fail('নিষ্পত্তি-করা ফেরত পাওয়া যায়নি।', 'NOT_FOUND', 404);
+        result = await postSaleReturnCore(client, tenantId, r,
+            { due: r.settle_due, cash: r.settle_cash, credit: r.settle_credit }, r.settle_good_cost, userId,
+            new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date(r.settled_at)));
     } else {
         const e = (await client.query('SELECT * FROM cash_ledger WHERE id::text = $1 AND tenant_id = $2', [f.source_id, tenantId])).rows[0];
         if (!e) throw fail('মূল ক্যাশ এন্ট্রি পাওয়া যায়নি।', 'NOT_FOUND', 404);
@@ -409,6 +464,6 @@ const getCashReconciliation = async (client, tenantId) => {
 
 module.exports = {
     COUNTER_BY_CATEGORY, EXPENSE_RULES, expenseAccountCode, buildSaleLines,
-    postSale, mirrorCashEntry, postSaleCore, mirrorCashCore,
+    postSale, mirrorCashEntry, postSaleCore, mirrorCashCore, postSaleReturn, postSaleReturnCore, buildReturnLines,
     getSettings, updateSettings, listFailures, retryFailure, getCashReconciliation,
 };
