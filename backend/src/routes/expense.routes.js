@@ -18,7 +18,7 @@ const {
     updateCompanyExpense,
     deleteCompanyExpense,
     listCategories, createCategory, updateCategory, deleteCategory,
-    listRecurring, createRecurring, updateRecurring, deleteRecurring,
+    listRecurring, createRecurring, updateRecurring, deleteRecurring, skipRecurringMonth,
     listPrepaid, createPrepaid, deletePrepaid, getBudgets, setBudget
 } = require('../controllers/companyExpense.controller');
 
@@ -89,6 +89,7 @@ router.get('/company/recurring',         ...fin, listRecurring);
 router.post('/company/recurring',        ...fin, createRecurring);
 router.put('/company/recurring/:id',     ...fin, updateRecurring);
 router.delete('/company/recurring/:id',  ...fin, deleteRecurring);
+router.put('/company/recurring/:id/skip', ...fin, skipRecurringMonth);
 
 router.get('/company/prepaid',           ...fin, listPrepaid);
 router.post('/company/prepaid',          ...fin, receiptUpload, createPrepaid);

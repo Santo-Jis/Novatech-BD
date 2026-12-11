@@ -53,7 +53,9 @@ const generateRecurringExpenses = async ({ tenantId = null } = {}) => {
 
     for (const t of templates.rows) {
         if (!t.created_by) continue; // expenses.user_id দরকার (P&L-এ users-এর সাথে JOIN)
-        for (const date of dueDates(t, today)) {
+        // মালিক যে মাসগুলো বাদ দিয়েছেন ('YYYY-MM') সেগুলোর খরচ বানানো হয় না
+        const skips = Array.isArray(t.skip_months) ? t.skip_months : [];
+        for (const date of dueDates(t, today).filter(d => !skips.includes(d.slice(0, 7)))) {
             // প্রতিটা মাসের খরচ + লেজার এন্ট্রি একসাথে; আগে থাকলে (rowCount 0) লেজারেও কিছু হয় না
             // ⚠️ মাসে একবারই: টেমপ্লেটের day_of_month/start_date এডিট করলে নতুন তারিখ
             // (recurring_expense_id, date) unique index-এ আটকায় না — আগে একই মাসের খরচ

@@ -6,7 +6,7 @@ import Input, { Select, Textarea } from '../ui/Input'
 import Modal, { ConfirmModal } from '../ui/Modal'
 import Badge from '../ui/Badge'
 import toast from 'react-hot-toast'
-import { FiPlus, FiEdit2, FiTrash2 } from 'react-icons/fi'
+import { FiPlus, FiEdit2, FiTrash2, FiSlash } from 'react-icons/fi'
 import { PAYMENT_METHODS, paymentLabel, fmtMoney, fmtDate, todayBD } from './expenseConstants'
 
 const emptyForm = () => ({
@@ -23,6 +23,9 @@ export default function RecurringExpensesTab({ categories, onGenerated }) {
   const [form, setForm] = useState(emptyForm())
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(null)
+  const [skipFor, setSkipFor] = useState(null)       // যে টেমপ্লেটের মাস বাদ দেওয়া হচ্ছে
+  const [skipMonth, setSkipMonth] = useState(todayBD().slice(0, 7))
+  const [skipBusy, setSkipBusy] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -82,6 +85,22 @@ export default function RecurringExpensesTab({ categories, onGenerated }) {
     load()
   }
 
+  const monthLabel = (m) => new Date(`${m}-01T00:00:00`).toLocaleDateString('bn-BD', { month: 'long', year: 'numeric' })
+
+  const changeSkip = async (skip, month) => {
+    setSkipBusy(true)
+    try {
+      const { data } = await api.put(`/expense/company/recurring/${skipFor.id}/skip`, { month, skip })
+      toast.success(data.message)
+      const { data: list } = await api.get('/expense/company/recurring')
+      setRows(list.data)
+      setSkipFor(list.data.find(x => x.id === skipFor.id) || null)
+      if (data.generated > 0) onGenerated?.()
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'করা যায়নি।')
+    } finally { setSkipBusy(false) }
+  }
+
   const columns = [
     { title: 'খরচ', dataIndex: 'expense_type', render: (v, r) => (
       <div>
@@ -97,6 +116,7 @@ export default function RecurringExpensesTab({ categories, onGenerated }) {
     { title: 'অবস্থা', dataIndex: 'is_active', render: (v) => <Badge variant={v ? 'active' : 'gray'}>{v ? 'চালু' : 'বন্ধ'}</Badge> },
     { title: '', dataIndex: 'id', render: (_, r) => (
       <div className="flex gap-1">
+        <button onClick={() => setSkipFor(r)} className="p-2 rounded-lg hover:bg-amber-50 dark:hover:bg-amber-900/20 text-amber-600" title="কোনো মাস বাদ দিন"><FiSlash /></button>
         <button onClick={() => openEdit(r)} className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-slate-700 text-gray-500" title="Edit"><FiEdit2 /></button>
         <button onClick={() => setDeleting(r)} className="p-2 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 text-red-500" title="Delete"><FiTrash2 /></button>
       </div>
@@ -150,6 +170,44 @@ export default function RecurringExpensesTab({ categories, onGenerated }) {
           )}
           {editing && <p className="text-xs text-gray-400">বদলালে আগে জমা হওয়া খরচ বদলায় না, নতুন তথ্য পরের মাস থেকে প্রযোজ্য।</p>}
         </div>
+      </Modal>
+
+      <Modal
+        isOpen={!!skipFor}
+        onClose={() => setSkipFor(null)}
+        title="⏭️ কোনো মাসের খরচ বাদ দিন"
+        footer={<Button variant="outline" onClick={() => setSkipFor(null)}>বন্ধ করুন</Button>}
+      >
+        {skipFor && (
+          <div className="space-y-4">
+            <p className="text-sm text-gray-600 dark:text-gray-300">
+              <b>{skipFor.expense_type}</b> ({fmtMoney(skipFor.amount)}/মাস) চালু থাকবে, শুধু নিচের মাসে এটা খরচ হিসেবে জমা হবে না
+              এবং মুনাফার হিসাবেও ধরা হবে না।
+            </p>
+            <div className="flex items-end gap-2">
+              <div className="flex-1">
+                <Input label="যে মাস বাদ দেবেন" type="month" value={skipMonth} onChange={e => setSkipMonth(e.target.value)} />
+              </div>
+              <Button loading={skipBusy} disabled={!skipMonth} onClick={() => changeSkip(true, skipMonth)}>বাদ দিন</Button>
+            </div>
+            <div>
+              <div className="text-xs text-gray-500 mb-2">এখন যে মাসগুলো বাদ আছে:</div>
+              {(skipFor.skip_months || []).length === 0
+                ? <div className="text-sm text-gray-400">কোনো মাস বাদ নেই।</div>
+                : <div className="flex flex-wrap gap-2">
+                    {skipFor.skip_months.map(m => (
+                      <span key={m} className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300 text-sm">
+                        {monthLabel(m)}
+                        <button disabled={skipBusy} onClick={() => changeSkip(false, m)} className="text-xs underline">ফেরান</button>
+                      </span>
+                    ))}
+                  </div>}
+            </div>
+            <p className="text-xs text-gray-400">
+              মাসের খরচ ইতিমধ্যে জমা হয়ে গেলে আগে "খরচের হিসাব" থেকে সেটা মুছে তারপর মাস বাদ দিন।
+            </p>
+          </div>
+        )}
       </Modal>
 
       <ConfirmModal

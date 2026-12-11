@@ -524,6 +524,56 @@ const updateRecurring = async (req, res) => {
     }
 };
 
+// টেমপ্লেট চালু রেখেই কোনো একটা মাসের খরচ বাদ দেওয়া (skip: true) বা ফেরানো (skip: false)।
+// বাদ দেওয়া মাসে খরচ জমাও হয় না, মুনাফার হিসাবেও (দিন ভিত্তিক ভাগ সহ) ধরা হয় না।
+const skipRecurringMonth = async (req, res) => {
+    try {
+        const month = String(req.body.month || '');
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))
+            return res.status(400).json({ success: false, message: 'মাস সঠিক নয়।' });
+        const skip = req.body.skip !== false;
+
+        const cur = await query(`SELECT id FROM recurring_expenses WHERE id = $1 AND tenant_id = $2`,
+                                [req.params.id, req.tenantId]);
+        if (cur.rows.length === 0) return res.status(404).json({ success: false, message: 'নিয়মিত খরচ পাওয়া যায়নি।' });
+
+        if (skip) {
+            const posted = await query(
+                `SELECT 1 FROM expenses
+                  WHERE recurring_expense_id = $1 AND tenant_id = $2 AND to_char(date, 'YYYY-MM') = $3 LIMIT 1`,
+                [req.params.id, req.tenantId, month]
+            );
+            if (posted.rows.length > 0)
+                return res.status(409).json({
+                    success: false,
+                    message: 'এই মাসের খরচ ইতিমধ্যে জমা হয়ে গেছে। আগে "খরচের হিসাব" থেকে ওই খরচটা মুছুন, তারপর মাসটা বাদ দিন।'
+                });
+            await query(
+                `UPDATE recurring_expenses
+                    SET skip_months = ARRAY(SELECT DISTINCT x FROM unnest(array_append(skip_months, $3::text)) x ORDER BY x),
+                        updated_at = NOW()
+                  WHERE id = $1 AND tenant_id = $2`,
+                [req.params.id, req.tenantId, month]
+            );
+        } else {
+            await query(
+                `UPDATE recurring_expenses SET skip_months = array_remove(skip_months, $3::text), updated_at = NOW()
+                  WHERE id = $1 AND tenant_id = $2`,
+                [req.params.id, req.tenantId, month]
+            );
+        }
+        // মাস ফেরালে (ও তারিখ পেরিয়ে গেলে) খরচ এখনই জমা হোক
+        const generated = skip ? 0 : await generateRecurringExpenses({ tenantId: req.tenantId });
+        return res.json({
+            success: true, generated,
+            message: skip ? 'এই মাসের খরচ বাদ দেওয়া হয়েছে।' : 'মাসটা আবার যোগ করা হয়েছে।'
+        });
+    } catch (error) {
+        logger.error('❌ skipRecurringMonth Error:', error.message);
+        return res.status(500).json({ success: false, message: 'মাস বাদ দিতে সমস্যা হয়েছে।' });
+    }
+};
+
 // টেমপ্লেট মুছলে আগে জমা হওয়া খরচগুলো থেকে যায় (recurring_expense_id শুধু NULL হয়)
 const deleteRecurring = async (req, res) => {
     try {
@@ -744,6 +794,6 @@ module.exports = {
     listPrepaid, createPrepaid, deletePrepaid, getBudgets, setBudget,
     listCompanyExpenses, createCompanyExpense, updateCompanyExpense, deleteCompanyExpense,
     listCategories, createCategory, updateCategory, deleteCategory,
-    listRecurring, createRecurring, updateRecurring, deleteRecurring,
+    listRecurring, createRecurring, updateRecurring, deleteRecurring, skipRecurringMonth,
     PAYMENT_METHODS,
 };

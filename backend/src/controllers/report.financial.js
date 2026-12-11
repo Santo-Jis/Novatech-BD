@@ -181,6 +181,7 @@ const getPLStatement = async (req, res) => {
                     WHERE r.tenant_id = $3 AND r.is_active ${teamCond}
                       AND mm.due >= r.start_date
                       AND (r.end_date IS NULL OR mm.due <= r.end_date)
+                      AND NOT (to_char(m0.m_start, 'YYYY-MM') = ANY(r.skip_months)) -- মালিক এ মাস বাদ দিলে ধরা হয় না
                       AND NOT EXISTS (SELECT 1 FROM expenses ex
                                        WHERE ex.recurring_expense_id = r.id
                                          AND date_trunc('month', ex.date) = m0.m_start)
