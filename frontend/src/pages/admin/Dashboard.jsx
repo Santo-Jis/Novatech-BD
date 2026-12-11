@@ -51,7 +51,12 @@ import {
 const pad2 = (n) => String(n).padStart(2, '0')
 const toISO = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
 
-function rangeDates(range) {
+// 'YYYY-MM-DD' → স্থানীয় Date
+const fromISO = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d) }
+
+// custom = { from, to } — "তারিখ" ট্যাবে মালিকের বেছে নেওয়া নির্দিষ্ট সময়কাল
+function rangeDates(range, custom) {
+  if (range === 'custom' && custom?.from && custom?.to) return { from: custom.from, to: custom.to }
   const t = new Date()
   if (range === 'today') return { from: toISO(t), to: toISO(t) }
   if (range === 'week') {
@@ -62,7 +67,15 @@ function rangeDates(range) {
 }
 
 // আগের সমতুল্য পিরিয়ড — trend % বের করার জন্য
-function prevRangeDates(range) {
+function prevRangeDates(range, custom) {
+  if (range === 'custom' && custom?.from && custom?.to) {
+    // একই দৈর্ঘ্যের ঠিক আগের সময়কাল (যেমন ৫–১১ তারিখ হলে ২৮ নভেম্বর–৪ ডিসেম্বর)
+    const f = fromISO(custom.from), t2 = fromISO(custom.to)
+    const n = Math.round((t2 - f) / 86400000) + 1
+    const pTo = new Date(f); pTo.setDate(pTo.getDate() - 1)
+    const pFrom = new Date(pTo); pFrom.setDate(pFrom.getDate() - (n - 1))
+    return { from: toISO(pFrom), to: toISO(pTo) }
+  }
   const t = new Date()
   if (range === 'today') {
     const y = new Date(t); y.setDate(y.getDate() - 1)
@@ -81,7 +94,14 @@ function prevRangeDates(range) {
 }
 
 // বিক্রয় ট্রেন্ড চার্ট — সবসময় মাল্টি-ডে ভিউ
-function chartDates(range) {
+function chartDates(range, custom) {
+  if (range === 'custom' && custom?.from && custom?.to) {
+    // নির্বাচিত সময়কাল, তবে চার্টে সর্বোচ্চ শেষ ৬০ দিন
+    const end = fromISO(custom.to)
+    const limit = new Date(end); limit.setDate(limit.getDate() - 59)
+    const start = fromISO(custom.from)
+    return { from: toISO(start < limit ? limit : start), to: custom.to }
+  }
   const t = new Date()
   const days = range === 'today' ? 7 : range === 'week' ? 14 : 30
   const from = new Date(t); from.setDate(from.getDate() - (days - 1))
@@ -92,6 +112,7 @@ const RANGE_OPTIONS = [
   { key: 'today', label: 'আজ',        title: 'আজকের অবস্থা',      trendLabel: 'গতকালের তুলনায়' },
   { key: 'week',  label: 'এই সপ্তাহ', title: 'এই সপ্তাহের অবস্থা', trendLabel: 'আগের সপ্তাহের তুলনায়' },
   { key: 'month', label: 'এই মাস',    title: 'এই মাসের অবস্থা',    trendLabel: 'গত মাসের একই সময়ের তুলনায়' },
+  { key: 'custom', label: 'তারিখ',     title: 'নির্বাচিত সময়ের অবস্থা', trendLabel: 'আগের সমান সময়ের তুলনায়' },
 ]
 
 // prev===null মানে তুলনার ঐতিহাসিক ডেটা নেই — trend লুকানো থাকবে, আন্দাজি সংখ্যা নয়
@@ -128,6 +149,11 @@ export default function AdminDashboard() {
   const navigate = useNavigate()
 
   const [range, setRange]                 = useState('today')
+  // "তারিখ" ট্যাব: ডিফল্ট = এই মাসের ১ তারিখ → আজ
+  const [custom, setCustom]               = useState(() => ({ from: toISO(new Date(new Date().getFullYear(), new Date().getMonth(), 1)), to: toISO(new Date()) }))
+  const todayIso = toISO(new Date())
+  const onCustomFrom = (v) => { if (v) setCustom(c => ({ from: v, to: c.to < v ? v : c.to })) }
+  const onCustomTo   = (v) => { if (v) setCustom(c => ({ from: c.from > v ? v : c.from, to: v })) }
   const [nonce, setNonce]                 = useState(0)       // রিফ্রেশ কী — বাড়লে সবাই আবার ফেচ করে
   const [broadcastOpen, setBroadcastOpen] = useState(false)
   const [detail, setDetail]               = useState(null)    // DetailModal type
@@ -135,8 +161,8 @@ export default function AdminDashboard() {
   const [legacyOpen, setLegacyOpen]       = useState(false)
   const legacyRef = useRef(null)
 
-  const cur  = rangeDates(range)
-  const prev = prevRangeDates(range)
+  const cur  = rangeDates(range, custom)
+  const prev = prevRangeDates(range, custom)
   const meta = RANGE_OPTIONS.find(r => r.key === range)
 
   const stats    = useEndpoint('/admin/stats', cur, nonce)
@@ -396,8 +422,22 @@ export default function AdminDashboard() {
           </div>
         }
       >
+        {range === 'custom' && (
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="text-xs text-gray-500 dark:text-gray-400">
+              <span className="block mb-1">শুরুর তারিখ</span>
+              <input type="date" value={custom.from} max={todayIso} onChange={e => onCustomFrom(e.target.value)}
+                className="min-h-[40px] px-3 rounded-lg border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm text-gray-800 dark:text-gray-100" />
+            </label>
+            <label className="text-xs text-gray-500 dark:text-gray-400">
+              <span className="block mb-1">শেষ তারিখ</span>
+              <input type="date" value={custom.to} max={todayIso} min={custom.from} onChange={e => onCustomTo(e.target.value)}
+                className="min-h-[40px] px-3 rounded-lg border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm text-gray-800 dark:text-gray-100" />
+            </label>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-2">
-          <Tile label={`${range === 'today' ? 'আজ' : range === 'week' ? 'সপ্তাহের' : 'মাসের'} বিক্রি`} value={fmtMoney(curSales)}
+          <Tile label={`${range === 'today' ? 'আজ' : range === 'week' ? 'সপ্তাহের' : range === 'month' ? 'মাসের' : 'নির্বাচিত সময়ের'} বিক্রি`} value={fmtMoney(curSales)}
             sub={`${fmtNum(parseInt(kpi?.sales?.invoice_count || 0))}টি ইনভয়েস · নগদ ${fmtMoney(cashSales)} · বাকি ${fmtMoney(creditSales)}`} trend={salesTrend} trendLabel={meta.trendLabel} />
           <Tile label={hasPL ? 'নেট মুনাফা' : 'বিক্রি − খরচ'} value={fmtMoney(curNet)} tone={curNet < 0 ? 'bad' : 'good'}
             sub={hasPL ? 'P&L অনুযায়ী · ক্রয়মূল্য, বেতন ও মাসিক খরচ দিন হিসেবে ধরা' : `খরচ ${fmtMoney(curExpense)} বাদে · পণ্যের ক্রয়মূল্য ধরা হয়নি`} trend={netTrend} trendLabel={meta.trendLabel} />
@@ -553,7 +593,7 @@ export default function AdminDashboard() {
 
       {/* ভাঁজ: ট্রেন্ড ও র‍্যাঙ্কিং */}
       <Fold title="ট্রেন্ড ও র‍্যাঙ্কিং" hint="বিক্রয় চার্ট, AI ইনসাইট, নোটিশ, শীর্ষ SR/পণ্য/দোকান, কমিশন" open={moreOpen} onToggle={() => setMoreOpen(o => !o)}>
-        <MoreSection range={range} meta={meta} kpi={kpi} nonce={nonce} promo={promo} navigate={navigate} />
+        <MoreSection range={range} custom={custom} meta={meta} kpi={kpi} nonce={nonce} promo={promo} navigate={navigate} />
       </Fold>
 
       {/* ভাঁজ: বিস্তারিত বিশ্লেষণ (আগের কার্ডগুলো) */}
@@ -586,9 +626,9 @@ export default function AdminDashboard() {
 // ============================================================
 // "ট্রেন্ড ও র‍্যাঙ্কিং" — ভাঁজ খুললে তবেই এই ডেটা ফেচ হয়
 // ============================================================
-function MoreSection({ range, meta, kpi, nonce, promo, navigate }) {
-  const { from, to } = rangeDates(range)
-  const c = chartDates(range)
+function MoreSection({ range, custom, meta, kpi, nonce, promo, navigate }) {
+  const { from, to } = rangeDates(range, custom)
+  const c = chartDates(range, custom)
   const sales    = useEndpoint('/reports/sales', { group_by: 'day', from: c.from, to: c.to }, nonce)
   const insights = useEndpoint('/ai/insights', { unread_only: false, limit: 5 }, nonce)
   const prods    = useEndpoint('/reports/top-products', { limit: 5, from, to }, nonce)
@@ -606,7 +646,7 @@ function MoreSection({ range, meta, kpi, nonce, promo, navigate }) {
   const topProds = Array.isArray(prods.data) ? prods.data : []
   const topShops = Array.isArray(shops.data) ? shops.data : []
 
-  const attendanceLabel = range === 'today' ? 'আজকের হাজিরা' : range === 'week' ? 'এই সপ্তাহের হাজিরা' : 'এই মাসের হাজিরা (সারসংক্ষেপ)'
+  const attendanceLabel = range === 'today' ? 'আজকের হাজিরা' : range === 'week' ? 'এই সপ্তাহের হাজিরা' : range === 'custom' ? 'নির্বাচিত সময়ের হাজিরা (সারসংক্ষেপ)' : 'এই মাসের হাজিরা (সারসংক্ষেপ)'
   const seeAll = (path) => <button onClick={() => navigate(path)} className="text-xs text-primary hover:underline min-h-[32px]">সব →</button>
 
   return (
