@@ -51,6 +51,18 @@ const analysisWindow = ({ today, dataStart }) => {
     return { ready: true, age_days: age, months, window_days: windowDays, from: addDays(today, -(windowDays - 1)), to: today, stage, note };
 };
 
+// ── ড্যাশবোর্ডের "মাসের লক্ষ্য" (ব্রেক-ইভেন ও বর্তমান গতি) শুধু শেষ ১৮ দিনের ডেটায় ──
+// ৯০ দিনের জানালায় বিক্রি-শূন্য আগের মাসগুলো ঢুকে গতি কমিয়ে দেখাত (যেমন ১,৭০১/দিন, অথচ
+// চলতি মাসে ৬,৭৮৩/দিন)। অন্য সব জায়গা (ক্রয় পরিকল্পনা, গ্রাহক ইনসাইট, ভিজিট প্ল্যান)
+// আগের মতোই analysisWindow ব্যবহার করে — সেগুলো বদলায়নি।
+const TARGET_WINDOW_DAYS = 18;
+const targetWindow = (win, today) => {
+    if (!win || !win.ready) return win;
+    const days = Math.max(1, Math.min(win.age_days, TARGET_WINDOW_DAYS));   // ডেটা ১৮ দিনের কম হলে যতটুকু আছে
+    return { ...win, months: 1, window_days: days, from: addDays(today, -(days - 1)), to: today,
+             stage: `শেষ ${days} দিনের বিশ্লেষণ`, note: `গত ${days} দিনের ডেটার ভিত্তিতে।` };
+};
+
 /** ব্রেক-ইভেন ও দৈনিক প্রয়োজন */
 const breakEven = ({ netRevenue, grossProfit, costs, windowDays, mtdRevenue, today, desiredProfit = 0 }) => {
     const dim = monthDays(today), dayNo = parseInt(today.slice(8), 10), daysLeft = dim - dayNo + 1;   // আজকের দিনসহ
@@ -109,7 +121,7 @@ const getTargetPlan = async (req, getPLStatement) => {
     if (req.teamFilter) return { restricted: true };          // কোম্পানি-ব্যাপী হিসাব, টিম-ভিউতে নয়
 
     const dataStart = await getDataStart(tenant);
-    const win = analysisWindow({ today, dataStart });
+    const win = targetWindow(analysisWindow({ today, dataStart }), today);
     if (!win.ready) return { window: win, breakeven: null, sr_targets: [] };
 
     const mStart = monthShift(today, 0).start;
@@ -167,4 +179,4 @@ const applySrTargets = async (req) => {
     return { updated: r.rowCount };
 };
 
-module.exports = { getTargetPlan, applySrTargets, getDataStart, analysisWindow, breakEven, suggestSrTargets, MIN_DAYS };
+module.exports = { getTargetPlan, applySrTargets, getDataStart, analysisWindow, targetWindow, TARGET_WINDOW_DAYS, breakEven, suggestSrTargets, MIN_DAYS };
