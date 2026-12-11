@@ -15,6 +15,15 @@ const { getRedisClient } = require('./redis');
 // টাইপ read-এর জন্য, actual write/commit path সবসময় live DB read করবে।
 // ============================================================
 
+// ── Hit/miss counter (P0-4) ───────────────────────────────────
+// process-local; /api/health বা লগে দেখার জন্য getCacheStats() ব্যবহার করো।
+const stats = { hits: 0, misses: 0, errors: 0, sets: 0, bumps: 0 };
+
+const getCacheStats = () => {
+    const total = stats.hits + stats.misses;
+    return { ...stats, hitRatio: total ? Number((stats.hits / total).toFixed(3)) : null };
+};
+
 const cacheGet = async (key) => {
     try {
         const client = await getRedisClient();
@@ -22,6 +31,7 @@ const cacheGet = async (key) => {
         if (raw === null || raw === undefined) return null;
         return JSON.parse(raw);
     } catch (err) {
+        stats.errors++;
         logger.warn(`⚠️  cacheGet(${key}) ব্যর্থ, DB থেকেই পড়া হবে:`, err.message);
         return null; // cache miss হিসেবে treat করো, কখনো crash না
     }
@@ -31,7 +41,9 @@ const cacheSet = async (key, value, ttlSeconds) => {
     try {
         const client = await getRedisClient();
         await client.set(key, JSON.stringify(value), { EX: ttlSeconds });
+        stats.sets++;
     } catch (err) {
+        stats.errors++;
         logger.warn(`⚠️  cacheSet(${key}) ব্যর্থ (non-fatal):`, err.message);
     }
 };
@@ -62,10 +74,56 @@ const cacheDel = async (keyOrPrefix) => {
  */
 const withCache = async (key, ttlSeconds, fn) => {
     const cached = await cacheGet(key);
-    if (cached !== null) return { data: cached, fromCache: true };
+    if (cached !== null) { stats.hits++; return { data: cached, fromCache: true }; }
+    stats.misses++;
     const fresh = await fn();
     await cacheSet(key, fresh, ttlSeconds);
     return { data: fresh, fromCache: false };
 };
 
-module.exports = { cacheGet, cacheSet, cacheDel, withCache };
+// ============================================================
+// Version-based invalidation (P1-5)
+//
+// সমস্যা: cacheDel শুধু exact key মোছে, prefix মোছা যায় না — তাই filtered/
+// paginated key-গুলো পুরনো থেকে যায়। সমাধান: প্রতিটি scope-এর একটা "version"
+// (যেমন products:<tenantId>) থাকে; cache key-তে সেই version বসে। লিখলে
+// bumpVersion() ডাকো — পুরনো key আর কখনো পড়া হবে না, TTL-এ নিজে মরবে।
+// Redis-এর INCR লাগে না (memory fallback-এ নেই) — timestamp-ই version।
+// ============================================================
+const VERSION_TTL_SEC = 30 * 24 * 60 * 60;
+
+const getVersion = async (scope) => {
+    try {
+        const client = await getRedisClient();
+        const raw = await client.get(`cachever:${scope}`);
+        return raw || '0';
+    } catch {
+        return '0';
+    }
+};
+
+const bumpVersion = async (scope) => {
+    try {
+        const client = await getRedisClient();
+        await client.set(`cachever:${scope}`, String(Date.now()), { EX: VERSION_TTL_SEC });
+        stats.bumps++;
+    } catch (err) {
+        stats.errors++;
+        logger.warn(`⚠️  bumpVersion(${scope}) ব্যর্থ (non-fatal):`, err.message);
+    }
+};
+
+/**
+ * Versioned read-through: key = <name>:v<version>
+ * @param {string} scope  invalidation scope, যেমন `products:${tenantId}`
+ * @param {string} name   scope-এর ভেতরে key (যেমন `list` বা `list:page2`)
+ */
+const withVersionedCache = async (scope, name, ttlSeconds, fn) => {
+    const version = await getVersion(scope);
+    return withCache(`${scope}:${name}:v${version}`, ttlSeconds, fn);
+};
+
+module.exports = {
+    cacheGet, cacheSet, cacheDel, withCache,
+    getVersion, bumpVersion, withVersionedCache, getCacheStats,
+};

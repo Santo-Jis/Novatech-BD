@@ -918,24 +918,31 @@ const setProductRates = async (req, res) => {
             const beforeMap = {};
             for (const r of before.rows) beforeMap[r.product_id] = parseFloat(r.rate);
 
+            // ✅ N+1 fix (P2-8): প্রতি প্রডাক্টে আলাদা DELETE/INSERT-এর বদলে একটা DELETE + একটা upsert।
+            // cleaned একটা Map, তাই product_id ইউনিক — ON CONFLICT একই সারি দুইবার ছোঁয় না।
+            const toDelete = [], upsertIds = [], upsertRates = [];
             for (const [pid, rate] of cleaned) {
-                if (rate === null) {
-                    const d = await client.query(
-                        `DELETE FROM sr_product_commission_rates
-                         WHERE tenant_id = $1 AND worker_id = $2 AND product_id = $3`,
-                        [req.tenantId, workerId, pid]
-                    );
-                    removed += d.rowCount || 0;
-                } else {
-                    await client.query(
-                        `INSERT INTO sr_product_commission_rates (tenant_id, worker_id, product_id, rate)
-                         VALUES ($1, $2, $3, $4)
-                         ON CONFLICT (tenant_id, worker_id, product_id)
-                         DO UPDATE SET rate = EXCLUDED.rate, updated_at = NOW()`,
-                        [req.tenantId, workerId, pid, rate]
-                    );
-                    upserted += 1;
-                }
+                if (rate === null) toDelete.push(pid);
+                else { upsertIds.push(pid); upsertRates.push(rate); }
+            }
+            if (toDelete.length > 0) {
+                const d = await client.query(
+                    `DELETE FROM sr_product_commission_rates
+                     WHERE tenant_id = $1 AND worker_id = $2 AND product_id = ANY($3::uuid[])`,
+                    [req.tenantId, workerId, toDelete]
+                );
+                removed += d.rowCount || 0;
+            }
+            if (upsertIds.length > 0) {
+                await client.query(
+                    `INSERT INTO sr_product_commission_rates (tenant_id, worker_id, product_id, rate)
+                     SELECT $1, $2, t.pid, t.rate
+                     FROM unnest($3::uuid[], $4::numeric[]) AS t(pid, rate)
+                     ON CONFLICT (tenant_id, worker_id, product_id)
+                     DO UPDATE SET rate = EXCLUDED.rate, updated_at = NOW()`,
+                    [req.tenantId, workerId, upsertIds, upsertRates]
+                );
+                upserted += upsertIds.length;
             }
 
             const afterMap = {};

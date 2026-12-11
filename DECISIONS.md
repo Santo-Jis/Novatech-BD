@@ -73,3 +73,57 @@ src/controllers|routes/`-এর ডুপ্লিকেট) মুছে ফে
 zip-patch থেকে branch+PR flow-এ (`CONTRIBUTING.md`, PR template)।
 GitHub-এ branch protection manually চালু করা এখনো বাকি থাকতে পারে —
 কেউ remotely verify করেনি এখনো।
+
+---
+
+## 2026-12 — পারফরম্যান্স অপটিমাইজেশন (Phase 1–2)
+
+**Cache invalidation = version key, prefix-delete নয়।**
+`cacheDel` শুধু exact key মোছে। তাই লিখলে `bumpVersion('products:<tenantId>')` ডাকো; key-তে version বসে
+(`withVersionedCache`), পুরনো key আর কখনো পড়া হয় না, TTL-এ নিজে মরে। Redis `INCR` ব্যবহার করা হয়নি
+(in-memory fallback-এ নেই) — timestamp-ই version। Hit/miss দেখতে `getCacheStats()`।
+
+**Staff header badge = `/api/badges`, polling হালকা।**
+ChatBell/NotificationBell আগে প্রতি মিনিটে ৩টা ভারী request (পুরো thread list ×২, ২০টা notification row) করত।
+এখন একটাই COUNT-only request, দুই বেল `useBadges` store ভাগ করে। সব polling `utils/poller.js`-এর মাধ্যমে:
+ট্যাব hidden হলে থামে, jitter আছে, ব্যর্থতায় backoff। **নিয়ম:** chat/notification দৃশ্যমানতা বদলালে
+`listThreads`, `buildStaffVisibilityClause` **এবং** `badges.controller.js` — তিন জায়গাই বদলাতে হবে।
+
+**`available_stock` (staff product list) = `stock − reserved_stock`।**
+আগে প্রতি request-এ সব অর্ডারের items JSON স্ক্যান হতো (O(পণ্য×অর্ডার))। `reserved_stock` order.controller-এ
+লেনদেনের ভেতরে আপডেট হয় এবং `reservedStock.job` একই status-তালিকা (`pending/approved/processing`) দিয়ে
+পুনর্মিলন করে। নিষ্ক্রিয় পণ্যে job আপডেট করে না, তাই শুধু তাদের জন্য live হিসাব। রোলব্যাক:
+`PRODUCT_LIST_LIVE_AVAILABLE=true`। **অপরিবর্তিত:** order commit/payment/credit পথ সবসময় live DB পড়ে।
+(প্রোডাকশনে ৯০ পণ্যে নতুন-পুরনো হিসাবের অমিল ০ যাচাই করা হয়েছে।)
+
+**Product list পেজিনেশন ঐচ্ছিক।** `?limit=1..200&page=N` — `limit` না দিলে আগের মতো সব পণ্য।
+
+**বুটে `ALTER TABLE` নয়।** `db.js` আগে read-only চেক করে, কলাম না থাকলে তবেই `ALTER`
+(প্রতি deploy-এ ACCESS EXCLUSIVE lock নিয়ে `users` টেবিল আটকাত)।
+
+**N+1 কোথায় ঠিক করা হয়েছে / কোথায় ইচ্ছে করে হয়নি।**
+ঠিক: `priceList` (items/areas/customers), `commission` product-rate upsert — ইনপুট সীমাহীন বা বড়, ফলাফল সরল।
+**বাদ:** `purchaseReturn`, `order`, `sales` — লুপ কার্ট/রিটার্নের আইটেম সংখ্যায় সীমিত, ভেতরে স্টক `FOR UPDATE` লক,
+FEFO ব্যাচ খরচ ও টাকার হিসাব আছে; set-based করলে লক-ক্রম/ব্যাচ-ক্রম বদলে ঝুঁকি বাড়ে, লাভ কম।
+লোড মাপার পর বাস্তব সমস্যা দেখা গেলে তবেই হাত দিন।
+
+**রেফারেন্স ডেটা (বিভাগ/জেলা/ব্যবসার ক্ষেত্র):** Redis ২৪ ঘণ্টা + `Cache-Control: public, max-age=3600`।
+endpoint public বলে `division_id` শুধু ১–৩ অঙ্কের সংখ্যা হলে cache key হয় (Redis ভরে দেওয়া ঠেকাতে)।
+
+**🔒 priceList: tenant মালিকানা যাচাই (নিরাপত্তা ফিক্স)।**
+`removePriceListItem`, `addPriceListAreas`, `removePriceListArea`, `removePriceListCustomer` আগে তালিকা এই
+tenant-এর কিনা যাচাই করত না — এক tenant-এর admin অন্য tenant-এর তালিকার UUID জানলে আইটেম/এলাকা/কাস্টমার
+বদলাতে বা মুছতে পারত। এখন চারটাতেই `ownsPriceList()` (না মিললে 404), এবং `addPriceListAreas` /
+`addPriceListCustomers` শুধু **নিজের tenant-এর** রুট/কাস্টমার যোগ করে (অন্যের আইডি নিঃশব্দে বাদ)।
+আসল Postgres-এ যাচাই: পুরনো কোডে এই ৪টা আক্রমণ-টেস্ট ব্যর্থ, নতুনে পাস।
+
+**আসল-DB টেস্ট (`*.realdb.test.js`)।** mock SQL যাচাই করে না, তাই `priceList.realdb` ও
+`product.availableStock.realdb` আসল PostgreSQL-এ চলে। চালাতে:
+`LOCAL_PG_URL=postgres://user:pass@localhost:5432/nvtest npx jest realdb`
+(`LOCAL_PG_URL` না থাকলে skip, CI ভাঙে না)। ⚠️ এই টেস্ট টেবিল DROP করে — **কখনো প্রোডাকশন/Supabase URL নয়**।
+
+**জানা সীমাবদ্ধতা: `available_stock` এখন `reserved_stock`-এর মতোই সতেজ।**
+order.controller লেনদেনের ভেতরে আপডেট করে বলে সাধারণত তাৎক্ষণিক; কিন্তু কোনো পথ reserved_stock না ছুঁয়ে
+অর্ডার-status বদলালে `reservedStock.job` ঠিক করা পর্যন্ত (সর্বোচ্চ ~১ ঘণ্টা) পুরনো সংখ্যা দেখাতে পারে।
+সন্দেহ হলে `PRODUCT_LIST_LIVE_AVAILABLE=true`। সতর্ক-সংকেত: job-এর লগে "drift সংশোধন" বারবার দেখা গেলে
+কোনো পথে reserved_stock আপডেট বাদ পড়ছে — সেটা খুঁজে ঠিক করুন।

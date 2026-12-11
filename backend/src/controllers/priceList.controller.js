@@ -216,19 +216,28 @@ const setPriceListItems = async (req, res) => {
             return res.status(404).json({ success: false, message: 'মূল্য তালিকা পাওয়া যায়নি।' });
         }
 
-        await withTransaction(async (client) => {
-            for (const it of items) {
-                const price = parseFloat(it.price);
-                if (!it.product_id || isNaN(price) || price < 0) continue; // খারাপ সারি স্কিপ, বাকিগুলো চলবে (CSV import-এর মতো convention)
+        // ✅ N+1 fix (P2-4): আগে প্রতি সারিতে আলাদা INSERT। এখন বৈধ সারি বেছে একটাই
+        // বহু-সারির upsert। আচরণ অপরিবর্তিত: খারাপ সারি স্কিপ; একই product_id
+        // একাধিকবার এলে শেষটা জেতে (Map দিয়ে dedupe — নইলে ON CONFLICT একই
+        // statement-এ একই সারি দুইবার ছুঁতে গিয়ে error দেয়)।
+        const byProduct = new Map();
+        for (const it of items) {
+            const price = parseFloat(it.price);
+            if (!it.product_id || isNaN(price) || price < 0) continue;
+            byProduct.set(String(it.product_id), price);
+        }
+        if (byProduct.size > 0) {
+            await withTransaction(async (client) => {
                 await client.query(
                     `INSERT INTO price_list_items (price_list_id, product_id, price)
-                     VALUES ($1, $2, $3)
+                     SELECT $1, t.product_id, t.price
+                     FROM unnest($2::uuid[], $3::numeric[]) AS t(product_id, price)
                      ON CONFLICT (price_list_id, product_id)
                      DO UPDATE SET price = EXCLUDED.price, updated_at = NOW()`,
-                    [req.params.id, it.product_id, price]
+                    [req.params.id, [...byProduct.keys()], [...byProduct.values()]]
                 );
-            }
-        });
+            });
+        }
 
         return res.status(200).json({ success: true, message: 'দাম আপডেট হয়েছে।' });
     } catch (error) {
@@ -241,8 +250,21 @@ const setPriceListItems = async (req, res) => {
 // REMOVE ONE PRODUCT FROM PRICE LIST
 // DELETE /api/price-lists/:id/items/:productId
 // ============================================================
+// ============================================================
+// 🔒 মালিকানা যাচাই — মূল্য তালিকা এই tenant-এর কিনা।
+// আগে remove*/addPriceListAreas এই যাচাই করত না: এক tenant-এর admin অন্য tenant-এর
+// তালিকার UUID জানলে তার আইটেম/এলাকা/কাস্টমার বদলাতে পারত।
+// ============================================================
+const ownsPriceList = async (priceListId, tenantId) => {
+    const r = await query(`SELECT 1 FROM price_lists WHERE id = $1 AND tenant_id = $2`, [priceListId, tenantId]);
+    return r.rows.length > 0;
+};
+const notFoundPriceList = (res) =>
+    res.status(404).json({ success: false, message: 'মূল্য তালিকা পাওয়া যায়নি।' });
+
 const removePriceListItem = async (req, res) => {
     try {
+        if (!(await ownsPriceList(req.params.id, req.tenantId))) return notFoundPriceList(res);
         await query(
             `DELETE FROM price_list_items WHERE price_list_id = $1 AND product_id = $2`,
             [req.params.id, req.params.productId]
@@ -264,15 +286,16 @@ const addPriceListAreas = async (req, res) => {
         if (!Array.isArray(route_ids) || route_ids.length === 0) {
             return res.status(400).json({ success: false, message: 'কমপক্ষে একটি রুট নির্বাচন করুন।' });
         }
-        await withTransaction(async (client) => {
-            for (const routeId of route_ids) {
-                await client.query(
-                    `INSERT INTO price_list_areas (price_list_id, route_id)
-                     VALUES ($1, $2) ON CONFLICT (price_list_id, route_id) DO NOTHING`,
-                    [req.params.id, routeId]
-                );
-            }
-        });
+        if (!(await ownsPriceList(req.params.id, req.tenantId))) return notFoundPriceList(res);
+        // ✅ N+1 fix (P2-4): একটাই INSERT … SELECT unnest।
+        // 🔒 শুধু এই tenant-এর রুট যোগ হয় — অন্য tenant-এর route_id নিঃশব্দে বাদ যায়।
+        await query(
+            `INSERT INTO price_list_areas (price_list_id, route_id)
+             SELECT $1, r.id FROM routes r
+             WHERE r.id = ANY($2::uuid[]) AND r.tenant_id = $3
+             ON CONFLICT (price_list_id, route_id) DO NOTHING`,
+            [req.params.id, route_ids, req.tenantId]
+        );
         return res.status(200).json({ success: true, message: 'এলাকা যোগ হয়েছে।' });
     } catch (error) {
         logger.error('❌ Add Price List Areas Error:', error.message);
@@ -282,6 +305,7 @@ const addPriceListAreas = async (req, res) => {
 
 const removePriceListArea = async (req, res) => {
     try {
+        if (!(await ownsPriceList(req.params.id, req.tenantId))) return notFoundPriceList(res);
         await query(`DELETE FROM price_list_areas WHERE price_list_id = $1 AND route_id = $2`, [req.params.id, req.params.routeId]);
         return res.status(200).json({ success: true, message: 'এলাকা সরানো হয়েছে।' });
     } catch (error) {
@@ -309,21 +333,23 @@ const addPriceListCustomers = async (req, res) => {
         }
         const { channel } = plResult.rows[0];
 
+        // ✅ N+1 fix (P2-4): ২N কুয়েরির বদলে ২টা। transaction থাকছে — DELETE সফল হয়ে INSERT
+        // ব্যর্থ হলে কাস্টমারের পুরনো assignment হারিয়ে যেত, তাই দুটো একসাথে commit/rollback।
         await withTransaction(async (client) => {
-            for (const customerId of customer_ids) {
-                await client.query(
-                    `DELETE FROM price_list_customers plc
-                     USING price_lists pl
-                     WHERE plc.price_list_id = pl.id
-                       AND plc.customer_id = $1 AND pl.channel = $2 AND pl.tenant_id = $3`,
-                    [customerId, channel, req.tenantId]
-                );
-                await client.query(
-                    `INSERT INTO price_list_customers (price_list_id, customer_id)
-                     VALUES ($1, $2) ON CONFLICT (customer_id, price_list_id) DO NOTHING`,
-                    [req.params.id, customerId]
-                );
-            }
+            await client.query(
+                `DELETE FROM price_list_customers plc
+                 USING price_lists pl
+                 WHERE plc.price_list_id = pl.id
+                   AND plc.customer_id = ANY($1::uuid[]) AND pl.channel = $2 AND pl.tenant_id = $3`,
+                [customer_ids, channel, req.tenantId]
+            );
+            await client.query(
+                `INSERT INTO price_list_customers (price_list_id, customer_id)
+                 SELECT $1, c.id FROM customers c
+                 WHERE c.id = ANY($2::uuid[]) AND c.tenant_id = $3
+                 ON CONFLICT (customer_id, price_list_id) DO NOTHING`,
+                [req.params.id, customer_ids, req.tenantId]
+            );
         });
         return res.status(200).json({ success: true, message: 'কাস্টমার যোগ হয়েছে।' });
     } catch (error) {
@@ -334,6 +360,7 @@ const addPriceListCustomers = async (req, res) => {
 
 const removePriceListCustomer = async (req, res) => {
     try {
+        if (!(await ownsPriceList(req.params.id, req.tenantId))) return notFoundPriceList(res);
         await query(`DELETE FROM price_list_customers WHERE price_list_id = $1 AND customer_id = $2`, [req.params.id, req.params.customerId]);
         return res.status(200).json({ success: true, message: 'কাস্টমার সরানো হয়েছে।' });
     } catch (error) {

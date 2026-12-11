@@ -8,6 +8,7 @@
 //   - Live SR Status panel (আজকে কে কোন route-এ)
 
 import { useState, useEffect, useCallback, useRef } from 'react'
+import usePolling from '../../hooks/usePolling'
 import api from '../../api/axios'
 import toast from 'react-hot-toast'
 import {
@@ -231,11 +232,8 @@ function LiveStatusPanel({ onClose }) {
     }
   }, [])
 
-  useEffect(() => {
-    load()
-    const interval = setInterval(load, 60_000) // প্রতি ১ মিনিটে refresh
-    return () => clearInterval(interval)
-  }, [load])
+  // ✅ P1-3: প্রতি ১ মিনিটে refresh — hidden ট্যাবে থামে, jitter+backoff সহ
+  usePolling(load, 60_000)
 
   // Route-এ group করো
   const grouped = data.reduce((acc, row) => {

@@ -2,7 +2,7 @@ const logger = require('../config/logger');
 const { query } = require('../config/db');
 const { adjustDefaultWarehouseStock } = require('../services/warehouseStock.utils'); // ← per-warehouse স্টক ধাপ ৪
 const { uploadToCloudinary } = require('../services/employee.service'); // ✅ FIX: base64 ছবি Cloudinary-তে সরানোর জন্য
-const { withCache, cacheDel } = require('../config/cache'); // ← Phase 1: product listing cache
+const { withVersionedCache, bumpVersion } = require('../config/cache'); // ← Phase 1: product listing cache
 
 // ============================================================
 // ✅ FIX (২৬ আগস্ট ২০২৬): image_url raw base64 (data:image/...;base64,...)
@@ -77,9 +77,13 @@ const getProducts = async (req, res) => {
             params.push(warehouse_id);
         }
 
-        const runQuery = () => query(
-            `SELECT p.id, p.name, p.sku, p.price, p.stock, p.reserved_stock, p.return_stock, p.defective_stock,
-                    (p.stock - COALESCE((
+        // ✅ P2-3: available_stock আগে প্রতিটি পণ্যের জন্য *সব অর্ডারের* items JSON স্ক্যান করে
+        // হিসাব হতো (O(পণ্য × অর্ডার), প্রতি request-এ)। reserved_stock কলাম ইতিমধ্যে
+        // order.controller-এ লেনদেনের ভেতরে আপডেট হয় + reservedStock.job একই status-তালিকা
+        // ('pending','approved','processing') দিয়ে পুনর্মিলন করে — তাই সেটাই ব্যবহার করা হচ্ছে।
+        // নিষ্ক্রিয় পণ্যের reserved_stock job আপডেট করে না, তাই শুধু তাদের জন্য live হিসাব (CASE lazy)।
+        // জরুরি রোলব্যাক: PRODUCT_LIST_LIVE_AVAILABLE=true দিলে সবার জন্য আগের live হিসাব।
+        const LIVE_AVAILABLE_SQL = `(p.stock - COALESCE((
                         SELECT SUM((item->>'quantity')::int)
                         FROM orders o,
                              jsonb_array_elements(
@@ -90,7 +94,22 @@ const getProducts = async (req, res) => {
                              ) AS item
                         WHERE (item->>'product_id')::uuid = p.id
                           AND o.status IN ('pending', 'approved', 'processing')
-                    ), 0)) AS available_stock,
+                    ), 0))`;
+        const availableExpr = process.env.PRODUCT_LIST_LIVE_AVAILABLE === 'true'
+            ? LIVE_AVAILABLE_SQL
+            : `(CASE WHEN p.is_active THEN p.stock - COALESCE(p.reserved_stock, 0) ELSE ${LIVE_AVAILABLE_SQL} END)`;
+
+        // ✅ P2-1: ঐচ্ছিক পেজিনেশন — `limit` (১–২০০) না দিলে আগের মতো সব পণ্য, ফ্রন্টএন্ড অপরিবর্তিত।
+        const limitRaw = parseInt(req.query.limit, 10);
+        const limit = Number.isInteger(limitRaw) && limitRaw >= 1 ? Math.min(limitRaw, 200) : null;
+        const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+        const offset = limit ? (page - 1) * limit : 0;
+
+        const isCacheable = !search && !warehouse_id && !category_id && is_active === true;
+
+        const runQuery = () => query(
+            `SELECT p.id, p.name, p.sku, p.price, p.stock, p.reserved_stock, p.return_stock, p.defective_stock,
+                    ${availableExpr} AS available_stock,
                     p.unit, p.is_active, p.updated_at,
                     p.image_url, p.description,
                     p.discount, p.discount_type, p.vat, p.tax,
@@ -102,7 +121,8 @@ const getProducts = async (req, res) => {
              LEFT JOIN product_categories c ON c.id = p.category_id
              ${warehouseJoin}
              WHERE ${conditions.join(' AND ')}
-             ORDER BY p.name ASC`,
+             ORDER BY p.name ASC, p.id ASC
+             ${(!isCacheable && limit) ? `LIMIT ${limit + 1} OFFSET ${offset}` : ''}`,
             params
         );
 
@@ -111,12 +131,12 @@ const getProducts = async (req, res) => {
         // ⚠️ available_stock live-computed (pending/approved/processing অর্ডার থেকে) —
         // ছোট TTL দিয়ে staleness bound করা, কিন্তু actual order-commit path
         // সবসময় live DB পড়বে, এই cache সেটার জন্য না, শুধু browsing-এর জন্য।
-        const isCacheable = !search && !warehouse_id && !category_id && is_active === true;
-        const cacheKey = `products:list:${req.tenantId}`;
+        // ✅ P1-5: version-based key — লিখলে bumpVersion() পুরনো সব key অকেজো করে দেয়
+        const cacheScope = `products:${req.tenantId}`;
 
         let rows;
         if (isCacheable) {
-            const { data } = await withCache(cacheKey, 30, async () => (await runQuery()).rows);
+            const { data } = await withVersionedCache(cacheScope, 'list', 30, async () => (await runQuery()).rows);
             rows = data;
         } else {
             rows = (await runQuery()).rows;
@@ -125,12 +145,24 @@ const getProducts = async (req, res) => {
         // cost_price শুধু admin/manager দেখতে পারবে — worker/অন্য রোলের রেসপন্স থেকে বাদ
         // (cache-এ cost_price সহই থাকে, filter সবসময় request-time-এ হয় — role-blind
         // cache, role-aware response, এভাবে cached ডেটা ভুল role-এ leak হয় না)
+        // পেজিনেশন: cached পথে পুরো তালিকা থেকে slice; non-cached পথে SQL LIMIT limit+1 (has_more বোঝার জন্য)
+        let pagination;
+        if (limit) {
+            const windowRows = isCacheable ? rows.slice(offset, offset + limit + 1) : rows;
+            pagination = { page, limit, has_more: windowRows.length > limit };
+            rows = windowRows.slice(0, limit);
+        }
+
         const canSeeCost = ['admin', 'manager'].includes(req.user?.role);
         const responseRows = canSeeCost
             ? rows
             : rows.map(({ cost_price, ...rest }) => rest);
 
-        return res.status(200).json({ success: true, data: responseRows });
+        return res.status(200).json(
+            pagination
+                ? { success: true, data: responseRows, pagination }
+                : { success: true, data: responseRows }
+        );
 
     } catch (error) {
         logger.error('❌ Get Products Error:', error.message);
@@ -247,7 +279,7 @@ const createProduct = async (req, res) => {
             });
         }
 
-        await cacheDel(`products:list:${req.tenantId}`); // ← Phase 1: নতুন পণ্য এলে cached listing পুরনো হয়ে যায়
+        await bumpVersion(`products:${req.tenantId}`); // ← Phase 1: নতুন পণ্য এলে cached listing পুরনো হয়ে যায়
 
         return res.status(201).json({
             success: true,
@@ -332,7 +364,7 @@ const updateProduct = async (req, res) => {
             return res.status(404).json({ success: false, message: 'পণ্য পাওয়া যায়নি।' });
         }
 
-        await cacheDel(`products:list:${req.tenantId}`); // ← Phase 1: category/price/is_active বদলালে cached listing পুরনো হয়ে যায়
+        await bumpVersion(`products:${req.tenantId}`); // ← Phase 1: category/price/is_active বদলালে cached listing পুরনো হয়ে যায়
 
         return res.status(200).json({
             success: true,
@@ -382,6 +414,7 @@ const adjustStock = async (req, res) => {
             'UPDATE products SET stock = $1, updated_at = NOW() WHERE id = $2 AND tenant_id = $3',
             [newStock, productId, req.tenantId]
         );
+        await bumpVersion(`products:${req.tenantId}`); // ← স্টক বদলালে listing দ্রুত সতেজ হোক
         // ✅ per-warehouse স্টক ধাপ ৪: ম্যানুয়াল অ্যাডজাস্টমেন্টে গুদাম বাছার UI এখনো
         // নেই, তাই ডিফল্ট গুদামে সিঙ্ক করা হচ্ছে (quantity ঋণাত্মক হলে ডেবিট হবে)
         await adjustDefaultWarehouseStock(query, {

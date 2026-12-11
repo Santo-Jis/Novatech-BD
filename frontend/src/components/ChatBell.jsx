@@ -7,35 +7,17 @@
 // App.jsx-এ /admin, /manager, /worker — প্রতিটার নিচেই আলাদা "chat" রুট নেস্টেড,
 // তাই basePath prop নেয় (AdminLayout→"/admin", ManagerLayout→"/manager", WorkerLayout→"/worker")।
 
-import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import api from '../api/axios'
+import useBadges from '../hooks/useBadges'
 import { FiMessageCircle } from 'react-icons/fi'
 
-const POLL_INTERVAL_MS = 60000
+// ✅ PERF (P1-1/P1-2): আগে প্রতি ৬০ সেকেন্ডে ২টা পুরো /chat/threads list টানা হতো,
+// শুধু unread গোনার জন্য। এখন শেয়ার্ড useBadges() — একটাই হালকা /api/badges
+// request, NotificationBell-এর সাথে ভাগ করা, ট্যাব hidden থাকলে বন্ধ।
 
 export default function ChatBell({ basePath = '/admin' }) {
-  const [unread, setUnread] = useState(0)
+  const { chatUnread: unread } = useBadges()
   const navigate = useNavigate()
-
-  const fetchUnread = useCallback(async () => {
-    try {
-      const [p, s] = await Promise.all([
-        api.get('/chat/threads', { params: { type: 'personal' } }),
-        api.get('/chat/threads', { params: { type: 'support' } }),
-      ])
-      const count = [...(p.data.data || []), ...(s.data.data || [])].filter(t => t.unread).length
-      setUnread(count)
-    } catch {
-      // silent — পরের poll-এ ঠিক হয়ে যাবে
-    }
-  }, [])
-
-  useEffect(() => {
-    fetchUnread()
-    const t = setInterval(fetchUnread, POLL_INTERVAL_MS)
-    return () => clearInterval(t)
-  }, [fetchUnread])
 
   return (
     <button

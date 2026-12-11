@@ -480,6 +480,7 @@ const cancelSchedule = async (req, res) => {
 };
 
 module.exports = {
+    buildStaffVisibilityClause, // ← /api/badges-এর সাথে একই visibility নিয়ম শেয়ার
     resolveStaffRecipientIds,
     resolveCustomerRecipientIds,
     createNotification,

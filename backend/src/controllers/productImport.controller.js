@@ -1,4 +1,5 @@
 const logger = require('../config/logger');
+const { bumpVersion } = require('../config/cache'); // ← P1-5: import-এর পর product listing cache অকেজো
 const { query, withTransaction } = require('../config/db');
 const { adjustDefaultWarehouseStock } = require('../services/warehouseStock.utils'); // ← per-warehouse স্টক ধাপ ৪
 const { parseCSV, rowsToObjects, buildCSV } = require('../services/csv.utils');
@@ -295,6 +296,8 @@ const commitImport = async (req, res) => {
                 failed.push({ row: r.row, sku: r.sku, message });
             }
         }
+
+        await bumpVersion(`products:${req.tenantId}`);
 
         return res.status(200).json({
             success: true,

@@ -10,6 +10,7 @@
 // the way" (order detail / dashboard) — it's self-contained.
 
 import { useState, useEffect, useRef, useCallback } from 'react'
+import usePolling from '../../../hooks/usePolling'
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet'
 import L from 'leaflet'
 import { portalFetch } from '../utils/api'
@@ -33,7 +34,6 @@ const POLL_MS = 15000
 
 export default function DeliveryTracking({ deliveryId }) {
   const [state, setState] = useState({ loading: true, error: null, data: null })
-  const timerRef = useRef(null)
 
   const fetchTracking = useCallback(async () => {
     try {
@@ -46,11 +46,8 @@ export default function DeliveryTracking({ deliveryId }) {
     }
   }, [deliveryId])
 
-  useEffect(() => {
-    fetchTracking()
-    timerRef.current = setInterval(fetchTracking, POLL_MS)
-    return () => clearInterval(timerRef.current)
-  }, [fetchTracking])
+  // ✅ P1-3: hidden ট্যাবে থামে, visible হলে সাথে সাথে refresh; mount-এ একবার immediate
+  usePolling(fetchTracking, POLL_MS)
 
   if (state.loading) {
     return <div className="p-4 text-center text-gray-500">লোকেশন লোড হচ্ছে...</div>

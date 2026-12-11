@@ -12,6 +12,7 @@
 //   PUT  /api/customers/visit-order → sequence save (ছিলই)
 
 import { useState, useEffect, useCallback, useRef } from 'react'
+import usePolling from '../../hooks/usePolling'
 import api from '../../api/axios'
 import toast from 'react-hot-toast'
 import {
@@ -210,11 +211,8 @@ function LiveStatusPanel({ onClose }) {
     }
   }, [])
 
-  useEffect(() => {
-    load()
-    const t = setInterval(load, 60_000)
-    return () => clearInterval(t)
-  }, [load])
+  // ✅ P1-3: hidden ট্যাবে polling বন্ধ
+  usePolling(load, 60_000)
 
   const grouped = data.reduce((acc, row) => {
     if (!acc[row.route_id]) acc[row.route_id] = { route_name: row.route_name, workers: [] }

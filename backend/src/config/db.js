@@ -129,6 +129,20 @@ async function testConnection(attempt = 1) {
 
 async function runMigrations() {
     try {
+        // ✅ PERF FIX: আগে প্রতিটি boot/deploy-এ সরাসরি ALTER TABLE চলত।
+        // ALTER TABLE ACCESS EXCLUSIVE lock নেয় — pg_stat_statements-এ এটা ৫৩৫ বার
+        // (গড় ~৬৭৫ms, সর্বোচ্চ ~৪৬ সেকেন্ড) পাওয়া গেছে, যে সময় users টেবিলের
+        // অন্য সব query আটকে থাকে। এখন আগে lock-ছাড়া read-only চেক; কলাম না
+        // থাকলে তবেই ALTER (নতুন environment-এর জন্য আগের আচরণ বজায় থাকে)।
+        const { rows } = await pool.query(`
+            SELECT column_name FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'users'
+              AND column_name IN ('fcm_token', 'fcm_token_updated_at')
+        `);
+        if (rows.length >= 2) {
+            logger.info('✅ FCM কলাম আগে থেকেই আছে — migration বাদ');
+            return;
+        }
         await pool.query(`
             ALTER TABLE users
                 ADD COLUMN IF NOT EXISTS fcm_token TEXT,

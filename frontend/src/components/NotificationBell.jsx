@@ -6,6 +6,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react'
 import api from '../api/axios'
+import useBadges from '../hooks/useBadges'
 import { FiBell, FiX } from 'react-icons/fi'
 
 const CATEGORY_ICON = {
@@ -17,12 +18,11 @@ const CATEGORY_ICON = {
   route_delivery: '🚚',
 }
 
-const POLL_INTERVAL_MS = 60000 // ১ মিনিট পরপর unread count রিফ্রেশ
-
 export default function NotificationBell() {
   const [open,    setOpen]    = useState(false)
   const [items,   setItems]   = useState([])
-  const [unread,  setUnread]  = useState(0)
+  // ✅ PERF: unread সংখ্যা এখন শেয়ার্ড /api/badges poll থেকে আসে; পুরো list শুধু dropdown খুললে টানা হয়
+  const { notificationUnread: unread, setNotificationUnread: setUnread } = useBadges()
   const [loading, setLoading] = useState(false)
   const boxRef = useRef(null)
 
@@ -34,13 +34,7 @@ export default function NotificationBell() {
     } catch {
       // bell বন্ধ অবস্থায় silent fail — বিরক্তিকর toast দরকার নেই
     }
-  }, [])
-
-  useEffect(() => {
-    fetchList()
-    const t = setInterval(fetchList, POLL_INTERVAL_MS)
-    return () => clearInterval(t)
-  }, [fetchList])
+  }, [setUnread])
 
   // dropdown খোলার সময় fresh ডেটা
   const handleToggle = () => {

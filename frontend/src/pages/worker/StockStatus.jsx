@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import usePolling from '../../hooks/usePolling'
 import { useNavigate } from 'react-router-dom'
 import api from '../../api/axios'
 import { FiRefreshCw, FiList } from 'react-icons/fi'
@@ -113,10 +114,8 @@ export default function StockStatus() {
   }, [])
 
   useEffect(() => { fetchStatus() }, [fetchStatus])
-  useEffect(() => {
-    const t = setInterval(() => fetchStatus(true), 2 * 60 * 1000)
-    return () => clearInterval(t)
-  }, [fetchStatus])
+  // ✅ P1-3: ২ মিনিটের background refresh — hidden ট্যাবে থামে (প্রথম load উপরের effect-এ)
+  usePolling(() => fetchStatus(true), 2 * 60 * 1000, { immediate: false })
 
   if (loading) {
     return (
