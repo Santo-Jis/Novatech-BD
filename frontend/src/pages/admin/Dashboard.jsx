@@ -95,10 +95,12 @@ const RANGE_OPTIONS = [
 ]
 
 // prev===null মানে তুলনার ঐতিহাসিক ডেটা নেই — trend লুকানো থাকবে, আন্দাজি সংখ্যা নয়
+// ⚠️ ভাগ |prev| দিয়ে: আগে prev নেগেটিভ হলে (যেমন গত মাসে লোকসান −২,৬৫০ → এ মাসে লাভ
+// +৪,২৮৭) চিহ্ন উল্টে "↓ ২৬২%" দেখাত, অথচ আসলে উন্নতি হয়েছে।
 function pctChange(cur, prev) {
   if (prev === null || prev === undefined) return null
-  if (prev === 0) return cur > 0 ? 100 : null
-  return Math.round(((cur - prev) / prev) * 100)
+  if (prev === 0) return cur > 0 ? 100 : cur < 0 ? -100 : null
+  return Math.round(((cur - prev) / Math.abs(prev)) * 100)
 }
 
 const num = (v) => parseFloat(v || 0) || 0

@@ -25,9 +25,9 @@ const custInsights = require('../services/customerInsights.service');
 
 const getPLStatement = async (req, res) => {
     try {
-        const today        = new Date().toISOString().split('T')[0];
-        const firstOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1)
-            .toISOString().split('T')[0];
+        // ঢাকার তারিখ — toISOString() UTC দেয়, রাত ১২টা–ভোর ৬টায় তারিখ/মাস এক দিন পিছিয়ে যেত
+        const today        = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
+        const firstOfMonth = today.slice(0, 8) + '01';
         const from = req.query.from || firstOfMonth;
         const to   = req.query.to   || today;
 
@@ -145,6 +145,45 @@ const getPLStatement = async (req, res) => {
                     WHERE e.tenant_id = $3 ${teamCond}
                       AND ( (NOT m.periodic AND e.date BETWEEN $1 AND $2)
                          OR (m.periodic AND m.m_start <= $2::date AND m.m_end >= $1::date) )
+
+                    UNION ALL
+
+                    -- ── নির্দিষ্ট মাসিক খরচ যা এই মাসে এখনো পোস্ট হয়নি ──
+                    -- টেমপ্লেটের খরচ মাসের day_of_month তারিখে (যেমন ২৮) পোস্ট হয়। আগে
+                    -- সেদিনের আগ পর্যন্ত ভাড়া/কিস্তি একদমই ধরা হতো না → মাসের বেশিরভাগ
+                    -- সময় মুনাফা বেশি দেখাত, তারপর হঠাৎ কমে যেত। এখন যে মাসে টেমপ্লেটের
+                    -- row এখনো নেই, সে মাসে টেমপ্লেটের টাকাই একই নিয়মে দিন হিসেবে ভাগ
+                    -- হয়ে ধরা হয়। আসল row পোস্ট হলে এই অংশ নিজে থেকে বাদ যায় — দুবার ধরা হয় না।
+                    SELECT r.expense_type || ' (এখনো পোস্ট হয়নি)' AS expense_type,
+                           r.amount * mm.wd_overlap / NULLIF(mm.wd_month, 0) AS part
+                    FROM recurring_expenses r
+                    JOIN users u ON u.id = r.created_by
+                    CROSS JOIN LATERAL (
+                        SELECT COALESCE((SELECT NULLIF(ss.value, '')::int FROM system_settings ss
+                                          WHERE ss.key = 'weekly_off_day' AND ss.tenant_id = $3
+                                          ORDER BY ss.updated_at DESC LIMIT 1), 5) AS off_dow
+                    ) o
+                    CROSS JOIN LATERAL generate_series(date_trunc('month', $1::date),
+                                                       date_trunc('month', $2::date), interval '1 month') g(ms)
+                    CROSS JOIN LATERAL (
+                        SELECT g.ms::date AS m_start,
+                               (g.ms + interval '1 month')::date - 1 AS m_end
+                    ) m0
+                    CROSS JOIN LATERAL (
+                        SELECT make_date(EXTRACT(YEAR FROM m0.m_start)::int, EXTRACT(MONTH FROM m0.m_start)::int,
+                                         LEAST(r.day_of_month, EXTRACT(DAY FROM m0.m_end)::int)) AS due,
+                               (SELECT COUNT(*) FROM generate_series(m0.m_start, m0.m_end, interval '1 day') d
+                                 WHERE EXTRACT(DOW FROM d) <> o.off_dow) AS wd_month,
+                               (SELECT COUNT(*) FROM generate_series(GREATEST($1::date, m0.m_start),
+                                                                     LEAST($2::date, m0.m_end), interval '1 day') d
+                                 WHERE EXTRACT(DOW FROM d) <> o.off_dow) AS wd_overlap
+                    ) mm
+                    WHERE r.tenant_id = $3 AND r.is_active ${teamCond}
+                      AND mm.due >= r.start_date
+                      AND (r.end_date IS NULL OR mm.due <= r.end_date)
+                      AND NOT EXISTS (SELECT 1 FROM expenses ex
+                                       WHERE ex.recurring_expense_id = r.id
+                                         AND date_trunc('month', ex.date) = m0.m_start)
                  ) x
                  GROUP BY x.expense_type
                  ORDER BY amount DESC`,

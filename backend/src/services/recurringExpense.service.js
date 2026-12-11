@@ -55,12 +55,21 @@ const generateRecurringExpenses = async ({ tenantId = null } = {}) => {
         if (!t.created_by) continue; // expenses.user_id দরকার (P&L-এ users-এর সাথে JOIN)
         for (const date of dueDates(t, today)) {
             // প্রতিটা মাসের খরচ + লেজার এন্ট্রি একসাথে; আগে থাকলে (rowCount 0) লেজারেও কিছু হয় না
+            // ⚠️ মাসে একবারই: টেমপ্লেটের day_of_month/start_date এডিট করলে নতুন তারিখ
+            // (recurring_expense_id, date) unique index-এ আটকায় না — আগে একই মাসের খরচ
+            // দুবার ঢুকে যেত (যেমন ১ নভেম্বর + ২৮ নভেম্বর)। তাই ওই টেমপ্লেটের ওই মাসে
+            // আগে থেকে কোনো row থাকলে নতুন row বানানো হয় না।
             const r = await withTransaction(async (client) => {
                 const ins = await client.query(
                     `INSERT INTO expenses
                         (user_id, expense_type, amount, date, note, created_by, tenant_id, source,
                          category_id, payment_method, paid_to, recurring_expense_id)
-                     VALUES ($1,$2,$3,$4,$5,$1,$6,'recurring',$7,$8,$9,$10)
+                     SELECT $1::uuid, $2::varchar, $3::numeric, $4::date, $5::text, $1::uuid,
+                            $6::uuid, 'recurring', $7::uuid, $8::varchar, $9::varchar, $10::uuid
+                     WHERE NOT EXISTS (
+                         SELECT 1 FROM expenses ex
+                          WHERE ex.recurring_expense_id = $10::uuid
+                            AND date_trunc('month', ex.date) = date_trunc('month', $4::date))
                      ON CONFLICT (recurring_expense_id, date) WHERE recurring_expense_id IS NOT NULL
                      DO NOTHING
                      RETURNING id`,
