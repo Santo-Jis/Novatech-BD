@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react'
 import { FiFilter, FiChevronDown, FiChevronUp, FiCheck, FiX } from 'react-icons/fi'
 import api from '../../api/axios'
 import { toast } from 'react-hot-toast'
+import ReturnSplitPicker, { splitToPref } from '../../components/ReturnSplitPicker'   // Phase 3b
 
 const STATUS_COLOR = {
   pending:   'bg-yellow-100 text-yellow-700 border-yellow-200',
@@ -22,12 +23,16 @@ function ReviewModal({ rr, onClose, onDone }) {
   const [status,      setStatus]      = useState('')
   const [reviewNote,  setReviewNote]  = useState('')
   const [submitting,  setSubmitting]  = useState(false)
+  const [splitPref,   setSplitPref]   = useState(() => splitToPref(rr.proposed_split))
 
   const handleReview = async () => {
     if (!status) { toast.error('সিদ্ধান্ত বেছে নিন।'); return }
     setSubmitting(true)
     try {
-      await api.patch(`/return/${rr.id}/review`, { status, review_note: reviewNote })
+      await api.patch(`/return/${rr.id}/review`, {
+        status, review_note: reviewNote,
+        settle_preference: status === 'approved' && rr.type === 'return' && splitPref.mode !== 'none' ? splitPref : undefined
+      })
       toast.success(status === 'approved' ? 'অনুমোদিত হয়েছে!' : 'বাতিল করা হয়েছে!')
       onDone()
     } catch (e) {
@@ -61,6 +66,10 @@ function ReviewModal({ rr, onClose, onDone }) {
             <FiX /> বাতিল
           </button>
         </div>
+
+        {rr.type === 'return' && status === 'approved' && (
+          <ReturnSplitPicker total={parseFloat(rr.total_value)} value={splitPref} onChange={setSplitPref} by="manager" />
+        )}
 
         <textarea value={reviewNote} onChange={e => setReviewNote(e.target.value)}
           rows={3} placeholder="নোট লিখুন (ঐচ্ছিক)..."

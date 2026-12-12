@@ -15,7 +15,8 @@ const submitReturn = async (req, res) => {
             type = 'return',
             items = [],
             reason, note,
-            photos = []
+            photos = [],
+            settle_preference = null   // Phase 3b: টাকার ভাগের প্রস্তাব
         } = req.body;
 
         if (!customer_id || !reason || items.length === 0) {
@@ -117,9 +118,15 @@ const submitReturn = async (req, res) => {
             });
         }
 
+        // ✅ Phase 3b: টাকা কীভাবে মেটানো হবে — SR-এর প্রস্তাব (ঐচ্ছিক)
+        let proposedSplit = null;
+        if (settle_preference && type === 'return') {
+            try { proposedSplit = require('../services/salesReturn.service').resolveSplit(totalValue, settle_preference, 'sr'); }
+            catch (e) { return res.status(400).json({ success: false, message: e.message }); }
+        }
         const result = await query(
             `INSERT INTO return_requests (sr_id, customer_id, sale_id, type, items,
-                 reason, note, photos, total_value, tenant_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                 reason, note, photos, total_value, tenant_id, proposed_split) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
              RETURNING *`,
             [
                 srId, customer_id, sale_id || null, type,
@@ -127,7 +134,8 @@ const submitReturn = async (req, res) => {
                 reason, note || null,
                 JSON.stringify(photos),
                 totalValue,
-                req.tenantId  // $10 tenant_id
+                req.tenantId,  // $10 tenant_id
+                proposedSplit ? JSON.stringify(proposedSplit) : null  // $11 proposed_split
             ]
         );
 
@@ -256,7 +264,7 @@ const getTeamReturns = async (req, res) => {
 const reviewReturn = async (req, res) => {
     try {
         const { id }          = req.params;
-        const { status, review_note } = req.body;
+        const { status, review_note, settle_preference } = req.body;
         const reviewerId      = req.user.id;
         const reviewerRole    = req.user.role;
 
@@ -280,6 +288,15 @@ const reviewReturn = async (req, res) => {
 
         const rr = existing.rows[0];
 
+        // ✅ Phase 3b: ম্যানেজার অনুমোদনের সময় টাকার ভাগ বদলাতে পারবেন
+        let splitJson = null;
+        if (settle_preference && status === 'approved' && rr.type === 'return') {
+            try {
+                const sp = require('../services/salesReturn.service').resolveSplit(rr.total_value, settle_preference, 'manager');
+                splitJson = sp ? JSON.stringify(sp) : null;
+            } catch (e) { return res.status(400).json({ success: false, message: e.message }); }
+        }
+
         if (!['admin', 'accountant'].includes(reviewerRole) && rr.manager_id !== reviewerId) {
             return res.status(403).json({ success: false, message: 'এই রিকোয়েস্ট review করার অনুমতি নেই।' });
         }
@@ -295,11 +312,12 @@ const reviewReturn = async (req, res) => {
                 status      = $1,
                 reviewed_by = $2,
                 review_note = $3,
-                reviewed_at = NOW()
+                reviewed_at = NOW(),
+                proposed_split = COALESCE($6::jsonb, proposed_split)
              WHERE id = $4
              AND tenant_id = $5
              RETURNING *`,
-            [status, reviewerId, review_note || null, id, req.tenantId]
+            [status, reviewerId, review_note || null, id, req.tenantId, splitJson]
         );
 
         return res.json({

@@ -25,7 +25,7 @@ const nonNeg = (v, label) => {
 const listReturns = async (client, tenantId, { settled = false, limit = 100 } = {}) => {
     const r = await client.query(
         `SELECT rr.id, rr.type, rr.status, rr.total_value, rr.items, rr.reason, rr.note, rr.completed_at,
-                rr.settled_at, rr.settle_due, rr.settle_cash, rr.settle_credit, rr.settle_method, rr.settle_good_cost,
+                rr.proposed_split, rr.settled_at, rr.settle_due, rr.settle_cash, rr.settle_credit, rr.settle_method, rr.settle_good_cost,
                 rr.customer_id, c.shop_name, c.current_credit, c.credit_balance,
                 COALESCE(u.name_bn, u.name_en) AS sr_name
            FROM return_requests rr
@@ -123,4 +123,35 @@ const settleReturn = async (client, tenantId, id, input, userId, todayYmd) => {
              customer: { id: cust.id, shop_name: cust.shop_name, current_credit: round2(cust.current_credit - due), credit_balance: round2(Number(cust.credit_balance) + credit) } };
 };
 
-module.exports = { listReturns, settleReturn };
+/**
+ * SR/ম্যানেজারের "প্রস্তাবিত ভাগ" — মূল্য জানা থাকলে তিন ভাগে রূপ দেয় (যোগফল = মূল্য)।
+ * pref: { mode: 'none'|'due'|'cash'|'credit'|'custom', due, cash, method } — custom-এ বাকিটা ক্রেডিট ব্যালেন্সে যায়।
+ * 'none' হলে null (হিসাব বিভাগ নিজে ঠিক করবে)। চূড়ান্ত নিষ্পত্তিতে বাকির সীমা ইত্যাদি আবার যাচাই হয়।
+ */
+const resolveSplit = (total, pref, by = 'sr') => {
+    if (!pref || !pref.mode || pref.mode === 'none') return null;
+    const t = round2(total);
+    let due = 0, cash = 0, credit = 0;
+    switch (pref.mode) {
+        case 'due': due = t; break;
+        case 'cash': cash = t; break;
+        case 'credit': credit = t; break;
+        case 'custom':
+            due = nonNeg(pref.due, 'বাকি কমানো');
+            cash = nonNeg(pref.cash, 'নগদ ফেরত');
+            credit = round2(t - due - cash);
+            if (credit < -0.01) throw fail('বাকি কমানো + নগদ ফেরত মোট মূল্যের বেশি হতে পারে না।', 'SPLIT_TOO_MUCH');
+            credit = Math.max(0, credit);
+            break;
+        default: throw fail('ভাগের ধরন ঠিক নয়।', 'BAD_SPLIT_MODE');
+    }
+    let method = null;
+    if (cash > 0) {
+        method = pref.method || 'cash';
+        const acc = cashLedger.accountOf(method);
+        if (!acc || acc === 'sr_holding') throw fail('নগদ ফেরতের পদ্ধতি ঠিক নয়।', 'BAD_METHOD');
+    }
+    return { due, cash, credit, method, by };
+};
+
+module.exports = { listReturns, settleReturn, resolveSplit };

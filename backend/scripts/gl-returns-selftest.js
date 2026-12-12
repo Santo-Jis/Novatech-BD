@@ -62,6 +62,8 @@ const rejects = async (p, re, name) => {
         const mig = fs.readFileSync(path.join(root, 'migration_sales_return_settlement.sql'), 'utf8');
         await c.query(mig); ok('Phase 3b migration প্রথমবার চলে');
         await c.query(mig); ok('Phase 3b migration দ্বিতীয়বার চলে (idempotent)');
+        const mig2 = fs.readFileSync(path.join(root, 'migration_return_split.sql'), 'utf8');
+        await c.query(mig2); await c.query(mig2); ok('প্রস্তাবিত-ভাগ migration দুইবার চলে (idempotent)');
         await tx(async (cl) => { await accounting.ensureChartOfAccounts(cl, T); await auto.updateSettings(cl, T, { auto_post_enabled: true, go_live_date: '2026-12-01' }, U); });
 
         // ── বাকি + নগদ + ক্রেডিট ব্যালেন্স তিনটাই একসাথে; ৩ ভালো ১ নষ্ট ──
@@ -85,6 +87,24 @@ const rejects = async (p, re, name) => {
         assert.strictEqual(tb, 0); ok('ট্রায়াল ব্যালেন্স শূন্য (Debit = Credit)');
         const rec = await auto.getCashReconciliation(c, T);
         const bk = rec.rows.find(x => x.account === 'bkash'); assert.ok(!bk || bk.difference === 0); ok('bKash: ক্যাশ বুক ও লেজার মেলে');
+
+        // ── প্রস্তাবিত ভাগ: SR দেয়, ম্যানেজার বদলায়, হিসাব বিভাগের পাতায় আগে থেকে বসে ──
+        const R5 = '00000000-0000-0000-0000-0000000000d5';
+        const sr = salesReturn.resolveSplit(400, { mode: 'custom', due: 100, cash: 100, method: 'nagad' }, 'sr');
+        await c.query(`INSERT INTO return_requests (id, tenant_id, customer_id, type, status, total_value, items, completed_at, proposed_split)
+                       VALUES ($1,$2,$3,'return','pending',400,$4,NULL,$5)`,
+            [R5, T, C, JSON.stringify([{ product_id: P, product_name: 'চার্জার', qty: 4, subtotal: 400, subtotal_ex_vat: 380 }]), JSON.stringify(sr)]);
+        const mgr = salesReturn.resolveSplit(400, { mode: 'cash', method: 'bank' }, 'manager');
+        await c.query(`UPDATE return_requests SET status='approved', proposed_split = COALESCE($2::jsonb, proposed_split) WHERE id=$1`, [R5, JSON.stringify(mgr)]);
+        let ps = (await c.query('SELECT proposed_split FROM return_requests WHERE id=$1', [R5])).rows[0].proposed_split;
+        assert.strictEqual(ps.by, 'manager'); assert.strictEqual(ps.cash, 400); ok('ম্যানেজার অনুমোদনে SR-এর প্রস্তাব বদলাতে পারে');
+        await c.query(`UPDATE return_requests SET proposed_split = COALESCE($2::jsonb, proposed_split) WHERE id=$1`, [R5, null]);
+        ps = (await c.query('SELECT proposed_split FROM return_requests WHERE id=$1', [R5])).rows[0].proposed_split;
+        assert.strictEqual(ps.by, 'manager'); ok('ভাগ না পাঠালে আগের প্রস্তাব অপরিবর্তিত থাকে');
+        await c.query(`UPDATE return_requests SET status='completed', completed_at=NOW() WHERE id=$1`, [R5]);
+        const listed = (await tx((cl) => salesReturn.listReturns(cl, T))).find(x => x.id === R5);
+        assert.strictEqual(listed.proposed_split.method, 'bank'); ok('নিষ্পত্তির তালিকায় প্রস্তাবিত ভাগ আসে (আগে থেকে বসানোর জন্য)');
+        await c.query(`DELETE FROM return_requests WHERE id=$1`, [R5]);
 
         // ── নিয়ম ──
         await rejects(tx((x) => salesReturn.settleReturn(x, T, '00000000-0000-0000-0000-0000000000d1', { due: 400 }, U, TODAY)), /আগেই নিষ্পত্তি/, 'একই ফেরত দুইবার নিষ্পত্তি হয় না');

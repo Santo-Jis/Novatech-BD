@@ -33,10 +33,12 @@ export default function ReturnSettlement() {
   useEffect(() => { load() }, [load])
 
   const open = (r) => {
-    const due = Math.min(r.total_value, Math.max(0, r.current_credit))
+    const ps = r.proposed_split   // SR/ম্যানেজারের প্রস্তাব থাকলে সেটাই আগে বসে
+    const due = ps ? num(ps.due) : Math.min(r.total_value, Math.max(0, r.current_credit))
     setSel(r)
     setForm({
-      due: String(due), cash: String(r2(r.total_value - due)), credit: '0', method: 'cash', note: '',
+      due: String(due), cash: String(ps ? num(ps.cash) : r2(r.total_value - due)), credit: String(ps ? num(ps.credit) : 0),
+      method: (ps && ps.method) || 'cash', note: '',
       cond: r.items.map(i => ({ good_qty: String(i.qty), defective_qty: '0' })),
     })
   }

@@ -5,6 +5,7 @@ import { FiArrowLeft, FiPlus, FiTrash2, FiCamera, FiCheck, FiChevronDown } from 
 import api from '../../api/axios'
 import { toast } from 'react-hot-toast'
 import { useAppStore } from '../../store/app.store'  // ✅ FIX #5
+import ReturnSplitPicker from '../../components/ReturnSplitPicker'   // Phase 3b: টাকার ভাগের প্রস্তাব
 
 const REASONS = [
   { value: 'damaged',         label: 'ক্ষতিগ্রস্ত পণ্য' },
@@ -31,6 +32,7 @@ export default function ReturnForm() {
   const [submitting,  setSubmitting]  = useState(false)
   const [loading,     setLoading]     = useState(true)
   const [openDropIdx, setOpenDropIdx] = useState(null)
+  const [splitPref,   setSplitPref]   = useState({ mode: 'none' })
 
   useEffect(() => {
     const load = async () => {
@@ -102,7 +104,8 @@ export default function ReturnForm() {
         sale_id:     saleId || undefined,
         type, reason, note,
         items: validItems,
-        photos
+        photos,
+        settle_preference: type === 'return' && splitPref.mode !== 'none' ? splitPref : undefined
       })
       toast.success(type === 'return' ? 'রিটার্ন রিকোয়েস্ট পাঠানো হয়েছে!' : 'রিপ্লেসমেন্ট রিকোয়েস্ট পাঠানো হয়েছে!')
       navigate('/worker/return-history')
@@ -270,6 +273,10 @@ export default function ReturnForm() {
             </div>
           )}
         </div>
+
+        {type === 'return' && (
+          <ReturnSplitPicker total={totalValue} value={splitPref} onChange={setSplitPref} />
+        )}
 
         {/* ছবি আপলোড */}
         <div>
