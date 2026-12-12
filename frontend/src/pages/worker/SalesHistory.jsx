@@ -34,6 +34,11 @@ const dueSummaryRows = (s) => {
 }
 
 // ─── এই ইনভয়েস থেকে কমিশন (API: sale.commission — আনুমানিক, দিনের রেটে) ───
+// রেট কোথা থেকে এসেছে: প্রডাক্ট-ভিত্তিক / SR-এর নির্দিষ্ট / কোম্পানির স্ল্যাব
+// (আগে 'custom' ছাড়া সবই "স্ল্যাব" লেখা হতো — প্রডাক্ট রেটেও ভুল লেবেল আসত)
+const commissionModeLabel = (mode) =>
+  mode === 'product' ? ' প্রডাক্ট রেট' : mode === 'custom' ? ' নির্দিষ্ট রেট' : ' স্ল্যাব'
+
 const isFullDue = (sale) =>
   sale.payment_method === 'credit' && !(parseFloat(sale.cash_received) > 0)
 
@@ -189,7 +194,7 @@ function SaleDetailModal({ sale, onClose }) {
             'এই বিক্রিতে কমিশন',
             isFullDue(sale)
               ? 'আদায় হলে যোগ হবে'
-              : `${taka(sale.commission)} (${sale.commission_rate}%${sale.commission_mode === 'custom' ? ' নির্দিষ্ট রেট' : ' স্ল্যাব'})`
+              : `${taka(sale.commission)} (${sale.commission_rate}%${commissionModeLabel(sale.commission_mode)})`
           ],
         ].filter(Boolean).map(([label, val], i) => (
           <div key={i} style={{

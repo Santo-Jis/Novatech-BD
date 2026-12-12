@@ -7,6 +7,7 @@ import { useProductFilter } from '../../components/worker/ProductFilterBar'
 import OrderFilterBar from '../../components/worker/OrderFilterBar'
 import { FiPlus, FiMinus, FiSend, FiPackage, FiChevronDown, FiChevronUp } from 'react-icons/fi'
 import toast from 'react-hot-toast'
+import { commissionRateLabel, commissionSourceNote } from '../../utils/commissionDisplay'
 
 // ─── মূল্য বিস্তারিত (দাম, ছাড়, VAT, Tax, চূড়ান্ত) ──────────
 function getPriceBreakdown(p) {
@@ -81,6 +82,17 @@ function ProductCard({ p, qty, inHand, onUpdate, onSetQty }) {
               <span className="text-[11px] bg-red-100 text-red-800 px-1.5 py-0.5 rounded-full">Tax {p.tax}%</span>
             )}
           </div>
+          {/* কমিশন রেট: অর্ডার এখনো বিক্রি নয়, আর রেট বিক্রির মুহূর্তে ঠিক হয় — তাই এখানে শুধু রেট, অঙ্ক নয় */}
+          {commissionRateLabel(p) && (
+            <p
+              title={commissionSourceNote(p) || undefined}
+              className={`text-[11px] font-semibold mt-1 inline-block px-2 py-0.5 rounded-full ${
+                p.commission_source === 'slab' ? 'bg-gray-100 text-gray-500' : 'bg-emerald-50 text-emerald-700'
+              }`}
+            >
+              {commissionRateLabel(p)}
+            </p>
+          )}
           {/* ✅ SR-এর হাতে এখন কতটি আছে — অর্ডারের আগে দেখে নেওয়ার জন্য */}
           {inHand !== null && (
             <p className={`text-sm font-semibold mt-0.5 ${inHand > 0 ? 'text-emerald-700' : 'text-gray-400'}`}>

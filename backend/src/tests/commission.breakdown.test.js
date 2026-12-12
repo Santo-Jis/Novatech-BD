@@ -140,4 +140,58 @@ describe('getSaleCommissionMap', () => {
         const map = await getSaleCommissionMap('w1', ['2026-11-01'], 't1');
         expect(map).toEqual({});
     });
+
+    // ── ৩১ তারিখ পর্যন্ত কভারেজ + একসাথে চলার সীমা ──
+    const days = (n) => Array.from({ length: n }, (_, i) =>
+        `2026-10-${String(i + 1).padStart(2, '0')}`);
+
+    test('১০-এর বেশি তারিখেও কমিশন আসে (আগে শুধু সর্বশেষ ১০ তারিখে আসত)', async () => {
+        // প্রতি তারিখে ঐ তারিখ-নামের একটা বিক্রি
+        query.mockImplementation(async (sql, params) => {
+            if (sql.includes('FROM sales_transactions st')) {
+                const d = params[1];
+                return { rows: [sale(`s-${d}`, 'cash', 1000)] };
+            }
+            if (sql.includes('commission_rate_override')) return { rows: [{ commission_rate_override: null }] };
+            return { rows: [] };
+        });
+        rlsQuery.mockResolvedValue({ rows: [{ rate: 2 }] });
+        const map = await getSaleCommissionMap('w1', days(25), 't1');
+        expect(Object.keys(map)).toHaveLength(25);
+        expect(map['s-2026-10-01'].commission).toBe(20);     // সবচেয়ে পুরনো তারিখেও আছে
+    });
+
+    test('৩১ তারিখের বেশি হলে সবচেয়ে নতুন ৩১টাই নেয়', async () => {
+        query.mockImplementation(async (sql, params) =>
+            sql.includes('FROM sales_transactions st') ? { rows: [sale(`s-${params[1]}`, 'cash', 1000)] }
+            : sql.includes('commission_rate_override')  ? { rows: [{ commission_rate_override: null }] }
+            : { rows: [] });
+        rlsQuery.mockResolvedValue({ rows: [{ rate: 2 }] });
+        const dates = Array.from({ length: 40 }, (_, i) => {
+            const d = new Date(Date.UTC(2026, 9, 1 + i));
+            return d.toISOString().slice(0, 10);
+        });
+        const map = await getSaleCommissionMap('w1', dates, 't1');
+        expect(Object.keys(map)).toHaveLength(31);
+        expect(map[`s-${dates[39]}`]).toBeDefined();         // নতুনটা আছে
+        expect(map[`s-${dates[0]}`]).toBeUndefined();        // সবচেয়ে পুরনোটা বাদ
+    });
+
+    test('একসাথে ৪টার বেশি তারিখ চলে না (DB pool রক্ষা)', async () => {
+        let active = 0, peak = 0;
+        query.mockImplementation(async (sql) => {
+            if (sql.includes('FROM sales_transactions st')) {
+                active++; peak = Math.max(peak, active);
+                await new Promise(r => setTimeout(r, 5));
+                active--;
+                return { rows: [] };
+            }
+            if (sql.includes('commission_rate_override')) return { rows: [{ commission_rate_override: null }] };
+            return { rows: [] };
+        });
+        rlsQuery.mockResolvedValue({ rows: [{ rate: 2 }] });
+        await getSaleCommissionMap('w1', days(20), 't1');
+        expect(peak).toBeGreaterThan(1);       // সমান্তরালে চলে
+        expect(peak).toBeLessThanOrEqual(4);   // কিন্তু সীমার মধ্যে
+    });
 });

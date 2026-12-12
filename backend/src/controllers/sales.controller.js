@@ -27,7 +27,7 @@ const { firebaseNotify } = require('../services/firebase.notify');
 const { effectiveMax } = require('../services/shortDiscountRules'); // কম-নগদে ছাড়ের সীমা
 
 // ✅ Real-time commission
-const { updateCommissionRealtime, getDailyCommissionableSales, getWorkerRateOverride, getDailyCommissionBreakdown, getSaleCommissionMap } = require('../services/commission.service');
+const { updateCommissionRealtime, getDailyCommissionableSales, getWorkerRateOverride, getDailyCommissionBreakdown, getSaleCommissionMap, getCommissionSnapshot } = require('../services/commission.service');
 
 // WhatsApp Invoice Image
 const { sendInvoiceWhatsApp } = require('../services/invoiceWhatsapp.service');
@@ -831,6 +831,13 @@ const createSale = async (req, res) => {
 
             const verifyToken = crypto.randomBytes(32).toString('hex'); // 64-char unique token
 
+            // ✅ কমিশন রেট স্ন্যাপশট: বিক্রির মুহূর্তের SR-রেট ও এই বিক্রির প্রডাক্টগুলোর রেট বিক্রির
+            // সারিতেই রাখা হয়, যাতে অ্যাডমিন পরে রেট বদলালে এই বিক্রির কমিশন বদলে না যায়।
+            // ব্যর্থ হলে null আসে (বিক্রি আটকায় না) — তখন আগের মতো বর্তমান রেটে হিসাব হবে।
+            const commissionSnapshot = await getCommissionSnapshot(
+                req.user.id, req.tenantId, processedItems.map(i => i.product_id)
+            );
+
             const result = await client.query(
                 `INSERT INTO sales_transactions (worker_id, customer_id, visit_id, order_id,
                   date,
@@ -840,7 +847,7 @@ const createSale = async (req, res) => {
                   credit_balance_used, credit_balance_added,
                   invoice_number, otp_code, otp_expires_at,
                   verify_token,
-                  idempotency_key, tenant_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+                  idempotency_key, tenant_id, commission_snapshot) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
                  RETURNING *`,
                 [
                     req.user.id, customer_id, resolvedVisitId, lockedOrderId,
@@ -858,7 +865,8 @@ const createSale = async (req, res) => {
                     invoiceNumber, otp, otpExpiresAt,
                     verifyToken,
                     idempotency_key || null,
-                    req.tenantId  // SaaS: tenant isolation
+                    req.tenantId,  // SaaS: tenant isolation
+                    commissionSnapshot ? JSON.stringify(commissionSnapshot) : null
                 ]
             );
 

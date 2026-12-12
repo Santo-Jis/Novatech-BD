@@ -3,6 +3,7 @@ const { query } = require('../config/db');
 const { adjustDefaultWarehouseStock } = require('../services/warehouseStock.utils'); // ← per-warehouse স্টক ধাপ ৪
 const { uploadToCloudinary } = require('../services/employee.service'); // ✅ FIX: base64 ছবি Cloudinary-তে সরানোর জন্য
 const { withVersionedCache, bumpVersion } = require('../config/cache'); // ← Phase 1: product listing cache
+const { getWorkerCommissionRateInfo } = require('../services/commission.service'); // SR-এর প্রডাক্টপ্রতি কমিশন রেট
 
 // ============================================================
 // ✅ FIX (২৬ আগস্ট ২০২৬): image_url raw base64 (data:image/...;base64,...)
@@ -154,9 +155,26 @@ const getProducts = async (req, res) => {
         }
 
         const canSeeCost = ['admin', 'manager'].includes(req.user?.role);
-        const responseRows = canSeeCost
+        let responseRows = canSeeCost
             ? rows
             : rows.map(({ cost_price, ...rest }) => rest);
+
+        // ✅ SR (worker) নিজের কমিশন রেট দেখতে পায়। ⚠️ ক্যাশের বাইরে, request-time-এ,
+        // কারণ ক্যাশ tenant-জুড়ে শেয়ার্ড — SR-এর ব্যক্তিগত রেট সেখানে ঢুকলে এক SR-এর রেট
+        // অন্যজনকে দেখাত। শুধু নিজের আইডি দিয়ে খোঁজা হয়, ব্যর্থ হলে ফিল্ড বাদ (রেসপন্স অক্ষত)।
+        // পেজিনেশনের পরে চলে, তাই responseRows = শুধু এই পাতার পণ্য।
+        if (req.user?.role === 'worker') {
+            const info = await getWorkerCommissionRateInfo(
+                req.user.id, req.tenantId, responseRows.map(r => r.id)
+            );
+            if (info) {
+                responseRows = responseRows.map(r => ({
+                    ...r,
+                    commission_rate:   info[String(r.id)]?.rate ?? null,
+                    commission_source: info[String(r.id)]?.source ?? null,
+                }));
+            }
+        }
 
         return res.status(200).json(
             pagination

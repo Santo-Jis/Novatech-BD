@@ -458,3 +458,78 @@ describe('Sales Business Logic — Pure Calculations', () => {
     test('replacement item ছাড়া — 0',    () => expect(calcReplValue([])).toBe(0));
     test('replacement items আছে — সঠিক', () => expect(calcReplValue([{ total: 600 }, { total: 400 }])).toBe(1000));
 });
+
+
+// ─────────────────────────────────────────────────────────────
+// createSale — কমিশন রেট স্ন্যাপশট (sales_transactions.commission_snapshot)
+// ─────────────────────────────────────────────────────────────
+describe('createSale — কমিশন রেট স্ন্যাপশট', () => {
+    const PID = '11111111-1111-4111-8111-111111111111';
+    afterEach(() => { query.mockReset(); });
+
+    const setup = ({ snapshotDbFails = false } = {}) => {
+        calcFromProduct.mockReturnValue({
+            unitPrice: 1000, vatRate: 0, taxRate: 0, vatAmount: 0, taxAmount: 0,
+            finalPrice: 1000, subtotal: 1000,
+        });
+        query.mockImplementation(async (sql) => {
+            if (typeof sql !== 'string') return { rows: [] };
+            if (sql.includes('commission_rate_override')) {
+                if (snapshotDbFails) throw new Error('db down');
+                return { rows: [{ commission_rate_override: '3' }] };
+            }
+            if (sql.includes('sr_product_commission_rates')) {
+                if (snapshotDbFails) throw new Error('db down');
+                return { rows: [{ product_id: PID, rate: '2' }] };
+            }
+            if (sql.includes('FROM customers'))  return { rows: [makeCustomer()] };
+            if (sql.includes('FROM products'))   return { rows: [makeProduct({ id: PID })] };
+            if (sql.includes('system_settings')) return { rows: [{ value: 'false' }] };
+            return { rows: [] };
+        });
+        const clientCalls = [];
+        withTransaction.mockImplementation(async (cb) => {
+            const client = {
+                query: jest.fn().mockImplementation(async (sql, params) => {
+                    clientCalls.push({ sql, params });
+                    if (typeof sql === 'string' && sql.includes('FROM sr_stock_ledger'))
+                        return { rows: [{ pid: PID, in_hand: '999' }] };
+                    return { rows: [{ id: 100, invoice_number: 'INV-001', total_amount: 1000,
+                                      net_amount: 1000, payment_method: 'cash',
+                                      credit_balance_used: 0, credit_balance_added: 0 }] };
+                }),
+            };
+            return cb(client);
+        });
+        return clientCalls;
+    };
+    const sell = async () => {
+        const res = mockRes();
+        await createSale({
+            body: { customer_id: 'c1', items: [{ product_id: PID, qty: 1 }], payment_method: 'cash' },
+            user: workerUser, tenantId: 't1',
+        }, res);
+        return res;
+    };
+    const insertCall = (calls) =>
+        calls.find(c => typeof c.sql === 'string' && c.sql.includes('INSERT INTO sales_transactions'));
+
+    test('বিক্রির সারিতে স্ন্যাপশট যায়: SR-রেট + শুধু এই বিক্রির প্রডাক্টের রেট', async () => {
+        const calls = setup();
+        await sell();
+        const ins = insertCall(calls);
+        expect(ins).toBeDefined();
+        expect(ins.sql).toContain('commission_snapshot');
+        expect(ins.params).toHaveLength(23);                       // ২২ + স্ন্যাপশট
+        expect(JSON.parse(ins.params[22])).toEqual({ v: 1, sr_rate: 3, product_rates: { [PID]: 2 } });
+    });
+
+    test('স্ন্যাপশট নেওয়া ব্যর্থ হলেও বিক্রি সফল — স্ন্যাপশট null', async () => {
+        const calls = setup({ snapshotDbFails: true });
+        const res = await sell();
+        const ins = insertCall(calls);
+        expect(ins).toBeDefined();
+        expect(ins.params[22]).toBeNull();
+        expect(res.status).toHaveBeenCalledWith(201);
+    });
+});

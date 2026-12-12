@@ -1,6 +1,7 @@
 const logger = require('../config/logger');
 const { query, withTransaction } = require('../config/db');
 const { addDuesLedgerEntry } = require('../services/dues.service');
+const { updateCommissionRealtime } = require('../services/commission.service');
 
 // ============================================================
 // SHORT DISCOUNT — কাস্টমার বিলের চেয়ে কম নগদ দিলে "ছাড়" অনুমোদন
@@ -118,7 +119,7 @@ const review = (decision) => async (req, res) => {
             // sale row lock — একই ছাড় দুইবার review হওয়া ঠেকায়
             const found = await client.query(
                 `SELECT st.id, st.worker_id, st.invoice_number, st.net_amount, st.discount_amount,
-                        st.short_discount, st.short_discount_status
+                        st.short_discount, st.short_discount_status, st.date::text AS sale_date
                  FROM sales_transactions st
                  JOIN users u ON u.id = st.worker_id
                  WHERE st.id = $1 AND st.tenant_id = $2 AND st.short_discount > 0 ${scope}
@@ -169,8 +170,21 @@ const review = (decision) => async (req, res) => {
                     tenantId:  req.tenantId,
                 });
             }
-            return { id: sale.id, worker_id: sale.worker_id, invoice_number: sale.invoice_number, amount };
+            return { id: sale.id, worker_id: sale.worker_id, invoice_number: sale.invoice_number, amount, sale_date: sale.sale_date };
         });
+
+        // ✅ কমিশন পুনর্হিসাব — শুধু বাতিলে। pending ও approved দুই অবস্থাতেই ছাড়ের অঙ্ক
+        // কমিশনযোগ্য বিক্রি থেকে বাদ যায় (commission.service.js::_shortDeduct), তাই
+        // অনুমোদনে কমিশন বদলায় না। বাতিলে বাদ-যাওয়া অঙ্ক ফিরে আসে, তাই বিক্রির নিজের
+        // তারিখের কমিশন নতুন করে হিসাব করতে হয়। best-effort: ব্যর্থ হলে review আটকাবে
+        // না (রাতের জব বা পরের বিক্রি/আদায়ে ঠিক হয়ে যাবে), তবে লগ থাকবে।
+        if (decision === 'rejected') {
+            try {
+                await updateCommissionRealtime(out.worker_id, out.sale_date, req.tenantId);
+            } catch (commErr) {
+                logger.error('❌ ছাড় বাতিলের পর কমিশন পুনর্হিসাব ব্যর্থ:', commErr.message);
+            }
+        }
 
         // SR-কে জানাও (best-effort)
         try {

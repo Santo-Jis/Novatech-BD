@@ -58,6 +58,7 @@ jest.mock('../services/commission.service', () => ({
     getDailyCommissionableSales: jest.fn(), getWorkerRateOverride: jest.fn(),
     getDailyCommissionBreakdown: jest.fn().mockResolvedValue({ entries: [] }),
     getSaleCommissionMap: jest.fn(),
+    getCommissionSnapshot: jest.fn().mockResolvedValue(null),
 }));
 
 const { query, withTransaction } = require('../config/db');

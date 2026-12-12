@@ -7,6 +7,7 @@ import { FiMinus, FiPlus, FiCheck, FiPackage, FiChevronDown, FiChevronUp, FiWifi
 import { enqueue, saveCache, getCache } from '../../api/offlineQueue'
 import { fetchAndCachePromoSnapshot, loadPromoSnapshot, calculateOfflinePromotions } from '../../utils/offlinePromotions'
 import ProductFilterBar, { useProductFilter } from '../../components/worker/ProductFilterBar'
+import { commissionRateLabel, commissionAmount, commissionSourceNote } from '../../utils/commissionDisplay'
 
 // ─── ছবি compress helper (max 1280px, max 8MB) ────────────
 function compressImage(file) {
@@ -121,6 +122,18 @@ function ProductCard({ p, qty, onUpdate, isReplacement = false, have = null, onF
                 <span className="text-[10px] bg-red-100 text-red-600 px-1.5 py-0.5 rounded-full">Tax {p.tax}%</span>
               )}
             </div>
+
+            {/* ── এই পণ্যে আপনার কমিশন রেট (রিপ্লেসমেন্টে কমিশন নেই, তাই লুকানো) ── */}
+            {!isReplacement && commissionRateLabel(p) && (
+              <p
+                title={commissionSourceNote(p) || undefined}
+                className={`text-[11px] font-semibold mt-1 inline-block px-2 py-0.5 rounded-full ${
+                  p.commission_source === 'slab' ? 'bg-gray-100 text-gray-500' : 'bg-emerald-50 text-emerald-700'
+                }`}
+              >
+                {commissionRateLabel(p)}
+              </p>
+            )}
 
             {/* ── হাতে কত স্টক আছে ── */}
             {showStock && (
@@ -1113,6 +1126,16 @@ export default function SalesForm() {
                             <div className="min-w-0">
                               <p className="text-gray-800 break-words leading-snug">{p.name}</p>
                               <p className="text-xs text-gray-500">{selected[p.id]} {p.unit || 'pcs'} × ৳{fmt(calcFinalPrice(p))}</p>
+                              {/* কমিশন: নগদ বিক্রিতে আনুমানিক অঙ্ক; বাকি/আংশিকে কতটা কমিশনযোগ্য সেটা ফর্মে নিশ্চিত নয়, তাই শুধু রেট */}
+                              {commissionRateLabel(p) && (() => {
+                                const amt = paymentMethod === 'cash'
+                                  ? commissionAmount(p, calcFinalPrice(p) * selected[p.id]) : null
+                                return (
+                                  <p className="text-[11px] text-emerald-700">
+                                    {amt !== null ? `${commissionRateLabel(p)} ≈ ৳${fmt(amt)}` : commissionRateLabel(p)}
+                                  </p>
+                                )
+                              })()}
                             </div>
                             <span className="font-semibold text-gray-800 whitespace-nowrap">৳{fmt(calcFinalPrice(p) * selected[p.id])}</span>
                           </div>

@@ -125,9 +125,10 @@ describe('calculateDailyCommission — SR × প্রডাক্ট রেট'
     test('প্রডাক্ট-রেট না থাকলে আগের পথ: পুরো দিনে একই রেট', async () => {
         query.mockImplementation(async (sql) => {
             if (sql.includes('sr_product_commission_rates')) return { rows: [] };
-            if (sql.includes('FROM sales_transactions')) return { rows: [{ cash_sales: 10000 }] };
-            if (sql.includes('FROM collections'))        return { rows: [{ collected: 0 }] };
-            if (sql.includes('FROM credit_payments'))    return { rows: [{ collected: 0 }] };
+            // হিসাব এখন সারি-ভিত্তিক (loadDayLines) — কাঁচা সারি মক করা হয়েছে; ফলাফল আগের মতোই
+            if (sql.includes('FROM sales_transactions')) return { rows: [{ id: 's1', items: '[]', payment_method: 'cash', total_amount: 10000, cash_received: null }] };
+            if (sql.includes('FROM collections'))        return { rows: [] };
+            if (sql.includes('FROM credit_payments'))    return { rows: [] };
             return { rows: [{ commission_rate_override: null }] };
         });
         rlsQuery.mockResolvedValue({ rows: [{ rate: 1.5 }] });
@@ -138,9 +139,9 @@ describe('calculateDailyCommission — SR × প্রডাক্ট রেট'
     test('টেবিল না থাকলে (42P01) আগের মতোই চলে', async () => {
         query.mockImplementation(async (sql) => {
             if (sql.includes('sr_product_commission_rates')) { const e = new Error('no table'); e.code = '42P01'; throw e; }
-            if (sql.includes('FROM sales_transactions')) return { rows: [{ cash_sales: 1000 }] };
-            if (sql.includes('FROM collections'))        return { rows: [{ collected: 0 }] };
-            if (sql.includes('FROM credit_payments'))    return { rows: [{ collected: 0 }] };
+            if (sql.includes('FROM sales_transactions')) return { rows: [{ id: 's1', items: '[]', payment_method: 'cash', total_amount: 1000, cash_received: null }] };
+            if (sql.includes('FROM collections'))        return { rows: [] };
+            if (sql.includes('FROM credit_payments'))    return { rows: [] };
             return { rows: [{ commission_rate_override: null }] };
         });
         rlsQuery.mockResolvedValue({ rows: [{ rate: 2 }] });

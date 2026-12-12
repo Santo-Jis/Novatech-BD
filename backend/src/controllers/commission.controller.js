@@ -434,6 +434,8 @@ const getCommissionSummary = async (req, res) => {
 // Admin/Accountant একজন worker এর মাসের কমিশন পরিশোধ করবে
 // ============================================================
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const payCommission = async (req, res) => {
     try {
         const { worker_id, month, year, payment_reference, note } = req.body;
@@ -445,67 +447,97 @@ const payCommission = async (req, res) => {
             });
         }
 
-        // unpaid commission আছে কিনা দেখো
-        const unpaid = await query(
-            `SELECT id, commission_amount FROM commission
-             WHERE user_id = $1
-               AND EXTRACT(YEAR  FROM date) = $2
-               AND EXTRACT(MONTH FROM date) = $3
-               AND paid = false`,
-            [worker_id, parseInt(year), parseInt(month)]
-        );
+        const monthNum = parseInt(month);
+        const yearNum  = parseInt(year);
+        if (!UUID_RE.test(String(worker_id)) ||
+            !Number.isInteger(monthNum) || monthNum < 1 || monthNum > 12 ||
+            !Number.isInteger(yearNum)  || yearNum < 2000 || yearNum > 2100) {
+            return res.status(400).json({
+                success: false,
+                message: 'worker_id, month বা year সঠিক নয়।'
+            });
+        }
 
-        if (unpaid.rows.length === 0) {
+        // payment reference না দিলে auto generate করো
+        const ref = payment_reference?.trim() ||
+            `PAY-${yearNum}-${String(monthNum).padStart(2, '0')}-${Date.now().toString().slice(-5)}`;
+
+        // সবকিছু একটা transaction-এ: worker-এর tenant যাচাই → unpaid লক → আপডেট → audit।
+        // FOR UPDATE থাকায় একই কমিশন দুজন একসাথে পরিশোধ করতে পারবে না।
+        const result = await withTransaction(async (client) => {
+            // 🔒 SECURITY: worker অবশ্যই এই tenant-এর হতে হবে।
+            // অন্য tenant-এর worker হলে "নেই" বলা হয়, যাতে UUID আছে কিনা সেটাও ফাঁস না হয়।
+            const workerRes = await client.query(
+                'SELECT name_bn FROM users WHERE id = $1 AND tenant_id = $2',
+                [worker_id, req.tenantId]
+            );
+            if (workerRes.rows.length === 0) {
+                return { notFound: true };
+            }
+
+            const unpaid = await client.query(
+                `SELECT id, commission_amount FROM commission
+                 WHERE user_id = $1
+                   AND EXTRACT(YEAR  FROM date) = $2
+                   AND EXTRACT(MONTH FROM date) = $3
+                   AND paid = false
+                 FOR UPDATE`,
+                [worker_id, yearNum, monthNum]
+            );
+
+            if (unpaid.rows.length === 0) {
+                return { nothingToPay: true };
+            }
+
+            const totalAmount = unpaid.rows.reduce(
+                (sum, r) => sum + parseFloat(r.commission_amount || 0), 0
+            );
+
+            await client.query(
+                `UPDATE commission
+                 SET paid              = true,
+                     paid_at           = NOW(),
+                     approved_by       = $1,
+                     payment_reference = $2,
+                     updated_at        = NOW()
+                 WHERE id = ANY($3::uuid[])`,
+                [req.user.id, ref, unpaid.rows.map(r => r.id)]
+            );
+
+            await client.query(
+                `INSERT INTO audit_logs (user_id, action, table_name, new_value, tenant_id) VALUES ($1, 'PAY_COMMISSION', 'commission', $2, $3)`,
+                [req.user.id, JSON.stringify({
+                    worker_id, month: monthNum, year: yearNum,
+                    total_amount: totalAmount,
+                    payment_reference: ref,
+                    entries_count: unpaid.rows.length,
+                    note: note || null
+                }), req.tenantId]
+            );
+
+            return {
+                workerName:  workerRes.rows[0].name_bn,
+                entriesPaid: unpaid.rows.length,
+                totalAmount
+            };
+        });
+
+        if (result.notFound) {
+            return res.status(404).json({ success: false, message: 'Worker পাওয়া যায়নি।' });
+        }
+        if (result.nothingToPay) {
             return res.status(400).json({
                 success: false,
                 message: 'এই মাসে পরিশোধযোগ্য কোনো কমিশন নেই।'
             });
         }
 
-        const totalAmount = unpaid.rows.reduce(
-            (sum, r) => sum + parseFloat(r.commission_amount || 0), 0
-        );
-
-        // payment reference না দিলে auto generate করো
-        const ref = payment_reference?.trim() ||
-            `PAY-${year}-${String(month).padStart(2, '0')}-${Date.now().toString().slice(-5)}`;
-
-        // সব unpaid কমিশন একসাথে আপডেট করো
-        await query(
-            `UPDATE commission
-             SET paid              = true,
-                 paid_at           = NOW(),
-                 approved_by       = $1,
-                 payment_reference = $2,
-                 updated_at        = NOW()
-             WHERE user_id = $3
-               AND EXTRACT(YEAR  FROM date) = $4
-               AND EXTRACT(MONTH FROM date) = $5
-               AND paid = false`,
-            [req.user.id, ref, worker_id, parseInt(year), parseInt(month)]
-        );
-
-        // Audit log
-        await query(
-            `INSERT INTO audit_logs (user_id, action, table_name, new_value, tenant_id) VALUES ($1, 'PAY_COMMISSION', 'commission', $2, $3)`,
-            [req.user.id, JSON.stringify({
-                worker_id, month, year,
-                total_amount: totalAmount,
-                payment_reference: ref,
-                entries_count: unpaid.rows.length,
-                note: note || null
-            }), req.tenantId]
-        );
-
-        // Worker কে notification
-        const worker = await query('SELECT name_bn FROM users WHERE id = $1', [worker_id]);
-
         return res.status(200).json({
             success: true,
-            message: `${worker.rows[0]?.name_bn || 'Worker'} এর ৳${Math.round(totalAmount)} কমিশন পরিশোধ সফল।`,
+            message: `${result.workerName || 'Worker'} এর ৳${Math.round(result.totalAmount)} কমিশন পরিশোধ সফল।`,
             data: {
-                entries_paid:      unpaid.rows.length,
-                total_amount:      totalAmount,
+                entries_paid:      result.entriesPaid,
+                total_amount:      result.totalAmount,
                 payment_reference: ref,
                 paid_at:           new Date().toISOString(),
                 approved_by_name:  req.user.name_bn

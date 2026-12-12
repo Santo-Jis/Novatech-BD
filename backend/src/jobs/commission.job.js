@@ -14,15 +14,18 @@ const { recordDailyEarnDelta } = require('../services/commissionLedger.service')
 //         commission.service.js::getDailyCommissionableSales
 // ============================================================
 
+// BD (UTC+6) local তারিখ, আজ থেকে offsetDays আগে/পরে (YYYY-MM-DD)
+const getBDDate = (offsetDays = 0) => {
+    const bdOffset = 6 * 60 * 60 * 1000;
+    return new Date(Date.now() + bdOffset + offsetDays * 86400000).toISOString().split('T')[0];
+};
+
+// ✅ FIX: জব চলে রাত ১২:০০ BD-তে — তখন "আজ" মানে সদ্য শুরু হওয়া নতুন দিন, যেখানে
+// এখনো কোনো বিক্রি নেই। তাই আগে এটা কার্যত কিছুই করত না। এখন ডিফল্টে "গতকাল"
+// (যে দিনটা এইমাত্র শেষ হলো) ধরে হিসাব হয়। হাতে চালাতে চাইলে targetDate দিন।
+// জব idempotent: একই তারিখে দুবার চালালে ফল একই (UPDATE/UPSERT, paid=true ছোঁয়া হয় না)।
 const runDailyCommissionJob = async (targetDate = null) => {
-    // ✅ FIX Bug-2: Cron 'Asia/Dhaka' timezone-এ চলে কিন্তু
-    // new Date().toISOString() দেয় UTC date — রাত ১২:০০ BD = UTC ১৮:০০,
-    // তাই UTC date হয় আগের দিনের। getBDToday() দিয়ে সঠিক BD local date নাও।
-    const getBDToday = () => {
-        const bdOffset = 6 * 60 * 60 * 1000;
-        return new Date(Date.now() + bdOffset).toISOString().split('T')[0];
-    };
-    const date = targetDate || getBDToday();
+    const date = targetDate || getBDDate(-1);
     logger.info(`\n💰 Commission Job শুরু: ${date}`);
 
     // ✅ P0 FIX (Bug #2): আগে সব tenant-এর active worker একসাথে, কোনো
@@ -173,4 +176,4 @@ const startCommissionJob = () => {
     });
 };
 
-module.exports = { startCommissionJob, runDailyCommissionJob };
+module.exports = { startCommissionJob, runDailyCommissionJob, getBDDate };

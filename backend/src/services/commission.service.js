@@ -182,6 +182,91 @@ const getWorkerProductRates = async (workerId, tenantId) => {
     return map;
 };
 
+// ─── বিক্রির সময়ের রেট স্ন্যাপশট ─────────────────────────────
+// কেন: অ্যাডমিন রেট বদলালে সেটা শুধু এর পরের বিক্রিতে লাগবে — আগের বিক্রি (আজকেরগুলোও)
+// বিক্রির সময়ের রেটেই থাকবে। বিক্রির সারিতে sales_transactions.commission_snapshot-এ রাখা হয়:
+//   { v:1, sr_rate: <SR-এর নির্দিষ্ট % বা null>, product_rates: { [productId]: % } }
+// product_rates-এ শুধু এই বিক্রির প্রডাক্টগুলোর রেট থাকে (JSON ছোট রাখতে)।
+// ⚠️ স্ল্যাব স্ন্যাপশট হয় না — স্ল্যাব দিনের মোট বিক্রির উপর নির্ভর করে, তাই সবসময় লাইভ।
+// ⚠️ ব্যর্থ হলে null ফেরত (throw নয়): বিক্রি আটকানো যাবে না; null মানে "স্ন্যাপশট নেই" —
+//    হিসাব আগের মতো বর্তমান রেটে হবে। ভুল/অর্ধেক স্ন্যাপশট রাখার চেয়ে না-রাখা ভালো, তাই
+//    getWorkerProductRates (যেটা ত্রুটি গিলে খালি ম্যাপ দেয়) এখানে ব্যবহার করা হয়নি।
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const getCommissionSnapshot = async (workerId, tenantId, productIds = []) => {
+    if (!workerId || !tenantId) return null;
+    try {
+        const ids = [...new Set((productIds || []).filter(Boolean).map(String))].filter(id => UUID_RE.test(id));
+        const [ovRes, prRes] = await Promise.all([
+            query(`SELECT commission_rate_override FROM users WHERE id = $1 AND tenant_id = $2`, [workerId, tenantId]),
+            ids.length === 0
+                ? Promise.resolve({ rows: [] })
+                : query(
+                    `SELECT product_id, rate FROM sr_product_commission_rates
+                     WHERE worker_id = $1 AND tenant_id = $2 AND product_id = ANY($3::uuid[])`,
+                    [workerId, tenantId, ids]
+                ),
+        ]);
+        if (!ovRes?.rows?.length) return null;   // worker এই tenant-এর নয়/নেই
+        const ovRaw = ovRes.rows[0].commission_rate_override;
+        const ov = (ovRaw === null || ovRaw === undefined) ? null : parseFloat(ovRaw);
+        const product_rates = {};
+        for (const row of (prRes?.rows || [])) {
+            const n = parseFloat(row.rate);
+            if (Number.isFinite(n) && n >= 0) product_rates[String(row.product_id)] = n;
+        }
+        return { v: 1, sr_rate: Number.isFinite(ov) && ov >= 0 ? ov : null, product_rates };
+    } catch (err) {
+        require('../config/logger').error('❌ getCommissionSnapshot (স্ন্যাপশট ছাড়াই বিক্রি চলবে):', err.message);
+        return null;
+    }
+};
+
+// ─── SR-এর জন্য প্রডাক্টপ্রতি কমিশন-তথ্য (অর্ডার/বিক্রয় ফর্মে দেখানোর জন্য) ───────────
+// প্রতিটি প্রডাক্টের জন্য { rate, source }:
+//   source 'product' → (SR+প্রডাক্ট) নির্দিষ্ট রেট; rate সঠিক
+//   source 'sr_rate' → SR-এর নিজস্ব রেট; rate সঠিক
+//   source 'slab'    → কোম্পানির স্ল্যাব; rate = null, কারণ স্ল্যাব দিনের মোট বিক্রির উপর
+//                      নির্ভর করে — প্রডাক্টপ্রতি নিখুঁত অঙ্ক বানানো যায় না (বানানো হবে না)
+// ⚠️ ব্যর্থ হলে null (throw নয়): "স্ল্যাব" ভুলভাবে দেখানোর চেয়ে কিছু না দেখানো ভালো।
+// ⚠️ এটা শেয়ার্ড product-list cache-এর বাইরে, request-time-এ, শুধু ঐ SR-এর নিজের জন্য।
+const getWorkerCommissionRateInfo = async (workerId, tenantId, productIds = []) => {
+    if (!workerId || !tenantId) return null;
+    try {
+        const [ovRes, prRes] = await Promise.all([
+            query(`SELECT commission_rate_override FROM users WHERE id = $1 AND tenant_id = $2`, [workerId, tenantId]),
+            query(`SELECT product_id, rate FROM sr_product_commission_rates WHERE worker_id = $1 AND tenant_id = $2`,
+                  [workerId, tenantId]),
+        ]);
+        if (!ovRes?.rows?.length) return null;
+        const ovRaw = ovRes.rows[0].commission_rate_override;
+        const ovNum = (ovRaw === null || ovRaw === undefined) ? NaN : parseFloat(ovRaw);
+        const srRate = Number.isFinite(ovNum) && ovNum >= 0 ? ovNum : null;
+        const byProduct = new Map();
+        for (const row of (prRes?.rows || [])) {
+            const n = parseFloat(row.rate);
+            if (Number.isFinite(n) && n >= 0) byProduct.set(String(row.product_id), n);
+        }
+        const out = {};
+        for (const id of productIds) {
+            const key = String(id);
+            if (byProduct.has(key))   out[key] = { rate: byProduct.get(key), source: 'product' };
+            else if (srRate !== null) out[key] = { rate: srRate,             source: 'sr_rate' };
+            else                      out[key] = { rate: null,               source: 'slab' };
+        }
+        return out;
+    } catch (err) {
+        require('../config/logger').error('❌ getWorkerCommissionRateInfo:', err.message);
+        return null;
+    }
+};
+
+const _parseSnap = (v) => {
+    if (!v) return null;
+    let o = v;
+    if (typeof o === 'string') { try { o = JSON.parse(o); } catch { return null; } }
+    return (o && typeof o === 'object' && !Array.isArray(o)) ? o : null;
+};
+
 const _itemWeights = (items) => {
     let arr = items;
     if (typeof arr === 'string') { try { arr = JSON.parse(arr); } catch { arr = []; } }
@@ -196,11 +281,12 @@ const _itemWeights = (items) => {
 };
 
 // amount-কে আইটেম-অনুপাতে ভাগ করো; আইটেম না থাকলে productId=null (অবণ্টিত)
-const _spread = (amount, weights) => {
+// snap = সংশ্লিষ্ট বিক্রির স্ন্যাপশট (নেই হলে null → বর্তমান রেট)
+const _spread = (amount, weights, snap = null) => {
     if (!(amount > 0)) return [];
     const total = weights.reduce((s, w) => s + w.weight, 0);
-    if (total <= 0) return [{ productId: null, amount }];
-    return weights.map(w => ({ productId: w.productId, amount: (amount * w.weight) / total }));
+    if (total <= 0) return [{ productId: null, amount, snap }];
+    return weights.map(w => ({ productId: w.productId, amount: (amount * w.weight) / total, snap }));
 };
 
 // একটি দিনের প্রতিটি commissionable সারি + তার প্রডাক্ট-ভিত্তিক অংশ।
@@ -209,7 +295,7 @@ const loadDayLines = async (workerId, date) => {
     const [salesRes, collRes, cpRes] = await Promise.all([
         query(
             `SELECT id, items, payment_method, total_amount, cash_received,
-                    short_discount, short_discount_status
+                    short_discount, short_discount_status, commission_snapshot
              FROM sales_transactions
              WHERE worker_id = $1 AND date = $2`,
             [workerId, date]
@@ -232,7 +318,7 @@ const loadDayLines = async (workerId, date) => {
 
     for (const r of (salesRes?.rows || [])) {
         const c = r.payment_method === 'credit' ? _num(r.cash_received) : Math.max(0, _num(r.total_amount) - _shortDeduct(r));
-        lines.push({ kind: 'sale', id: r.id, commissionable: c, portions: _spread(c, _itemWeights(r.items)) });
+        lines.push({ kind: 'sale', id: r.id, commissionable: c, portions: _spread(c, _itemWeights(r.items), _parseSnap(r.commission_snapshot)) });
     }
 
     const pays = [
@@ -244,7 +330,7 @@ const loadDayLines = async (workerId, date) => {
     if (pays.length > 0) {
         try {
             const a = await query(
-                `SELECT pa.payment_source, pa.payment_id, pa.amount, st.items
+                `SELECT pa.payment_source, pa.payment_id, pa.amount, st.items, st.commission_snapshot
                  FROM payment_allocations pa
                  JOIN sales_transactions st ON st.id = pa.sale_id
                  WHERE pa.payment_id = ANY($1::uuid[])`,
@@ -268,7 +354,7 @@ const loadDayLines = async (workerId, date) => {
         const scale = allocSum > p.amount && allocSum > 0 ? p.amount / allocSum : 1; // নিরাপত্তা
         const portions = [];
         for (const x of allocs) {
-            portions.push(..._spread(_num(x.amount) * scale, _itemWeights(x.items)));
+            portions.push(..._spread(_num(x.amount) * scale, _itemWeights(x.items), _parseSnap(x.commission_snapshot)));
         }
         const leftover = p.amount - allocSum * scale;
         if (leftover > 0.005) portions.push({ productId: null, amount: leftover });
@@ -278,13 +364,41 @@ const loadDayLines = async (workerId, date) => {
     return lines;
 };
 
+// একটি অংশের রেট। অগ্রাধিকার:
+//   স্ন্যাপশট থাকলে: স্ন্যাপশটের (SR+প্রডাক্ট) রেট → স্ন্যাপশটের SR রেট → স্ল্যাব (লাইভ, দিনের মোটে)
+//   স্ন্যাপশট না থাকলে (পুরনো বিক্রি/অবণ্টিত অংশ): বর্তমান (SR+প্রডাক্ট) রেট → baseRate
+const _portionRate = (pt, baseRate, productRates, slabRate) => {
+    const sn = pt.snap;
+    if (sn) {
+        const pr = pt.productId !== null && sn.product_rates ? Number(sn.product_rates[pt.productId]) : NaN;
+        if (sn.product_rates && pt.productId !== null &&
+            Object.prototype.hasOwnProperty.call(sn.product_rates, pt.productId) &&
+            Number.isFinite(pr) && pr >= 0) return pr;
+        const sr = (sn.sr_rate === null || sn.sr_rate === undefined) ? NaN : Number(sn.sr_rate);
+        if (Number.isFinite(sr) && sr >= 0) return sr;
+        return slabRate;
+    }
+    return pt.productId !== null && productRates.has(pt.productId)
+        ? productRates.get(pt.productId) : baseRate;
+};
+
 // একটি সারির অনির্ধারিত (রাউন্ডিং-ছাড়া) কমিশন
-const _rawCommission = (line, baseRate, productRates) =>
-    line.portions.reduce((s, pt) => {
-        const r = pt.productId !== null && productRates.has(pt.productId)
-            ? productRates.get(pt.productId) : baseRate;
-        return s + (pt.amount * r) / 100;
-    }, 0);
+const _rawCommission = (line, baseRate, productRates, slabRate = baseRate) =>
+    line.portions.reduce((s, pt) => s + (pt.amount * _portionRate(pt, baseRate, productRates, slabRate)) / 100, 0);
+
+const _hasSnapshot = (lines) => lines.some(l => l.portions.some(p => p.snap));
+
+// স্ন্যাপশট-ভিত্তিক দিনে রেট কোথা থেকে এসেছে (শুধু লেবেলের জন্য)
+const _snapRateMode = (lines, customRate) => {
+    let product = false, custom = customRate !== null && customRate !== undefined;
+    for (const l of lines) for (const pt of l.portions) {
+        const sn = pt.snap; if (!sn) continue;
+        if (pt.productId !== null && sn.product_rates &&
+            Object.prototype.hasOwnProperty.call(sn.product_rates, pt.productId)) product = true;
+        else if (sn.sr_rate !== null && sn.sr_rate !== undefined) custom = true;
+    }
+    return product ? 'product' : (custom ? 'custom' : 'slab');
+};
 
 /**
  * একটি দিনের মোট কমিশন (প্রডাক্ট-রেট থাকলে প্রডাক্ট অনুযায়ী, নইলে আগের মতো)।
@@ -292,23 +406,28 @@ const _rawCommission = (line, baseRate, productRates) =>
  */
 const calculateDailyCommission = async (workerId, date, tenantId) => {
     const productRates = await getWorkerProductRates(workerId, tenantId);
+    const productMode  = productRates.size > 0;
 
-    if (productRates.size === 0) {
-        const totalSales = await getDailyCommissionableSales(workerId, date);
-        if (totalSales <= 0) return { totalSales: 0, rate: 0, amount: 0, productMode: false };
+    // দিনের সব commissionable সারি (সংজ্ঞা getDailyCommissionableSales-এর সাথে হুবহু এক)
+    const lines      = await loadDayLines(workerId, date);
+    const totalSales = lines.reduce((s, l) => s + l.commissionable, 0);
+    if (totalSales <= 0) return { totalSales: 0, rate: 0, amount: 0, productMode };
+
+    const hasSnap = _hasSnapshot(lines);
+
+    // না প্রডাক্ট-রেট, না স্ন্যাপশট → আগের নিয়ম হুবহু: দিনের মোটে একটাই রেট
+    if (!productMode && !hasSnap) {
         const { rate, amount } = await calculateCommission(totalSales, tenantId, workerId);
         return { totalSales, rate, amount, productMode: false };
     }
 
-    const lines      = await loadDayLines(workerId, date);
-    const totalSales = lines.reduce((s, l) => s + l.commissionable, 0);
-    if (totalSales <= 0) return { totalSales: 0, rate: 0, amount: 0, productMode: true };
-
     // প্রডাক্ট-রেট নেই এমন অংশের রেট: SR-এর নির্দিষ্ট রেট, না থাকলে দিনের মোটে স্ল্যাব
     const baseRate = await calculateCommissionRate(totalSales, tenantId, workerId);
-    const amount   = Math.round(lines.reduce((s, l) => s + _rawCommission(l, baseRate, productRates), 0));
+    // স্ন্যাপশটওয়ালা বিক্রিতে SR-রেট না থাকলে স্ল্যাব — বর্তমান SR-রেট বাদ দিয়ে শুধু স্ল্যাব
+    const slabRate = hasSnap ? await calculateCommissionRate(totalSales, tenantId, null) : baseRate;
+    const amount   = Math.round(lines.reduce((s, l) => s + _rawCommission(l, baseRate, productRates, slabRate), 0));
     const rate     = Math.round((amount / totalSales) * 10000) / 100;
-    return { totalSales, rate, amount, productMode: true };
+    return { totalSales, rate, amount, productMode };
 };
 
 /**
@@ -331,6 +450,24 @@ const updateCommissionRealtime = async (workerId, date, tenantId) => {
     const { totalSales, rate, amount } = await calculateDailyCommission(workerId, date, tenantId);
 
     if (totalSales <= 0) {
+        // ✅ FIX: আগে এখানে সরাসরি ফিরে যেত, ফলে দিনের commissionable বিক্রয় শূন্য হয়ে
+        // গেলেও (যেমন ছাড়ের কারণে পুরোটা বাদ) আগে জমা হওয়া কমিশন পুরনো অঙ্কেই থেকে যেত।
+        // এখন সেদিনের unpaid সারি থাকলে শূন্য করা হয় (paid=true সারি ছোঁয়া হয় না) এবং
+        // ledger-এ ঋণাত্মক delta লেখা হয়। সারি না থাকলে কিছুই করা হয় না।
+        const zeroed = await withTenantScope(tenantId, (client) => client.query(
+            `UPDATE commission
+                SET sales_amount = 0, commission_rate = 0, commission_amount = 0
+              WHERE user_id = $1 AND date = $2 AND type = 'daily' AND paid = false
+                AND (sales_amount <> 0 OR commission_amount <> 0)`,
+            [workerId, date]
+        ));
+        if (zeroed.rowCount > 0) {
+            await recordDailyEarnDelta({
+                tenantId, userId: workerId, date,
+                newTotalSales: 0, newRate: 0, newAmount: 0,
+                sourceType: 'sale',
+            });
+        }
         return { rate: 0, amount: 0, totalSales: 0 };
     }
 
@@ -529,15 +666,20 @@ const getDailyCommissionBreakdown = async (workerId, date, tenantId) => {
         Math.abs(_num(stored.sales_amount) - totalSales) > 0.5);
 
     const productRates = await getWorkerProductRates(workerId, tenantId);
+    // স্ন্যাপশটওয়ালা বিক্রি থাকলেও (প্রডাক্ট-রেট না থাকলেও) সারি-ভিত্তিক হিসাব লাগে,
+    // নইলে এখানকার সংখ্যা calculateDailyCommission-এর সাথে মিলবে না।
+    const lines        = await loadDayLines(workerId, date);
+    const hasSnap      = _hasSnapshot(lines);
+    const lineMode     = (productRates.size > 0 || hasSnap) && totalSales > 0;
     const productMode  = productRates.size > 0 && totalSales > 0;
 
     // ── রেট ও দিনের মোট কমিশন ──
     let rate = 0, total = 0;
-    if (productMode) {
-        // SR × প্রডাক্ট রেট: প্রতিটি সারির অংশগুলোর নিজ নিজ প্রডাক্ট-রেটে কমিশন
-        const lines    = await loadDayLines(workerId, date);
+    if (lineMode) {
+        // প্রতিটি সারির অংশগুলোর নিজ নিজ রেটে কমিশন (স্ন্যাপশট → প্রডাক্ট-রেট → SR-রেট → স্ল্যাব)
         const baseRate = await calculateCommissionRate(totalSales, tenantId, workerId);
-        const rawByKey = new Map(lines.map(l => [`${l.kind}:${l.id}`, _rawCommission(l, baseRate, productRates)]));
+        const slabRate = hasSnap ? await calculateCommissionRate(totalSales, tenantId, null) : baseRate;
+        const rawByKey = new Map(lines.map(l => [`${l.kind}:${l.id}`, _rawCommission(l, baseRate, productRates, slabRate)]));
         const raws     = entries.map(e => rawByKey.get(`${e.kind}:${e.id}`) || 0);
 
         // পরিশোধিত দিনে DB-র জমা অংকই চূড়ান্ত (মিসম্যাচ না থাকলে)
@@ -570,7 +712,8 @@ const getDailyCommissionBreakdown = async (workerId, date, tenantId) => {
     return {
         date,
         rate,
-        rate_mode:        productMode ? 'product' : (customRate !== null ? 'custom' : 'slab'),
+        rate_mode:        productMode ? 'product'
+                        : (lineMode ? _snapRateMode(lines, customRate) : (customRate !== null ? 'custom' : 'slab')),
         total_sales:      totalSales,
         total_commission: total,
         paid,
@@ -586,7 +729,13 @@ const getDailyCommissionBreakdown = async (workerId, date, tenantId) => {
 // কয়েকটা sale-এর কমিশন একসাথে: { [saleId]: { commission, rate, rate_mode } }
 // ইনভয়েস তালিকায় ব্যাজ দেখানোর জন্য। এক দিনের জন্য একবারই হিসাব হয়;
 // ভারী রেঞ্জে লোড কমাতে সর্বোচ্চ `maxDates`টি দিন ধরা হয় (সবচেয়ে নতুন আগে)।
-const getSaleCommissionMap = async (workerId, dates, tenantId, maxDates = 10) => {
+// প্রতি তারিখ = কয়েকটা কোয়েরি, তাই (১) মোট তারিখে সীমা, (২) একসাথে চলা তারিখে সীমা।
+// আগের সীমা ছিল ১০ তারিখ — মাসের ফলব্যাক তালিকায় পুরনো ইনভয়েসে কমিশন আসত না।
+// এখন ৩১ তারিখ (এক মাস) পর্যন্ত; সীমার বাইরের তারিখে commission = null (ব্যাজ লুকানো থাকে)।
+const COMMISSION_MAP_MAX_DATES   = 31;
+const COMMISSION_MAP_CONCURRENCY = 4;
+
+const getSaleCommissionMap = async (workerId, dates, tenantId, maxDates = COMMISSION_MAP_MAX_DATES) => {
     // pg DATE কলাম JS Date হিসেবে আসে (সার্ভারের লোকাল মধ্যরাত) — লোকাল getter দিয়ে YYYY-MM-DD করি
     const ymd = (d) => {
         if (d instanceof Date) {
@@ -599,15 +748,20 @@ const getSaleCommissionMap = async (workerId, dates, tenantId, maxDates = 10) =>
     const uniq = [...new Set((dates || []).map(ymd))]
         .sort().reverse().slice(0, maxDates);
     const out = {};
-    const results = await Promise.all(uniq.map(async (d) => {
-        try { return await getDailyCommissionBreakdown(workerId, d, tenantId); }
-        catch { return null; }
-    }));
-    for (const day of results) {
-        if (!day) continue;
-        for (const e of day.entries) {
-            if (e.kind !== 'sale') continue;
-            out[e.id] = { commission: e.commission, rate: e.rate ?? day.rate, rate_mode: day.rate_mode, status: e.status };
+
+    // ব্যাচে চালাই: একসাথে সর্বোচ্চ COMMISSION_MAP_CONCURRENCY তারিখ, যাতে DB pool ভরে না যায়
+    for (let i = 0; i < uniq.length; i += COMMISSION_MAP_CONCURRENCY) {
+        const batch = uniq.slice(i, i + COMMISSION_MAP_CONCURRENCY);
+        const results = await Promise.all(batch.map(async (d) => {
+            try { return await getDailyCommissionBreakdown(workerId, d, tenantId); }
+            catch { return null; }
+        }));
+        for (const day of results) {
+            if (!day) continue;
+            for (const e of day.entries) {
+                if (e.kind !== 'sale') continue;
+                out[e.id] = { commission: e.commission, rate: e.rate ?? day.rate, rate_mode: day.rate_mode, status: e.status };
+            }
         }
     }
     return out;
@@ -615,7 +769,7 @@ const getSaleCommissionMap = async (workerId, dates, tenantId, maxDates = 10) =>
 
 module.exports = {
     calculateCommission, calculateCommissionRate, getWorkerRateOverride,
-    getWorkerProductRates, calculateDailyCommission,
+    getWorkerProductRates, getCommissionSnapshot, getWorkerCommissionRateInfo, calculateDailyCommission,
     getDailyCommissionableSales, updateCommissionRealtime,
     getDailyCommissionBreakdown, getSaleCommissionMap,
 };
