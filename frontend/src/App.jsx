@@ -51,6 +51,7 @@ const ReturnSettlement  = IS_LIMITED_APP ? null : lazy(() => import('./pages/acc
 const FinancialReports  = IS_LIMITED_APP ? null : lazy(() => import('./pages/accounting/FinancialReports'))
 const SubledgerCheck    = IS_LIMITED_APP ? null : lazy(() => import('./pages/accounting/SubledgerCheck'))
 const PeriodClose       = IS_LIMITED_APP ? null : lazy(() => import('./pages/accounting/PeriodClose'))
+const CollectionReview  = IS_LIMITED_APP ? null : lazy(() => import('./pages/accounting/CollectionReview'))
 
 // Worker(SR) layout — Customer APK-এ import হবে না (Main + SR APK দুটোতেই থাকবে)
 const WorkerLayout  = IS_CUSTOMER_APP ? null : lazy(() => import('./layouts/WorkerLayout'))
@@ -673,6 +674,7 @@ function AppWithPermissions() {
                 <Route path="reports" element={<FinancialReports />} />
                 <Route path="reconcile" element={<SubledgerCheck />} />
                 <Route path="periods" element={<PeriodClose />} />
+                <Route path="collections" element={<CollectionReview />} />
               </Route>
               </>
               )}

@@ -59,3 +59,9 @@ cashLedger CATEGORIES, cashBook নাম, cashBalanceView (ব্যালে�
 - বন্ধ মাসে নতুন জার্নাল পোস্ট হয় না (আগে থেকেই আটকানো ছিল); অটো-পোস্টিং ব্যর্থতা-তালিকায় জমে।
 - API: GET `/accounting/periods/overview`, POST `/accounting/periods/:id/close`, `/reopen` (audit লগসহ)। DB migration নেই।
 - টেস্ট: `scripts/gl-periods-selftest.js` (১৩টি, আসল PostgreSQL)।
+
+## Phase 4e — আদায় যাচাই
+- নতুন ট্যাব "আদায় যাচাই" (`/accounting/collections`): "যাচাই বাকি" (submitted) ও "SR-এর হিসাব জমা বাকি" (pending) তালিকা; প্রতিটিতে যাচাই/বাতিল, সব একসাথে যাচাই।
+- যাচাই/বাতিল আগের API-ই করে (`PATCH /api/collections/:id/verify`) — এখানে নতুন কোনো হিসাব-নিয়ম নেই। আগে এই API-র কোনো স্ক্রিন ছিল না।
+- নতুন API: GET `/accounting/collections/review?status=submitted|pending` (শুধু পড়া)। DB migration নেই।
+- টেস্ট: `scripts/gl-collections-selftest.js` (৫টি)।

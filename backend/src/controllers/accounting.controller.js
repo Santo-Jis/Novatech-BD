@@ -6,6 +6,7 @@ const persons = require('../services/glPersons.service');
 const salesReturn = require('../services/salesReturn.service');
 const glReports = require('../services/glReports.service');
 const glPeriods = require('../services/glPeriods.service');
+const glCollections = require('../services/glCollections.service');
 const glReconcile = require('../services/glReconcile.service');
 
 // ============================================================
@@ -379,6 +380,12 @@ const periodAction = (name, fn, okMsg, auditAction) => async (req, res) => {
 const periodClose  = periodAction('periodClose',  (c, req) => glPeriods.closePeriod(c, req.tenantId, req.params.id, req.user.id), 'মাস বন্ধ হয়েছে।', 'GL_PERIOD_CLOSE');
 const periodReopen = periodAction('periodReopen', (c, req) => glPeriods.reopenPeriod(c, req.tenantId, req.params.id, req.user.id, req.body && req.body.reason), 'মাস আবার খোলা হয়েছে।', 'GL_PERIOD_REOPEN');
 
+// ── Phase 4e — আদায় যাচাই তালিকা ──
+const collectionsReview = reportHandler('collectionsReview', async (c, req) => ({
+    counts: await glCollections.counts(c, req.tenantId),
+    list: await glCollections.listForReview(c, req.tenantId, req.query.status || 'submitted'),
+}));
+
 module.exports = {
     listAccounts, accountBalances, createAccount, updateAccount, deleteAccount,
     listPeriods, generatePeriods,
@@ -390,4 +397,5 @@ module.exports = {
     reportTrialBalance, reportProfitLoss, reportBalanceSheet,
     reconcileSubledgers, reconcileInventoryAdjust,
     periodsOverview, periodClose, periodReopen,
+    collectionsReview,
 };
