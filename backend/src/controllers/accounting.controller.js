@@ -4,6 +4,7 @@ const svc = require('../services/accounting.service');
 const glAuto = require('../services/glAutoPost.service');
 const persons = require('../services/glPersons.service');
 const salesReturn = require('../services/salesReturn.service');
+const glReports = require('../services/glReports.service');
 
 // ============================================================
 // Accounting Phase 1 — Core General Ledger API (/api/accounting)
@@ -337,6 +338,17 @@ const returnsSettle = async (req, res) => {
     } catch (e) { return send(res, e, 'returnsSettle'); }
 };
 
+// ── রিপোর্ট (Phase 4a) — শুধু পড়ে ──
+const reportHandler = (label, fn) => async (req, res) => {
+    try {
+        const data = await withTransaction((client) => fn(client, req));
+        return res.json({ success: true, data });
+    } catch (e) { return send(res, e, label); }
+};
+const reportTrialBalance = reportHandler('reportTrialBalance', (c, req) => glReports.trialBalance(c, req.tenantId, req.query.as_of));
+const reportProfitLoss = reportHandler('reportProfitLoss', (c, req) => glReports.profitLoss(c, req.tenantId, req.query.from, req.query.to));
+const reportBalanceSheet = reportHandler('reportBalanceSheet', (c, req) => glReports.balanceSheet(c, req.tenantId, req.query.as_of));
+
 module.exports = {
     listAccounts, accountBalances, createAccount, updateAccount, deleteAccount,
     listPeriods, generatePeriods,
@@ -345,4 +357,5 @@ module.exports = {
     getAutoPostSettings, updateAutoPostSettings, listPostingFailures, retryPostingFailure, autoPostReconciliation,
     personsList, personsGet, personsCreate, personsUpdate, personsAddEntry, personsVoidEntry,
     returnsList, returnsSettle,
+    reportTrialBalance, reportProfitLoss, reportBalanceSheet,
 };

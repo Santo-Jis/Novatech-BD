@@ -50,4 +50,9 @@ router.post('/person-entries/:entryId/void',   ...fin, c.personsVoidEntry);
 router.get('/returns',                         ...fin, c.returnsList);
 router.post('/returns/:id/settle',             ...fin, c.returnsSettle);
 
+// আর্থিক রিপোর্ট (Phase 4a)
+router.get('/reports/trial-balance',           ...fin, c.reportTrialBalance);
+router.get('/reports/profit-loss',             ...fin, c.reportProfitLoss);
+router.get('/reports/balance-sheet',           ...fin, c.reportBalanceSheet);
+
 module.exports = router;
