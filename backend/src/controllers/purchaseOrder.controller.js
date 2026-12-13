@@ -513,6 +513,9 @@ const updatePurchaseOrder = async (req, res) => {
                 }
             }
 
+            await require('../services/glAutoPost.service').postPurchaseReceipt(client, poUpdate.rows[0], {
+                value: glReceiptValue, receivedQty: allItems.rows.reduce((a, i) => a + (parseInt(i.quantity_received, 10) || 0), 0),
+                userId: req.user && req.user.id });
             return poUpdate.rows[0];
         });
 
@@ -590,6 +593,7 @@ const receivePurchaseOrder = async (req, res) => {
         }
 
         const updatedPO = await withTransaction(async (client) => {
+            let glReceiptValue = 0;   // Phase 4b: এই গ্রহণের মোট মূল্য (জেনারেল লেজারের জন্য)
             for (const [idx, entry] of items.entries()) {
                 const qtyNow = parseInt(entry.quantity_received_now, 10);
                 if (!entry.item_id || isNaN(qtyNow) || qtyNow <= 0) {
@@ -618,6 +622,7 @@ const receivePurchaseOrder = async (req, res) => {
                     : parseFloat(item.unit_cost);
 
                 // ১. আইটেমের quantity_received বাড়াও
+                glReceiptValue += qtyNow * unitCost;
                 await client.query(
                     `UPDATE purchase_order_items SET quantity_received = quantity_received + $1 WHERE id = $2`,
                     [qtyNow, item.id]

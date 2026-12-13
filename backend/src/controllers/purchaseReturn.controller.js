@@ -184,6 +184,9 @@ const createPurchaseReturn = async (req, res) => {
                     );
                 }
             }
+            await require('../services/glAutoPost.service').postPurchaseReturn(client, {
+                id: retRow.id, tenant_id: req.tenantId, total_amount: retRow.total_amount, return_number: retRow.return_number },
+                { userId: req.user && req.user.id });
             return retRow;
         });
 

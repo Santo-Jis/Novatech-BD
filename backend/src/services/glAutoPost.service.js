@@ -349,6 +349,53 @@ const guarded = async (client, meta, fn) => {
     }
 };
 
+
+// ── Phase 4b: সাপ্লায়ারের কেনা (মাল গ্রহণ) ও ফেরত ──────────────────────────
+// মাল গ্রহণ:   Dr 1300 মজুত পণ্য / Cr 2100 সাপ্লায়ারের পাওনা
+// মাল ফেরত:   Dr 2100 সাপ্লায়ারের পাওনা / Cr 1300 মজুত পণ্য
+// সাপ্লায়ারকে পেমেন্ট আগে থেকেই ক্যাশ-এন্ট্রি হিসেবে (Dr 2100 / Cr নগদ) লেজারে যায়।
+const buildPurchaseLines = (value, kind) => {
+    const v = round2(value);
+    if (!(v > 0)) return { lines: [] };
+    return { lines: kind === 'return'
+        ? [{ code: '2100', debit: v, credit: 0 }, { code: '1300', debit: 0, credit: v }]
+        : [{ code: '1300', debit: v, credit: 0 }, { code: '2100', debit: 0, credit: v }] };
+};
+
+const postPurchaseCore = async (client, tenantId, { sourceTable, sourceId, value, kind, date, description }, userId) => {
+    await accounting.ensureChartOfAccounts(client, tenantId);
+    if (await alreadyPosted(client, tenantId, sourceTable, sourceId)) return { duplicate: true };
+    const { lines } = buildPurchaseLines(value, kind);
+    if (lines.length < 2) return { skipped: 'zero' };
+    const resolve = makeResolver(client, tenantId);
+    const glLines = [];
+    for (const l of lines) glLines.push({ account_id: await resolve({ code: l.code }), debit: l.debit, credit: l.credit });
+    const j = await postAuto(client, tenantId, { entryDate: toYmd(date), sourceTable, sourceId, description, lines: glLines }, userId);
+    return { journal: j };
+};
+
+const bdToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
+
+/**
+ * মাল গ্রহণের পর (একই transaction-এ) ডাকুন। value = এই গ্রহণের মোট মূল্য (পরিমাণ × একক দাম)।
+ * receivedQty = গ্রহণের পরে এই PO-র মোট গৃহীত পরিমাণ (প্রতিটি আংশিক গ্রহণ আলাদা চিহ্ন পায়)।
+ */
+const postPurchaseReceipt = (client, po, { value, receivedQty, userId = null, date = null }) => {
+    const d = date || bdToday();
+    const sourceId = `${po.id}|${d}|${receivedQty}|${Math.round(round2(value) * 100)}`;
+    return guarded(client, { tenantId: po && po.tenant_id, event: 'purchase_receipt', sourceTable: 'po_receipts', sourceId, entryDate: d },
+        () => postPurchaseCore(client, po.tenant_id, { sourceTable: 'po_receipts', sourceId, value, kind: 'receipt', date: d,
+            description: `মাল গ্রহণ ${po.po_number || ''}`.trim() }, userId));
+};
+
+/** সাপ্লায়ারকে মাল ফেরতের পর (একই transaction-এ) ডাকুন। */
+const postPurchaseReturn = (client, ret, { userId = null, date = null } = {}) => {
+    const d = date || bdToday();
+    return guarded(client, { tenantId: ret && ret.tenant_id, event: 'purchase_return', sourceTable: 'purchase_returns', sourceId: ret && ret.id, entryDate: d },
+        () => postPurchaseCore(client, ret.tenant_id, { sourceTable: 'purchase_returns', sourceId: ret.id, value: ret.total_amount, kind: 'return', date: d,
+            description: `সাপ্লায়ারকে মাল ফেরত ${ret.return_number || ''}`.trim() }, userId));
+};
+
 /** বিক্রয় সেভের পর (একই transaction-এ) ডাকুন। */
 const postSale = (client, sale, { userId = null } = {}) =>
     guarded(client, { tenantId: sale && sale.tenant_id, event: 'sale', sourceTable: 'sales_transactions', sourceId: sale && sale.id, entryDate: sale && sale.date },
@@ -424,6 +471,18 @@ const retryFailure = async (client, tenantId, id, userId) => {
         result = await postSaleReturnCore(client, tenantId, r,
             { due: r.settle_due, cash: r.settle_cash, credit: r.settle_credit }, r.settle_good_cost, userId,
             new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date(r.settled_at)));
+    } else if (f.event === 'purchase_receipt') {
+        const [poId, d, , cents] = String(f.source_id).split('|');
+        const po = (await client.query('SELECT * FROM purchase_orders WHERE id = $1 AND tenant_id = $2', [poId, tenantId])).rows[0];
+        if (!po) throw fail('মূল PO পাওয়া যায়নি।', 'NOT_FOUND', 404);
+        result = await postPurchaseCore(client, tenantId, { sourceTable: 'po_receipts', sourceId: f.source_id, value: Number(cents) / 100, kind: 'receipt', date: d,
+            description: `মাল গ্রহণ ${po.po_number || ''}`.trim() }, userId);
+    } else if (f.event === 'purchase_return') {
+        const r = (await client.query('SELECT * FROM purchase_returns WHERE id = $1 AND tenant_id = $2', [f.source_id, tenantId])).rows[0];
+        if (!r) throw fail('মূল ফেরত পাওয়া যায়নি।', 'NOT_FOUND', 404);
+        result = await postPurchaseCore(client, tenantId, { sourceTable: 'purchase_returns', sourceId: r.id, value: r.total_amount, kind: 'return',
+            date: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date(r.created_at)),
+            description: `সাপ্লায়ারকে মাল ফেরত ${r.return_number || ''}`.trim() }, userId);
     } else {
         const e = (await client.query('SELECT * FROM cash_ledger WHERE id::text = $1 AND tenant_id = $2', [f.source_id, tenantId])).rows[0];
         if (!e) throw fail('মূল ক্যাশ এন্ট্রি পাওয়া যায়নি।', 'NOT_FOUND', 404);
@@ -465,5 +524,6 @@ const getCashReconciliation = async (client, tenantId) => {
 module.exports = {
     COUNTER_BY_CATEGORY, EXPENSE_RULES, expenseAccountCode, buildSaleLines,
     postSale, mirrorCashEntry, postSaleCore, mirrorCashCore, postSaleReturn, postSaleReturnCore, buildReturnLines,
+    postPurchaseReceipt, postPurchaseReturn, buildPurchaseLines,
     getSettings, updateSettings, listFailures, retryFailure, getCashReconciliation,
 };
