@@ -30,10 +30,10 @@ export default function AccountingLayout() {
             <p className="text-xs text-gray-400">Double-entry · Chart of Accounts · General Ledger</p>
           </div>
         </div>
-        <nav className="max-w-7xl mx-auto px-4 flex gap-1 overflow-x-auto">
+        <nav className="max-w-7xl mx-auto px-4 flex flex-wrap gap-x-1">
           {tabs.map(t => (
             <NavLink key={t.to} to={t.to}
-              className={({ isActive }) => `flex items-center gap-2 px-4 py-2.5 text-sm whitespace-nowrap border-b-2 transition-colors ${
+              className={({ isActive }) => `flex items-center gap-2 px-3 py-2.5 text-sm whitespace-nowrap border-b-2 transition-colors ${
                 isActive ? 'border-primary text-primary font-semibold' : 'border-transparent text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'}`}>
               {t.icon}{t.label}
             </NavLink>
