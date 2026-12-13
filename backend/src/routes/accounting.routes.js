@@ -55,4 +55,8 @@ router.get('/reports/trial-balance',           ...fin, c.reportTrialBalance);
 router.get('/reports/profit-loss',             ...fin, c.reportProfitLoss);
 router.get('/reports/balance-sheet',           ...fin, c.reportBalanceSheet);
 
+// উপ-খাতা মিলানো (Phase 4c)
+router.get('/reconcile/subledgers',            ...fin, c.reconcileSubledgers);
+router.post('/reconcile/inventory-adjust',     ...fin, c.reconcileInventoryAdjust);
+
 module.exports = router;

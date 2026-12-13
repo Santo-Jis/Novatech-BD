@@ -5,6 +5,7 @@ const glAuto = require('../services/glAutoPost.service');
 const persons = require('../services/glPersons.service');
 const salesReturn = require('../services/salesReturn.service');
 const glReports = require('../services/glReports.service');
+const glReconcile = require('../services/glReconcile.service');
 
 // ============================================================
 // Accounting Phase 1 — Core General Ledger API (/api/accounting)
@@ -349,6 +350,19 @@ const reportTrialBalance = reportHandler('reportTrialBalance', (c, req) => glRep
 const reportProfitLoss = reportHandler('reportProfitLoss', (c, req) => glReports.profitLoss(c, req.tenantId, req.query.from, req.query.to));
 const reportBalanceSheet = reportHandler('reportBalanceSheet', (c, req) => glReports.balanceSheet(c, req.tenantId, req.query.as_of));
 
+// ── উপ-খাতা মিলানো (Phase 4c) ──
+const reconcileSubledgers = reportHandler('reconcileSubledgers', (c, req) => glReconcile.subledgerCheck(c, req.tenantId));
+const reconcileInventoryAdjust = async (req, res) => {
+    try {
+        const data = await withTransaction(async (client) => {
+            const r = await glReconcile.postInventoryAdjustment(client, req.tenantId, req.body || {}, req.user.id);
+            await audit(client, req, 'GL_INVENTORY_ADJUST', 'gl_journals', { voucher_no: r.journal.voucher_no, adjusted: r.adjusted });
+            return r;
+        });
+        return res.status(201).json({ success: true, data, message: 'মজুত সমন্বয় জার্নাল পোস্ট হয়েছে।' });
+    } catch (e) { return send(res, e, 'reconcileInventoryAdjust'); }
+};
+
 module.exports = {
     listAccounts, accountBalances, createAccount, updateAccount, deleteAccount,
     listPeriods, generatePeriods,
@@ -358,4 +372,5 @@ module.exports = {
     personsList, personsGet, personsCreate, personsUpdate, personsAddEntry, personsVoidEntry,
     returnsList, returnsSettle,
     reportTrialBalance, reportProfitLoss, reportBalanceSheet,
+    reconcileSubledgers, reconcileInventoryAdjust,
 };
