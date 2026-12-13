@@ -43,17 +43,19 @@ export default function FinancialReports() {
   const [tab, setTab] = useState('pl')
   const [from, setFrom] = useState(monthStart(todayBD()))
   const [to, setTo] = useState(todayBD())
-  const [data, setData] = useState(null)
+  const [loaded, setLoaded] = useState({ tab: null, data: null })
+  // ট্যাব বদলালে আগের ট্যাবের ডেটা দিয়ে নতুন ট্যাব আঁকা হয় না (আলাদা আকার)
+  const data = loaded.tab === tab ? loaded.data : null
   const [loading, setLoading] = useState(false)
 
   const load = useCallback(async () => {
-    setLoading(true); setData(null)
+    setLoading(true)
     try {
       const url = tab === 'pl' ? `/accounting/reports/profit-loss?from=${from}&to=${to}`
         : tab === 'bs' ? `/accounting/reports/balance-sheet?as_of=${to}`
         : `/accounting/reports/trial-balance?as_of=${to}`
       const { data: res } = await api.get(url)
-      setData(res.data)
+      setLoaded({ tab, data: res.data })
     } catch (e) { toast.error(apiError(e, 'রিপোর্ট আনা যায়নি।')) }
     finally { setLoading(false) }
   }, [tab, from, to])
@@ -97,7 +99,7 @@ export default function FinancialReports() {
       </div>
 
       <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-slate-700 p-5 max-w-3xl">
-        {loading && <p className="text-gray-400 text-sm">লোড হচ্ছে…</p>}
+        {loading && !data && <p className="text-gray-400 text-sm">লোড হচ্ছে…</p>}
 
         {data && tab === 'pl' && (
           <>
