@@ -5,6 +5,7 @@ const glAuto = require('../services/glAutoPost.service');
 const persons = require('../services/glPersons.service');
 const salesReturn = require('../services/salesReturn.service');
 const glReports = require('../services/glReports.service');
+const glPeriods = require('../services/glPeriods.service');
 const glReconcile = require('../services/glReconcile.service');
 
 // ============================================================
@@ -363,6 +364,21 @@ const reconcileInventoryAdjust = async (req, res) => {
     } catch (e) { return send(res, e, 'reconcileInventoryAdjust'); }
 };
 
+// ── Phase 4d — মাস বন্ধ ──
+const periodsOverview = reportHandler('periodsOverview', (c, req) => glPeriods.overview(c, req.tenantId));
+const periodAction = (name, fn, okMsg, auditAction) => async (req, res) => {
+    try {
+        const data = await withTransaction(async (client) => {
+            const r = await fn(client, req);
+            await audit(client, req, auditAction, 'gl_periods', r);
+            return r;
+        });
+        return res.json({ success: true, data, message: okMsg });
+    } catch (e) { return send(res, e, name); }
+};
+const periodClose  = periodAction('periodClose',  (c, req) => glPeriods.closePeriod(c, req.tenantId, req.params.id, req.user.id), 'মাস বন্ধ হয়েছে।', 'GL_PERIOD_CLOSE');
+const periodReopen = periodAction('periodReopen', (c, req) => glPeriods.reopenPeriod(c, req.tenantId, req.params.id, req.user.id, req.body && req.body.reason), 'মাস আবার খোলা হয়েছে।', 'GL_PERIOD_REOPEN');
+
 module.exports = {
     listAccounts, accountBalances, createAccount, updateAccount, deleteAccount,
     listPeriods, generatePeriods,
@@ -373,4 +389,5 @@ module.exports = {
     returnsList, returnsSettle,
     reportTrialBalance, reportProfitLoss, reportBalanceSheet,
     reconcileSubledgers, reconcileInventoryAdjust,
+    periodsOverview, periodClose, periodReopen,
 };

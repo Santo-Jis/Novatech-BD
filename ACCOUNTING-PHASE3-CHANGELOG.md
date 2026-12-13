@@ -52,3 +52,10 @@ cashLedger CATEGORIES, cashBook নাম, cashBalanceView (ব্যালে�
 - সাপ্লায়ার (2100) তুলনা শুধু আনুমানিক (পুরনো PO-র ডেটায় মেলে না) — মোট "সব মিলেছে"-তে ধরা হয় না।
 - API: GET `/accounting/reconcile/subledgers`, POST `/accounting/reconcile/inventory-adjust`। DB migration নেই।
 - টেস্ট: `scripts/gl-reconcile-selftest.js` (৯টি, আসল PostgreSQL)।
+
+## Phase 4d — মাস বন্ধ (Period Close)
+- নতুন ট্যাব "মাস বন্ধ" (`/accounting/periods`): মাসের তালিকা, "বন্ধ করুন" / কারণসহ "খুলুন"।
+- নিয়ম: মাস শেষ হতে হবে · ড্রাফট জার্নাল থাকবে না · আগের মাস আগে বন্ধ · খোলার সময় সবচেয়ে নতুন বন্ধ মাস আগে।
+- বন্ধ মাসে নতুন জার্নাল পোস্ট হয় না (আগে থেকেই আটকানো ছিল); অটো-পোস্টিং ব্যর্থতা-তালিকায় জমে।
+- API: GET `/accounting/periods/overview`, POST `/accounting/periods/:id/close`, `/reopen` (audit লগসহ)। DB migration নেই।
+- টেস্ট: `scripts/gl-periods-selftest.js` (১৩টি, আসল PostgreSQL)।

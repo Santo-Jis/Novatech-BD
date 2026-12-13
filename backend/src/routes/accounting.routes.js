@@ -18,6 +18,9 @@ router.delete('/accounts/:id',   ...fin, c.deleteAccount);
 // পিরিয়ড
 router.get('/periods',           ...fin, c.listPeriods);
 router.post('/periods/generate', ...fin, c.generatePeriods);
+router.get('/periods/overview',  ...fin, c.periodsOverview);
+router.post('/periods/:id/close',  ...fin, c.periodClose);
+router.post('/periods/:id/reopen', ...fin, c.periodReopen);
 
 // জার্নাল ভাউচার
 router.get('/journals',               ...fin, c.listJournals);
