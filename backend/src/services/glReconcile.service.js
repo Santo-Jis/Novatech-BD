@@ -7,6 +7,7 @@
 const accounting = require('./accounting.service');
 
 const fail = (message, code = 'RECONCILE_ERROR', status = 400) => Object.assign(new Error(message), { code, status });
+const payables = require('./glPayables.service');
 const round2 = (v) => Math.round((parseFloat(v) || 0) * 100) / 100;
 const TOL = 0.5;   // ৫০ পয়সার নিচে ফারাক মিল ধরা হয়
 
@@ -31,17 +32,19 @@ const subledgerCheck = async (client, tenantId) => {
           app: () => scalar(client, `SELECT COALESCE(SUM(credit_balance),0) AS v FROM customers WHERE tenant_id = $1`, [tenantId]) },
         { code: '1300', name: 'মজুত পণ্য', normal: 'debit', source: 'গুদামের পণ্য × কেনা দাম (products.stock × cost_price)', fixable: true,
           app: () => scalar(client, `SELECT COALESCE(SUM(stock * cost_price),0) AS v FROM products WHERE tenant_id = $1`, [tenantId]) },
-        { code: '2100', name: 'সাপ্লায়ারের পাওনা', normal: 'credit', source: 'PO-র গৃহীত মাল − ফেরত − বরাদ্দ পেমেন্ট (partial/received PO) — শুধু আনুমানিক, পুরনো PO-র ডেটায় মেলে না', info: true,
-          app: () => scalar(client,
-            `SELECT COALESCE(SUM(
-                COALESCE((SELECT SUM(poi.quantity_received * poi.unit_cost) FROM purchase_order_items poi WHERE poi.purchase_order_id = po.id),0)
-              - COALESCE((SELECT SUM(pr.total_amount) FROM purchase_returns pr WHERE pr.purchase_order_id = po.id),0)
-              - COALESCE((SELECT SUM(a.amount) FROM supplier_payment_allocations a WHERE a.purchase_order_id = po.id),0)),0) AS v
-               FROM purchase_orders po WHERE po.tenant_id = $1 AND po.status IN ('partial','received')`, [tenantId]) },
+        { code: '2100', name: 'সাপ্লায়ারের পাওনা', normal: 'credit', source: 'সাপ্লায়ার-ভিত্তিক হিসাবের মোট ("দেনা" ট্যাব) — PO-তে থেকে যাওয়া ছোট বাকি লেজারে মওকুফ ধরা থাকতে পারে', info: true,
+          app: async () => round2((await payables.bySupplier(client, tenantId)).totals.net) },
+        { code: '1400', name: 'অগ্রিম দেওয়া (সাপ্লায়ারকে)', normal: 'debit', source: 'মাল আসার আগে সাপ্লায়ারকে দেওয়া টাকা — শুধু আনুমানিক (অন্য অগ্রিম খরচও এখানে থাকতে পারে)', info: true,
+          app: async () => round2((await payables.bySupplier(client, tenantId)).totals.advance) },
         { code: '1440', name: 'ব্যক্তি/SR-এর কাছে পাওনা', normal: 'debit', source: '"ব্যক্তির পাওনা" তালিকার মোট',
           app: () => scalar(client,
             `SELECT COALESCE(SUM(CASE WHEN e.voided_at IS NOT NULL THEN 0 WHEN e.entry_type IN ('opening','lend') THEN e.amount
                                      WHEN e.entry_type = 'repay' THEN -e.amount END),0) AS v
+               FROM gl_person_entries e WHERE e.tenant_id = $1`, [tenantId]) },
+        { code: '2510', name: 'ব্যক্তির কাছ থেকে নেওয়া ধার', normal: 'credit', source: '"ধার (আমাদের দেনা)" তালিকার মোট',
+          app: () => scalar(client,
+            `SELECT COALESCE(SUM(CASE WHEN e.voided_at IS NOT NULL THEN 0 WHEN e.entry_type IN ('opening_due','borrow') THEN e.amount
+                                     WHEN e.entry_type = 'payback' THEN -e.amount END),0) AS v
                FROM gl_person_entries e WHERE e.tenant_id = $1`, [tenantId]) },
         { code: '1110', name: 'হাতে নগদ', normal: 'debit', source: 'ক্যাশ বুক (cash)',
           app: () => scalar(client, `SELECT COALESCE(SUM(CASE WHEN direction='in' THEN amount ELSE -amount END),0) AS v FROM cash_ledger WHERE tenant_id=$1 AND account='cash'`, [tenantId]) },
@@ -87,4 +90,4 @@ const postInventoryAdjustment = async (client, tenantId, { date, note, expectedD
     return { journal: j, adjusted: round2(-diff) };
 };
 
-module.exports = { subledgerCheck, postInventoryAdjustment };
+module.exports = { subledgerCheck, postInventoryAdjustment, glBalance };

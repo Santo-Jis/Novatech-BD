@@ -29,6 +29,12 @@ const balanceSql = (a = 'e') => `
                       WHEN ${a}.entry_type IN ('opening','lend') THEN ${a}.amount
                       WHEN ${a}.entry_type = 'repay' THEN -${a}.amount END), 0)`;
 const BALANCE_SQL = balanceSql('e');
+// আমাদের দেনা (ব্যক্তি আমাদের ধার দিয়েছে) = শুরুর দেনা + ধার নেওয়া − ফেরত দেওয়া
+const loanSql = (a = 'e') => `
+    COALESCE(SUM(CASE WHEN ${a}.voided_at IS NOT NULL THEN 0
+                      WHEN ${a}.entry_type IN ('opening_due','borrow') THEN ${a}.amount
+                      WHEN ${a}.entry_type = 'payback' THEN -${a}.amount END), 0)`;
+const LOAN_TYPES = ['opening_due', 'borrow', 'payback'];
 
 const listPersons = async (client, tenantId, { includeInactive = false } = {}) => {
     const rows = (await q(client)(
@@ -39,6 +45,8 @@ const listPersons = async (client, tenantId, { includeInactive = false } = {}) =
            LEFT JOIN gl_person_entries e ON e.person_id = p.id AND e.tenant_id = p.tenant_id
           WHERE p.tenant_id = $1 ${includeInactive ? '' : 'AND p.is_active'}
           GROUP BY p.id
+          HAVING NOT (COUNT(*) FILTER (WHERE e.entry_type IN ('opening_due','borrow','payback')) > 0
+                      AND COUNT(*) FILTER (WHERE e.entry_type IN ('opening','lend','repay')) = 0)
           ORDER BY ${BALANCE_SQL} DESC, p.name`, [tenantId])).rows
         .map(r => ({ ...r, balance: round2(r.balance) }));
 
@@ -70,13 +78,17 @@ const getPerson = async (client, tenantId, id) => {
         `SELECT id, entry_date, entry_type, amount, account, note, created_at, voided_at, void_reason
            FROM gl_person_entries WHERE tenant_id = $1 AND person_id = $2
           ORDER BY entry_date, created_at`, [tenantId, id])).rows;
-    let run = 0;
+    let run = 0; let loanRun = 0;
     const withBalance = entries.map(e => {
         const amt = round2(e.amount);
-        if (!e.voided_at) run = round2(run + (e.entry_type === 'repay' ? -amt : amt));
-        return { ...e, amount: amt, running_balance: run };
+        const isLoan = LOAN_TYPES.includes(e.entry_type);
+        if (!e.voided_at) {
+            if (isLoan) loanRun = round2(loanRun + (e.entry_type === 'payback' ? -amt : amt));
+            else run = round2(run + (e.entry_type === 'repay' ? -amt : amt));
+        }
+        return { ...e, amount: amt, running_balance: isLoan ? loanRun : run };
     });
-    return { ...p, balance: run, entries: withBalance.reverse() };
+    return { ...p, balance: run, loan_balance: loanRun, entries: withBalance.reverse() };
 };
 
 const createPerson = async (client, tenantId, input, userId, todayYmd) => {
@@ -120,8 +132,8 @@ const updatePerson = async (client, tenantId, id, input) => {
     if (input.is_active !== undefined) {
         if (!input.is_active) {
             const b = (await q(client)(
-                `SELECT ${BALANCE_SQL}::numeric AS bal FROM gl_person_entries e WHERE e.tenant_id = $1 AND e.person_id = $2`, [tenantId, id])).rows[0];
-            if (Math.abs(round2(b.bal)) > 0.005) throw fail('বাকি থাকলে নিষ্ক্রিয় করা যায় না — আগে শূন্য করুন।', 'BALANCE_NOT_ZERO');
+                `SELECT ${BALANCE_SQL}::numeric AS bal, ${loanSql('e')}::numeric AS loan FROM gl_person_entries e WHERE e.tenant_id = $1 AND e.person_id = $2`, [tenantId, id])).rows[0];
+            if (Math.abs(round2(b.bal)) > 0.005 || Math.abs(round2(b.loan)) > 0.005) throw fail('বাকি থাকলে নিষ্ক্রিয় করা যায় না — আগে শূন্য করুন।', 'BALANCE_NOT_ZERO');
         }
         add('is_active', !!input.is_active);
     }
@@ -209,4 +221,4 @@ const voidEntry = async (client, tenantId, entryId, reason, userId, todayYmd) =>
     return { id: entryId, voided: true };
 };
 
-module.exports = { KINDS, ENTRY_TYPES, PERSON_ACCOUNT_CODE, listPersons, getPerson, createPerson, updatePerson, addEntry, voidEntry };
+module.exports = { loanSql, LOAN_TYPES, KINDS, ENTRY_TYPES, PERSON_ACCOUNT_CODE, listPersons, getPerson, createPerson, updatePerson, addEntry, voidEntry };

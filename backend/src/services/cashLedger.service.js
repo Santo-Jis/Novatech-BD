@@ -20,6 +20,7 @@ const CATEGORIES = [
     'opening', 'adjustment', 'sr_settlement',
     'person_lend', 'person_repay',   // ✅ Accounting Phase 3 — ব্যক্তির পাওনা
     'sales_refund',   // ✅ Accounting Phase 3b — বিক্রয় ফেরতের নগদ
+    'person_borrow', 'person_payback',   // ✅ Accounting Phase 4g — ব্যক্তির কাছ থেকে নেওয়া ধার ও ফেরত
 ];
 
 // SR-এর হাতে আসা নগদ যে ক্যাটাগরিগুলো থেকে হয়

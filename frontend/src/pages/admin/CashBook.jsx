@@ -32,6 +32,8 @@ const CATEGORIES = [
   { value: 'person_lend', label: 'ব্যক্তিকে ধার' },
   { value: 'person_repay', label: 'ব্যক্তির ফেরত' },
   { value: 'sales_refund', label: 'বিক্রয় ফেরত (নগদ)' },
+  { value: 'person_borrow', label: 'ব্যক্তির কাছ থেকে ধার' },
+  { value: 'person_payback', label: 'ধার ফেরত দেওয়া' },
 ]
 
 const monthStart = () => todayBD().slice(0, 8) + '01'

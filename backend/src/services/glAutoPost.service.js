@@ -51,6 +51,7 @@ const COUNTER_BY_CATEGORY = {
     supplier_payment: '2100', salary: '6100', salary_advance: '1410',
     expense: 'EXPENSE',           // খরচের ধরন দেখে ঠিক হয়
     person_lend: '1440', person_repay: '1440',   // ব্যক্তির পাওনা (Phase 3)
+    person_borrow: '2510', person_payback: '2510',   // ব্যক্তির কাছ থেকে নেওয়া ধার (Phase 4g)
     sales_refund: '1200',                        // ফেরতের নগদ: Dr AR / Cr নগদ (বিক্রয় ফেরতের জার্নাল AR আগেই কমিয়েছে)
     opening: null, adjustment: null,
 };

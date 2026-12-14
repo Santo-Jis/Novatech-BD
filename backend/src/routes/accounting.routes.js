@@ -18,6 +18,7 @@ router.delete('/accounts/:id',   ...fin, c.deleteAccount);
 // পিরিয়ড
 router.get('/periods',           ...fin, c.listPeriods);
 router.post('/periods/generate', ...fin, c.generatePeriods);
+router.get('/payables',            ...fin, c.payablesOverview);
 router.get('/collections/review', ...fin, c.collectionsReview);
 router.get('/periods/overview',  ...fin, c.periodsOverview);
 router.post('/periods/:id/close',  ...fin, c.periodClose);
@@ -62,5 +63,11 @@ router.get('/reports/balance-sheet',           ...fin, c.reportBalanceSheet);
 // উপ-খাতা মিলানো (Phase 4c)
 router.get('/reconcile/subledgers',            ...fin, c.reconcileSubledgers);
 router.post('/reconcile/inventory-adjust',     ...fin, c.reconcileInventoryAdjust);
+
+// ব্যক্তির কাছ থেকে নেওয়া ধার — আমাদের দেনা (Phase 4g)
+router.get('/loans',                           ...fin, c.loansList);
+router.post('/loans',                          ...fin, c.loansCreate);
+router.post('/loans/:id/entries',              ...fin, c.loansAddEntry);
+router.post('/loan-entries/:entryId/void',     ...fin, c.loansVoidEntry);
 
 module.exports = router;

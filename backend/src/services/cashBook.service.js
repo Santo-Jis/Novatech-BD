@@ -14,6 +14,7 @@ const CATEGORY_LABELS = {
     salary: 'বেতন', salary_advance: 'অগ্রিম বেতন', opening: 'শুরুর ব্যালেন্স', adjustment: 'ম্যানুয়াল অ্যাডজাস্টমেন্ট', sr_settlement: 'SR সেটেলমেন্ট',
     person_lend: 'ব্যক্তিকে ধার', person_repay: 'ব্যক্তির ফেরত',
     sales_refund: 'বিক্রয় ফেরত (নগদ)',
+    person_borrow: 'ব্যক্তির কাছ থেকে ধার', person_payback: 'ধার ফেরত দেওয়া',
 };
 
 const MAX_CSV_ROWS = 20000;

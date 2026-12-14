@@ -93,6 +93,7 @@ const DEFAULT_COA = [
     { code: '2310', bn: 'কমিশন প্রদেয়',                en: 'Commission Payable',        type: 'liability', parent: '2000' },
     { code: '2400', bn: 'কাস্টমারের অগ্রিম/ক্রেডিট',     en: 'Customer Advances',         type: 'liability', parent: '2000' },
     { code: '2500', bn: 'অন্যান্য দেনা (Accrued)',       en: 'Accrued Expenses',          type: 'liability', parent: '2000' },
+    { code: '2510', bn: 'ব্যক্তির কাছ থেকে নেওয়া ধার',    en: 'Loans from Persons',        type: 'liability', parent: '2000' },
     // ── মালিকানা স্বত্ব ──
     { code: '3000', bn: 'মালিকানা স্বত্ব',               en: 'Equity',                    type: 'equity', group: true },
     { code: '3100', bn: 'মূলধন',                        en: 'Capital',                   type: 'equity', parent: '3000' },

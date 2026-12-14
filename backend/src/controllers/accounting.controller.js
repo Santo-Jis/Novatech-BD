@@ -7,7 +7,9 @@ const salesReturn = require('../services/salesReturn.service');
 const glReports = require('../services/glReports.service');
 const glPeriods = require('../services/glPeriods.service');
 const glCollections = require('../services/glCollections.service');
+const glPayables = require('../services/glPayables.service');
 const glReconcile = require('../services/glReconcile.service');
+const glLoans = require('../services/glLoans.service');
 
 // ============================================================
 // Accounting Phase 1 — Core General Ledger API (/api/accounting)
@@ -386,7 +388,48 @@ const collectionsReview = reportHandler('collectionsReview', async (c, req) => (
     list: await glCollections.listForReview(c, req.tenantId, req.query.status || 'submitted'),
 }));
 
+// ── Phase 4f — আমাদের দেনা (সাপ্লায়ার-ভিত্তিক) ──
+const payablesOverview = reportHandler('payablesOverview', async (c, req) => glPayables.payablesOverview(c, req.tenantId, {
+    supplier_payable: await glReconcile.glBalance(c, req.tenantId, '2100', 'credit'),
+    advance_paid: await glReconcile.glBalance(c, req.tenantId, '1400', 'debit'),
+    customer_credit: await glReconcile.glBalance(c, req.tenantId, '2400', 'credit'),
+}));
+
+// ── ব্যক্তির কাছ থেকে নেওয়া ধার / আমাদের দেনা (Phase 4g) ──
+const loansList = reportHandler('loansList', (c, req) => glLoans.listLenders(c, req.tenantId));
+const loansCreate = async (req, res) => {
+    try {
+        const data = await withTransaction(async (client) => {
+            const p = await glLoans.createLender(client, req.tenantId, req.body || {}, req.user.id, svc.todayBD());
+            await audit(client, req, 'GL_LOAN_PARTY_CREATE', 'gl_persons', { id: p.id, name: p.name, opening_due: (req.body || {}).opening_due });
+            return p;
+        });
+        return res.status(201).json({ success: true, data, message: 'যোগ হয়েছে।' });
+    } catch (e) { return send(res, e, 'loansCreate'); }
+};
+const loansAddEntry = async (req, res) => {
+    try {
+        const data = await withTransaction(async (client) => {
+            const r = await glLoans.addLoanEntry(client, req.tenantId, req.params.id, req.body || {}, req.user.id, svc.todayBD());
+            await audit(client, req, 'GL_LOAN_ENTRY', 'gl_person_entries', { id: r.entry.id, person_id: req.params.id, type: r.entry.entry_type, amount: r.entry.amount });
+            return r;
+        });
+        return res.status(201).json({ success: true, data, message: 'এন্ট্রি হয়েছে।' });
+    } catch (e) { return send(res, e, 'loansAddEntry'); }
+};
+const loansVoidEntry = async (req, res) => {
+    try {
+        const data = await withTransaction(async (client) => {
+            const r = await glLoans.voidLoanEntry(client, req.tenantId, req.params.entryId, (req.body || {}).reason, req.user.id, svc.todayBD());
+            await audit(client, req, 'GL_LOAN_ENTRY_VOID', 'gl_person_entries', { id: req.params.entryId, reason: (req.body || {}).reason });
+            return r;
+        });
+        return res.json({ success: true, data, message: 'এন্ট্রি বাতিল হয়েছে।' });
+    } catch (e) { return send(res, e, 'loansVoidEntry'); }
+};
+
 module.exports = {
+    loansList, loansCreate, loansAddEntry, loansVoidEntry,
     listAccounts, accountBalances, createAccount, updateAccount, deleteAccount,
     listPeriods, generatePeriods,
     listJournals, getJournal, createJournal, updateJournal, deleteJournal, postJournal, reverseJournal,
@@ -397,5 +440,5 @@ module.exports = {
     reportTrialBalance, reportProfitLoss, reportBalanceSheet,
     reconcileSubledgers, reconcileInventoryAdjust,
     periodsOverview, periodClose, periodReopen,
-    collectionsReview,
+    collectionsReview, payablesOverview,
 };
