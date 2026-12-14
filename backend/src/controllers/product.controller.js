@@ -23,6 +23,16 @@ const { getWorkerCommissionRateInfo } = require('../services/commission.service'
 // ============================================================
 const BASE64_IMAGE_RE = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/;
 
+// গ্যারান্টির মেয়াদ (মাস): ফাঁকা/null = নীতি সেট নেই | 0 = নন-গ্যারান্টি | 1..120 = মাস
+// ফেরত: { ok, value } — value null মানে "সেট নেই"
+const parseWarrantyMonths = (raw) => {
+    if (raw === undefined) return { ok: true, provided: false, value: null };
+    if (raw === null || raw === '') return { ok: true, provided: true, value: null };
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0 || n > 120) return { ok: false };
+    return { ok: true, provided: true, value: n };
+};
+
 const resolveImageUrl = async (rawUrl, folder, filenameHint) => {
     if (!rawUrl) return rawUrl;
 
@@ -113,7 +123,7 @@ const getProducts = async (req, res) => {
                     ${availableExpr} AS available_stock,
                     p.unit, p.is_active, p.updated_at,
                     p.image_url, p.description,
-                    p.discount, p.discount_type, p.vat, p.tax,
+                    p.discount, p.discount_type, p.vat, p.tax, p.warranty_months,
                     p.cost_price, p.brand, p.category_id, p.reorder_point,
                     c.name AS category_name, c.name_bn AS category_name_bn,
                     (p.stock <= COALESCE(p.reorder_point, 0)) AS is_low_stock
@@ -247,8 +257,13 @@ const createProduct = async (req, res) => {
             image_url, description,
             discount, discount_type,
             vat, tax,
-            cost_price, category_id, brand, reorder_point
+            cost_price, category_id, brand, reorder_point, warranty_months
         } = req.body;
+
+        const wm = parseWarrantyMonths(warranty_months);
+        if (!wm.ok) {
+            return res.status(400).json({ success: false, message: 'গ্যারান্টির মেয়াদ ০ থেকে ১২০ মাসের মধ্যে পূর্ণসংখ্যা হতে হবে (০ = নন-গ্যারান্টি)।' });
+        }
 
         if (!name || !sku || price === undefined) {
             return res.status(400).json({
@@ -265,8 +280,8 @@ const createProduct = async (req, res) => {
                 image_url, description,
                 discount, discount_type,
                 vat, tax, tenant_id,
-                cost_price, category_id, brand, reorder_point)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+                cost_price, category_id, brand, reorder_point, warranty_months)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
              RETURNING *`,
             [
                 name, sku, price, stock || 0, unit || 'pcs',
@@ -280,7 +295,8 @@ const createProduct = async (req, res) => {
                 cost_price    || 0,
                 category_id   || null,
                 brand         || null,
-                reorder_point || 0
+                reorder_point || 0,
+                wm.value
             ]
         );
 
@@ -329,8 +345,13 @@ const updateProduct = async (req, res) => {
             image_url, description,
             discount, discount_type,
             vat, tax,
-            cost_price, category_id, brand, reorder_point
+            cost_price, category_id, brand, reorder_point, warranty_months
         } = req.body;
+
+        const wm = parseWarrantyMonths(warranty_months);
+        if (!wm.ok) {
+            return res.status(400).json({ success: false, message: 'গ্যারান্টির মেয়াদ ০ থেকে ১২০ মাসের মধ্যে পূর্ণসংখ্যা হতে হবে (০ = নন-গ্যারান্টি)।' });
+        }
 
         // ✅ FIX: base64 এলে Cloudinary URL-এ রূপান্তর, DB-তে raw base64 নয়।
         // image_url না পাঠালে (undefined/null) resolveImageUrl অপরিবর্তিত
@@ -354,6 +375,9 @@ const updateProduct = async (req, res) => {
                 category_id   = COALESCE($15, category_id),
                 brand         = COALESCE($16, brand),
                 reorder_point = COALESCE($17, reorder_point),
+                -- warranty_months: COALESCE নয় — null ("সেট নেই") আর 0 ("নন-গ্যারান্টি") দুটোই বৈধ মান,
+                -- তাই শুধু ফিল্ডটা পাঠানো হলেই বদলায় ($19 ফ্ল্যাগ)
+                warranty_months = CASE WHEN $19::boolean THEN $18::smallint ELSE warranty_months END,
                 updated_at    = NOW()
              WHERE id = $12 AND tenant_id = $13
              RETURNING *`,
@@ -374,7 +398,9 @@ const updateProduct = async (req, res) => {
                 cost_price    ?? null,
                 category_id   ?? null,
                 brand         ?? null,
-                reorder_point ?? null
+                reorder_point ?? null,
+                wm.value,        // $18
+                wm.provided      // $19
             ]
         );
 

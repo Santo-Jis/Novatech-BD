@@ -131,7 +131,8 @@ const EMPTY_FORM = {
   description: '',
   discount: '', discount_type: 'flat',
   vat: '', tax: '',
-  cost_price: '', category_id: '', brand: '', reorder_point: ''
+  cost_price: '', category_id: '', brand: '', reorder_point: '',
+  warranty_months: ''   // '' = নীতি সেট নেই | '0' = নন-গ্যারান্টি | 'N' = N মাস
 }
 
 // ─── মার্জিন সারাংশ (শুধু admin/manager cost_price দেখতে পাবে) ──
@@ -258,6 +259,7 @@ export default function AdminProducts() {
       category_id:   product.category_id  || '',
       brand:         product.brand        || '',
       reorder_point: product.reorder_point ?? '',
+      warranty_months: product.warranty_months ?? '',   // 0 বৈধ মান (নন-গ্যারান্টি), তাই || নয়
     })
     setSelected(product)
     setTab('basic')
@@ -300,6 +302,9 @@ export default function AdminProducts() {
         cost_price:    parseFloat(form.cost_price)    || 0,
         reorder_point: parseInt(form.reorder_point)   || 0,
         category_id:   form.category_id || null,
+        // '' → null (নীতি সেট নেই); '0' → 0 (নন-গ্যারান্টি) — দুটো আলাদা, তাই || 0 নয়
+        warranty_months: form.warranty_months === '' || form.warranty_months === null
+          ? null : parseInt(form.warranty_months, 10),
       }
       if (modal === 'add') {
         await api.post('/products', payload)
@@ -635,6 +640,28 @@ export default function AdminProducts() {
               onChange={e => setField('reorder_point', e.target.value)}
               hint="স্টক এই সংখ্যার নিচে নামলে 'Low Stock' হিসেবে দেখাবে"
             />
+
+            <div className="flex flex-col gap-1">
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-300">🛡️ গ্যারান্টি</label>
+              <select
+                value={String(form.warranty_months)}
+                onChange={e => setField('warranty_months', e.target.value)}
+                className="w-full border rounded-xl px-3 py-2.5 text-sm border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary/20"
+              >
+                <option value="">সেট করা নেই (রিপ্লেসে ম্যানেজার সতর্কতা পাবেন)</option>
+                <option value="0">নন-গ্যারান্টি — রিপ্লেস হবে না</option>
+                {[1, 2, 3, 6, 9, 12, 18, 24, 36].map(m => (
+                  <option key={m} value={String(m)}>{m % 12 === 0 ? `${m / 12} বছর` : `${m} মাস`} গ্যারান্টি</option>
+                ))}
+                {/* তালিকায় নেই এমন মান (যেমন ৪ মাস) থাকলে সেটাও দেখাতে হবে, নইলে সেভে চুপচাপ বদলে যেত */}
+                {form.warranty_months !== '' && ![0, 1, 2, 3, 6, 9, 12, 18, 24, 36].includes(Number(form.warranty_months)) && (
+                  <option value={String(form.warranty_months)}>{form.warranty_months} মাস গ্যারান্টি</option>
+                )}
+              </select>
+              <p className="text-xs text-gray-400">
+                মেয়াদ গোনা হয় দোকানদারের বিক্রির তারিখ থেকে। নন-গ্যারান্টি পণ্যের রিপ্লেস রিকোয়েস্ট সিস্টেম নিজেই আটকে দেবে।
+              </p>
+            </div>
 
             {modal === 'edit' && selected && (
               <div className="p-4 border border-gray-200 dark:border-slate-600 rounded-xl space-y-3">

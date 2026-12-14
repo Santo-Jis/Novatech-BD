@@ -5,6 +5,7 @@ import { FiArrowLeft, FiPlus, FiTrash2, FiCamera, FiCheck, FiChevronDown } from 
 import api from '../../api/axios'
 import { toast } from 'react-hot-toast'
 import { useAppStore } from '../../store/app.store'  // ✅ FIX #5
+import { warrantyApplies, warrantyLabel } from '../../utils/warrantyDisplay'
 import ReturnSplitPicker from '../../components/ReturnSplitPicker'   // Phase 3b: টাকার ভাগের প্রস্তাব
 
 const REASONS = [
@@ -33,6 +34,13 @@ export default function ReturnForm() {
   const [loading,     setLoading]     = useState(true)
   const [openDropIdx, setOpenDropIdx] = useState(null)
   const [splitPref,   setSplitPref]   = useState({ mode: 'none' })
+
+  // ── গ্যারান্টি-রিপ্লেস (শুধু type='replacement' + কারণ ক্ষতিগ্রস্ত/অন্যান্য) ──
+  const [proofType,     setProofType]     = useState('verbal')   // 'card' | 'verbal'
+  const [shopSaleDate,  setShopSaleDate]  = useState('')
+  const [warrantyBlock, setWarrantyBlock] = useState(null)       // সার্ভার আটকালে: { message, blocked, can_request_exception }
+  const [wantException, setWantException] = useState(false)
+  const [exceptionNote, setExceptionNote] = useState('')
 
   useEffect(() => {
     const load = async () => {
@@ -82,6 +90,9 @@ export default function ReturnForm() {
     setPhotos(prev => [...prev, ...converted])
   }
 
+  const warrantyOn = warrantyApplies(type, reason)
+  const todayStr = new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10)
+
   const totalValue = items.reduce((sum, item) => {
     if (!item.product_id || !item.qty) return sum
     const prod = products.find(p => p.id === item.product_id)
@@ -96,7 +107,15 @@ export default function ReturnForm() {
     const validItems = items.filter(i => i.product_id && parseInt(i.qty) > 0)
     if (validItems.length === 0) { toast.error('কমপক্ষে একটি পণ্য দিন।'); return }
 
+    if (warrantyOn && proofType === 'card' && !shopSaleDate) {
+      toast.error('গ্যারান্টি কার্ডের তারিখ দিন, অথবা "মুখের কথা" বেছে নিন।'); return
+    }
+    if (warrantyOn && wantException && exceptionNote.trim().length < 5) {
+      toast.error('ব্যতিক্রমের কারণ লিখুন (কমপক্ষে ৫ অক্ষর)।'); return
+    }
+
     setSaleIdError('')  // ✅ FIX #5: submit-এ আগের error clear
+    setWarrantyBlock(null)
     setSubmitting(true)
     try {
       await api.post('/return/submit', {
@@ -105,14 +124,25 @@ export default function ReturnForm() {
         type, reason, note,
         items: validItems,
         photos,
+        // গ্যারান্টি-তথ্য শুধু প্রযোজ্য হলে পাঠানো হয় (বাকি ক্ষেত্রে আগের মতোই)
+        ...(warrantyOn && {
+          proof_type:     proofType,
+          shop_sale_date: proofType === 'card' ? shopSaleDate : undefined,
+          ...(wantException && { request_exception: true, exception_note: exceptionNote.trim() }),
+        }),
         settle_preference: type === 'return' && splitPref.mode !== 'none' ? splitPref : undefined
       })
       toast.success(type === 'return' ? 'রিটার্ন রিকোয়েস্ট পাঠানো হয়েছে!' : 'রিপ্লেসমেন্ট রিকোয়েস্ট পাঠানো হয়েছে!')
       navigate('/worker/return-history')
     } catch (e) {
       const msg = e.response?.data?.message || 'সমস্যা হয়েছে।'
+      // গ্যারান্টি-নিয়মে আটকালে: কারণ ফর্মেই দেখাও (toast মিলিয়ে যায়), ব্যতিক্রম চাওয়ার সুযোগ দাও
+      if (e.response?.status === 422 && e.response?.data?.code === 'WARRANTY_BLOCKED') {
+        const d = e.response.data
+        setWarrantyBlock({ message: d.message, can_request_exception: !!d.data?.can_request_exception })
+        toast.error('গ্যারান্টি-নিয়মে আটকে গেছে — নিচে কারণ দেখুন।')
       // ✅ FIX #5: sale_id 403 → field-এর নিচে inline error, অন্য error → toast
-      if (e.response?.status === 403 && saleId) {
+      } else if (e.response?.status === 403 && saleId) {
         setSaleIdError('এই Invoice ID আপনার নয় বা এই কাস্টমারের সাথে মেলে না। সরিয়ে আবার চেষ্টা করুন।')
       } else {
         toast.error(msg)
@@ -248,6 +278,13 @@ export default function ReturnForm() {
                   )}
                 </div>
 
+                {/* গ্যারান্টি ইঙ্গিত (শুধু রিপ্লেস + ক্ষতিগ্রস্ত/অন্যান্য) — চূড়ান্ত সিদ্ধান্ত সার্ভারের */}
+                {warrantyOn && item.product_id && (() => {
+                  const wl = warrantyLabel(products.find(p => p.id === item.product_id))
+                  const tone = wl.tone === 'bad' ? 'text-red-600' : wl.tone === 'warn' ? 'text-amber-600' : 'text-emerald-700'
+                  return <p className={`text-[11px] font-semibold mb-2 ${tone}`}>{wl.tone === 'bad' ? '⛔ ' : wl.tone === 'warn' ? '⚠️ ' : '🛡️ '}{wl.text}</p>
+                })()}
+
                 <div className="flex gap-2">
                   <input type="number" min="1" value={item.qty}
                     onChange={e => updateItem(i, 'qty', e.target.value)}
@@ -303,6 +340,61 @@ export default function ReturnForm() {
             )}
           </div>
         </div>
+
+        {/* ── গ্যারান্টি প্রমাণ (শুধু রিপ্লেস + ক্ষতিগ্রস্ত/অন্যান্য) ── */}
+        {warrantyOn && (
+          <div className="rounded-2xl border border-indigo-100 bg-indigo-50/50 p-3 space-y-3">
+            <p className="text-sm font-semibold text-gray-700">🛡️ গ্যারান্টি যাচাই</p>
+            <p className="text-xs text-gray-500">
+              গ্যারান্টির মেয়াদ গোনা হয় <b>দোকানদারের</b> বিক্রির তারিখ থেকে। কাস্টমারের গ্যারান্টি কার্ডে তারিখ থাকলে সেটা দিন।
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {[{ v: 'card', l: 'কার্ডে তারিখ আছে' }, { v: 'verbal', l: 'মুখের কথা' }].map(o => (
+                <button key={o.v} type="button" onClick={() => setProofType(o.v)}
+                  className={`py-2.5 rounded-xl border text-sm font-semibold transition-all
+                    ${proofType === o.v ? 'border-indigo-400 bg-white text-indigo-700 shadow-sm' : 'border-gray-200 text-gray-500 bg-white/60'}`}>
+                  {o.l}
+                </button>
+              ))}
+            </div>
+            {proofType === 'card' ? (
+              <div>
+                <label className="text-xs font-semibold text-gray-600 mb-1 block">দোকানের বিক্রির তারিখ (কার্ডে লেখা) *</label>
+                <input type="date" value={shopSaleDate} max={todayStr}
+                  onChange={e => setShopSaleDate(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-200 text-sm bg-white focus:outline-none focus:border-indigo-400" />
+              </div>
+            ) : (
+              <p className="text-[11px] text-amber-700 bg-amber-50 rounded-lg px-2.5 py-2">
+                মুখের কথায় তারিখ যাচাই করা যায় না — ম্যানেজার দেখে সিদ্ধান্ত নেবেন।
+              </p>
+            )}
+
+            {warrantyBlock && (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 space-y-2">
+                <p className="text-sm font-semibold text-red-700">⛔ রিপ্লেস গ্রহণ করা যায়নি</p>
+                <p className="text-xs text-red-700 leading-relaxed">{warrantyBlock.message}</p>
+                {warrantyBlock.can_request_exception ? (
+                  <>
+                    <label className="flex items-start gap-2 text-xs text-gray-700">
+                      <input type="checkbox" className="mt-0.5" checked={wantException}
+                        onChange={e => setWantException(e.target.checked)} />
+                      <span>তবুও ব্যতিক্রম হিসেবে ম্যানেজারের কাছে পাঠাতে চাই</span>
+                    </label>
+                    {wantException && (
+                      <textarea value={exceptionNote} onChange={e => setExceptionNote(e.target.value)} rows={2}
+                        placeholder="কেন ব্যতিক্রম দেওয়া উচিত? (কমপক্ষে ৫ অক্ষর)"
+                        className="w-full px-3 py-2 rounded-lg border border-red-200 text-sm bg-white focus:outline-none focus:border-red-400" />
+                    )}
+                    {wantException && <p className="text-[11px] text-gray-500">এখন আবার "পাঠান" চাপুন।</p>}
+                  </>
+                ) : (
+                  <p className="text-[11px] text-red-600">এই ক্ষেত্রে ব্যতিক্রম চাওয়া যায় না।</p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* নোট */}
         <div>

@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react'
 import { FiFilter, FiChevronDown, FiChevronUp, FiCheck, FiX } from 'react-icons/fi'
 import api from '../../api/axios'
 import { toast } from 'react-hot-toast'
+import { warrantyBadge, warrantyDetailLines } from '../../utils/warrantyDisplay'
 import ReturnSplitPicker, { splitToPref } from '../../components/ReturnSplitPicker'   // Phase 3b
 
 const STATUS_COLOR = {
@@ -19,6 +20,35 @@ const REASON_LABEL = {
   expired:'মেয়াদোত্তীর্ণ', customer_reject:'কাস্টমার অস্বীকার', other:'অন্যান্য'
 }
 
+const BADGE_TONE = {
+  bad:  'bg-red-100 text-red-700 border-red-200',
+  warn: 'bg-amber-100 text-amber-700 border-amber-200',
+  ok:   'bg-emerald-100 text-emerald-700 border-emerald-200',
+}
+
+// গ্যারান্টি-যাচাইয়ের ব্যাজ (warranty_check না থাকলে কিছুই দেখায় না — পুরনো/অপ্রযোজ্য রিকোয়েস্ট আগের মতো)
+function WarrantyBadge({ check }) {
+  const b = warrantyBadge(check)
+  if (!b) return null
+  return <span className={`text-xs px-2 py-0.5 rounded-full font-semibold border ${BADGE_TONE[b.tone]}`}>🛡️ {b.text}</span>
+}
+
+function WarrantyDetails({ check }) {
+  const lines = warrantyDetailLines(check)
+  if (lines.length === 0) return null
+  const isEx = check?.status === 'exception_requested'
+  return (
+    <div className={`rounded-xl px-3 py-2 border ${isEx ? 'bg-red-50 border-red-100' : 'bg-indigo-50/60 border-indigo-100'}`}>
+      <p className={`text-xs font-semibold mb-1 ${isEx ? 'text-red-700' : 'text-indigo-700'}`}>
+        🛡️ গ্যারান্টি যাচাই{isEx ? ' — নিয়মের ব্যতিক্রম চাওয়া হয়েছে' : ''}
+      </p>
+      <ul className="space-y-0.5">
+        {lines.map((l, i) => <li key={i} className="text-xs text-gray-700 leading-relaxed">• {l}</li>)}
+      </ul>
+    </div>
+  )
+}
+
 function ReviewModal({ rr, onClose, onDone }) {
   const [status,      setStatus]      = useState('')
   const [reviewNote,  setReviewNote]  = useState('')
@@ -27,6 +57,9 @@ function ReviewModal({ rr, onClose, onDone }) {
 
   const handleReview = async () => {
     if (!status) { toast.error('সিদ্ধান্ত বেছে নিন।'); return }
+    if (rr.warranty_check?.status === 'exception_requested' && status === 'approved' && reviewNote.trim().length < 5) {
+      toast.error('গ্যারান্টি-নিয়মের ব্যতিক্রম অনুমোদনে কারণ লিখুন (কমপক্ষে ৫ অক্ষর)।'); return
+    }
     setSubmitting(true)
     try {
       await api.patch(`/return/${rr.id}/review`, {
@@ -44,6 +77,8 @@ function ReviewModal({ rr, onClose, onDone }) {
     <div className="fixed inset-0 bg-black/50 z-50 flex items-end justify-center p-4">
       <div className="bg-white rounded-3xl w-full max-w-md p-5 space-y-4">
         <h3 className="font-bold text-gray-800 text-lg">রিভিউ করুন</h3>
+
+        <WarrantyDetails check={rr.warranty_check} />
 
         <div className="bg-gray-50 rounded-2xl p-3 space-y-1">
           <p className="text-sm font-semibold text-gray-700">{rr.sr_name}</p>
@@ -108,6 +143,7 @@ function ReturnCard({ rr, onReview }) {
             <span className={`text-xs px-2 py-0.5 rounded-full font-semibold border ${st}`}>
               {STATUS_LABEL[rr.status]}
             </span>
+            <WarrantyBadge check={rr.warranty_check} />
           </div>
           <p className="text-xs text-gray-500 mt-0.5">{rr.shop_name || rr.customer_name}</p>
           <p className="text-xs text-gray-400 mt-0.5">
@@ -132,6 +168,8 @@ function ReturnCard({ rr, onReview }) {
               </div>
             ))}
           </div>
+
+          <WarrantyDetails check={rr.warranty_check} />
 
           {rr.note && (
             <div className="bg-gray-50 rounded-xl px-3 py-2">

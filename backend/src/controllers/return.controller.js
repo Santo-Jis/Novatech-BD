@@ -2,6 +2,7 @@ const logger = require('../config/logger');
 const { query, withTransaction } = require('../config/db');
 const { calcFromProduct } = require('../services/price.utils');
 const { addLedgerEntry } = require('./ledger.controller');
+const { appliesTo, evaluateRequest, loadFacts } = require('../services/warranty.service');
 
 // ============================================================
 // POST /api/return/submit
@@ -16,6 +17,8 @@ const submitReturn = async (req, res) => {
             items = [],
             reason, note,
             photos = [],
+            // গ্যারান্টি-রিপ্লেসের জন্য (শুধু type='replacement' ও reason damaged/other-এ কাজে লাগে)
+            proof_type, shop_sale_date, request_exception, exception_note,
             settle_preference = null   // Phase 3b: টাকার ভাগের প্রস্তাব
         } = req.body;
 
@@ -118,6 +121,51 @@ const submitReturn = async (req, res) => {
             });
         }
 
+        // ─── গ্যারান্টি-নীতি (শুধু রিপ্লেস + নষ্ট/অন্য কারণ; বাকি সবকিছু আগের মতো) ───
+        let warrantyCheck = null;
+        if (appliesTo(type, reason)) {
+            // পরিমাণ অবশ্যই ধনাত্মক পূর্ণসংখ্যা — নইলে কেনা-পরিমাণের সীমা ফাঁকি দেওয়া যায়
+            if (processedItems.some(i => !Number.isInteger(i.qty) || i.qty <= 0)) {
+                return res.status(400).json({ success: false, message: 'পরিমাণ অবশ্যই ১ বা তার বেশি পূর্ণসংখ্যা হতে হবে।' });
+            }
+            // একই পণ্য একাধিক লাইনে দিয়ে সীমা এড়ানো ঠেকাতে পণ্যভিত্তিক যোগফল ধরা হয়
+            const qtyByProduct = new Map();
+            for (const i of processedItems) {
+                const k = String(i.product_id);
+                const cur = qtyByProduct.get(k) || { product_id: i.product_id, product_name: i.product_name, qty: 0 };
+                cur.qty += i.qty;
+                qtyByProduct.set(k, cur);
+            }
+            const facts = await loadFacts(query, {
+                tenantId: req.tenantId, customerId: customer_id,
+                productIds: [...qtyByProduct.keys()], saleId: sale_id || null,
+            });
+            const check = evaluateRequest({
+                items: [...qtyByProduct.values()], facts,
+                proofType: proof_type, shopSaleDate: shop_sale_date, shelfMonths: facts.shelfMonths,
+            });
+
+            if (check.status === 'blocked') {
+                const wantsException = request_exception === true || request_exception === 'true';
+                const exNote = String(exception_note || '').trim();
+                if (check.can_request_exception && wantsException) {
+                    if (exNote.length < 5) {
+                        return res.status(400).json({ success: false, message: 'ব্যতিক্রমের কারণ লিখুন (কমপক্ষে ৫ অক্ষর)।' });
+                    }
+                    check.status = 'exception_requested';
+                    check.exception = { requested_by: srId, note: exNote };
+                } else {
+                    return res.status(422).json({
+                        success: false,
+                        code: 'WARRANTY_BLOCKED',
+                        message: check.blocked.map(b => b.message).join(' '),
+                        data: { blocked: check.blocked, items: check.items, can_request_exception: check.can_request_exception },
+                    });
+                }
+            }
+            warrantyCheck = check;
+        }
+
         // ✅ Phase 3b: টাকা কীভাবে মেটানো হবে — SR-এর প্রস্তাব (ঐচ্ছিক)
         let proposedSplit = null;
         if (settle_preference && type === 'return') {
@@ -126,7 +174,9 @@ const submitReturn = async (req, res) => {
         }
         const result = await query(
             `INSERT INTO return_requests (sr_id, customer_id, sale_id, type, items,
-                 reason, note, photos, total_value, tenant_id, proposed_split) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+                 reason, note, photos, total_value, tenant_id,
+                 proof_type, shop_sale_date, warranty_check, proposed_split)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
              RETURNING *`,
             [
                 srId, customer_id, sale_id || null, type,
@@ -135,7 +185,10 @@ const submitReturn = async (req, res) => {
                 JSON.stringify(photos),
                 totalValue,
                 req.tenantId,  // $10 tenant_id
-                proposedSplit ? JSON.stringify(proposedSplit) : null  // $11 proposed_split
+                warrantyCheck ? warrantyCheck.proof_type : null,
+                warrantyCheck ? warrantyCheck.shop_sale_date : null,
+                warrantyCheck ? JSON.stringify(warrantyCheck) : null,
+                proposedSplit ? JSON.stringify(proposedSplit) : null,  // $14 proposed_split (Phase 3b)
             ]
         );
 
@@ -307,12 +360,26 @@ const reviewReturn = async (req, res) => {
             });
         }
 
+        // ব্যতিক্রম (গ্যারান্টি-নিয়ম ভেঙে) অনুমোদন করতে কারণ লিখতে হবে
+        const isException = rr.warranty_check && rr.warranty_check.status === 'exception_requested';
+        if (isException && status === 'approved' && String(review_note || '').trim().length < 5) {
+            return res.status(400).json({
+                success: false,
+                message: 'এটি গ্যারান্টি-নিয়মের ব্যতিক্রম অনুরোধ — অনুমোদনের কারণ লিখুন (কমপক্ষে ৫ অক্ষর)।'
+            });
+        }
+
         const result = await query(
             `UPDATE return_requests SET
                 status      = $1,
                 reviewed_by = $2,
                 review_note = $3,
                 reviewed_at = NOW(),
+                warranty_check = CASE
+                    WHEN warranty_check->>'status' = 'exception_requested'
+                    THEN warranty_check || jsonb_build_object('exception_decision',
+                         jsonb_build_object('decision', $1::text, 'by', $2::text, 'at', NOW()))
+                    ELSE warranty_check END,
                 proposed_split = COALESCE($6::jsonb, proposed_split)
              WHERE id = $4
              AND tenant_id = $5
