@@ -4,7 +4,7 @@ const { adjustDefaultWarehouseStock } = require('../services/warehouseStock.util
 const { uploadToCloudinary } = require('../services/employee.service'); // ✅ FIX: base64 ছবি Cloudinary-তে সরানোর জন্য
 const { withVersionedCache, bumpVersion } = require('../config/cache'); // ← Phase 1: product listing cache
 const { getWorkerCommissionRateInfo } = require('../services/commission.service'); // SR-এর প্রডাক্টপ্রতি কমিশন রেট
-const { getReplaceStats: loadReplaceStats } = require('../services/replaceStats.service'); // সিস্টেমের হিসাব করা আসল রিপ্লেস হার (শুধু তথ্য)
+const { getReplaceStats: loadReplaceStats, getReplaceRisk: loadReplaceRisk } = require('../services/replaceStats.service'); // সিস্টেমের হিসাব করা আসল রিপ্লেস হার (শুধু তথ্য)
 
 // ============================================================
 // ✅ FIX (২৬ আগস্ট ২০২৬): image_url raw base64 (data:image/...;base64,...)
@@ -45,6 +45,8 @@ const parseReplacePct = (raw) => {
     return { ok: true, provided: true, value: Math.round(n * 100) / 100 };
 };
 const REPLACE_PCT_ERR = 'আনুমানিক রিপ্লেসমেন্ট হার ০ থেকে ১০০ এর মধ্যে হতে হবে।';
+// সাপ্লায়ার ফেরত % — একই নিয়ম (ফাঁকা/null = সেট নেই | ০..১০০)
+const REFUND_PCT_ERR = 'সাপ্লায়ার ফেরতের হার ০ থেকে ১০০ এর মধ্যে হতে হবে।';
 
 const resolveImageUrl = async (rawUrl, folder, filenameHint) => {
     if (!rawUrl) return rawUrl;
@@ -136,7 +138,7 @@ const getProducts = async (req, res) => {
                     ${availableExpr} AS available_stock,
                     p.unit, p.is_active, p.updated_at,
                     p.image_url, p.description,
-                    p.discount, p.discount_type, p.vat, p.tax, p.warranty_months, p.expected_replace_pct,
+                    p.discount, p.discount_type, p.vat, p.tax, p.warranty_months, p.expected_replace_pct, p.supplier_refund_pct,
                     p.cost_price, p.brand, p.category_id, p.reorder_point,
                     c.name AS category_name, c.name_bn AS category_name_bn,
                     (p.stock <= COALESCE(p.reorder_point, 0)) AS is_low_stock
@@ -180,7 +182,7 @@ const getProducts = async (req, res) => {
         const canSeeCost = ['admin', 'manager'].includes(req.user?.role);
         let responseRows = canSeeCost
             ? rows
-            : rows.map(({ cost_price, expected_replace_pct, ...rest }) => rest);
+            : rows.map(({ cost_price, expected_replace_pct, supplier_refund_pct, ...rest }) => rest);
 
         // ✅ SR (worker) নিজের কমিশন রেট দেখতে পায়। ⚠️ ক্যাশের বাইরে, request-time-এ,
         // কারণ ক্যাশ tenant-জুড়ে শেয়ার্ড — SR-এর ব্যক্তিগত রেট সেখানে ঢুকলে এক SR-এর রেট
@@ -248,7 +250,7 @@ const getProduct = async (req, res) => {
         const canSeeCost = ['admin', 'manager'].includes(req.user?.role);
         const product = canSeeCost
             ? result.rows[0]
-            : (({ cost_price, expected_replace_pct, ...rest }) => rest)(result.rows[0]);
+            : (({ cost_price, expected_replace_pct, supplier_refund_pct, ...rest }) => rest)(result.rows[0]);
 
         return res.status(200).json({ success: true, data: product });
 
@@ -270,11 +272,13 @@ const createProduct = async (req, res) => {
             image_url, description,
             discount, discount_type,
             vat, tax,
-            cost_price, category_id, brand, reorder_point, warranty_months, expected_replace_pct
+            cost_price, category_id, brand, reorder_point, warranty_months, expected_replace_pct, supplier_refund_pct
         } = req.body;
 
         const rp = parseReplacePct(expected_replace_pct);
         if (!rp.ok) return res.status(400).json({ success: false, message: REPLACE_PCT_ERR });
+        const rf = parseReplacePct(supplier_refund_pct);
+        if (!rf.ok) return res.status(400).json({ success: false, message: REFUND_PCT_ERR });
 
         const wm = parseWarrantyMonths(warranty_months);
         if (!wm.ok) {
@@ -296,8 +300,8 @@ const createProduct = async (req, res) => {
                 image_url, description,
                 discount, discount_type,
                 vat, tax, tenant_id,
-                cost_price, category_id, brand, reorder_point, warranty_months, expected_replace_pct)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+                cost_price, category_id, brand, reorder_point, warranty_months, expected_replace_pct, supplier_refund_pct)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
              RETURNING *`,
             [
                 name, sku, price, stock || 0, unit || 'pcs',
@@ -313,7 +317,8 @@ const createProduct = async (req, res) => {
                 brand         || null,
                 reorder_point || 0,
                 wm.value,
-                rp.value
+                rp.value,
+                rf.value        // $19 supplier_refund_pct
             ]
         );
 
@@ -362,11 +367,13 @@ const updateProduct = async (req, res) => {
             image_url, description,
             discount, discount_type,
             vat, tax,
-            cost_price, category_id, brand, reorder_point, warranty_months, expected_replace_pct
+            cost_price, category_id, brand, reorder_point, warranty_months, expected_replace_pct, supplier_refund_pct
         } = req.body;
 
         const rp = parseReplacePct(expected_replace_pct);
         if (!rp.ok) return res.status(400).json({ success: false, message: REPLACE_PCT_ERR });
+        const rf = parseReplacePct(supplier_refund_pct);
+        if (!rf.ok) return res.status(400).json({ success: false, message: REFUND_PCT_ERR });
 
         const wm = parseWarrantyMonths(warranty_months);
         if (!wm.ok) {
@@ -400,6 +407,8 @@ const updateProduct = async (req, res) => {
                 warranty_months = CASE WHEN $19::boolean THEN $18::smallint ELSE warranty_months END,
                 -- expected_replace_pct: একই কারণে COALESCE নয় — null (সেট নেই) আর 0 (০%) আলাদা বৈধ মান
                 expected_replace_pct = CASE WHEN $21::boolean THEN $20::numeric ELSE expected_replace_pct END,
+                -- supplier_refund_pct: একই কারণে COALESCE নয় — null (সেট নেই) আর 0 আলাদা
+                supplier_refund_pct = CASE WHEN $23::boolean THEN $22::numeric ELSE supplier_refund_pct END,
                 updated_at    = NOW()
              WHERE id = $12 AND tenant_id = $13
              RETURNING *`,
@@ -424,7 +433,9 @@ const updateProduct = async (req, res) => {
                 wm.value,        // $18
                 wm.provided,     // $19
                 rp.value,        // $20
-                rp.provided      // $21
+                rp.provided,     // $21
+                rf.value,        // $22
+                rf.provided      // $23
             ]
         );
 
@@ -676,6 +687,24 @@ const getReplaceStats = async (req, res) => {
     }
 };
 
+// ============================================================
+// GET /api/products/replace-risk  (admin/manager)
+// ঝুঁকিপূর্ণ গ্যারান্টি-পণ্যের তালিকা: অনুমান কম / লোকসান — শুধু তথ্য।
+// ?all=1 দিলে সব গ্যারান্টি-পণ্য (শুধু সতর্কতাওয়ালা নয়)।
+// ============================================================
+const getReplaceRisk = async (req, res) => {
+    try {
+        const data = await loadReplaceRisk(query, {
+            tenantId: req.tenantId,
+            onlyFlagged: !(req.query.all === '1' || req.query.all === 'true'),
+        });
+        return res.status(200).json({ success: true, data });
+    } catch (error) {
+        logger.error('❌ getReplaceRisk Error:', error.message);
+        return res.status(500).json({ success: false, message: 'ঝুঁকির তালিকা আনতে সমস্যা হয়েছে।' });
+    }
+};
+
 module.exports = {
     getProducts,
     getProduct,
@@ -688,4 +717,5 @@ module.exports = {
     deleteProductImage,   // ✅ NEW (ফেজ ২)
     getProductAutocomplete, // ✅ NEW (ফেজ ২, commerce UX)
     getReplaceStats,
+    getReplaceRisk,
 };

@@ -16,6 +16,7 @@ const {
     deleteProductImage,   // ✅ NEW (ফেজ ২)
     getProductAutocomplete, // ✅ NEW (ফেজ ২, commerce UX)
     getReplaceStats,
+    getReplaceRisk,
 } = require('../controllers/product.controller');
 
 const {
@@ -64,6 +65,9 @@ router.get('/',     auth, getProducts);
 // ✅ NEW (ফেজ ২ — search autocomplete)। ⚠️ '/:id'-এর আগে থাকতে হবে,
 // নাহলে Express 'autocomplete'-কে :id হিসেবে ধরে নেবে।
 router.get('/autocomplete', auth, getProductAutocomplete);
+
+// ঝুঁকিপূর্ণ গ্যারান্টি-পণ্যের তালিকা (শুধু তথ্য)। ⚠️ '/:id'-এর আগে থাকতে হবে।
+router.get('/replace-risk', auth, allowRoles('admin', 'manager'), getReplaceRisk);
 
 // একটি পণ্যের বিস্তারিত
 router.get('/:id',  auth, getProduct);

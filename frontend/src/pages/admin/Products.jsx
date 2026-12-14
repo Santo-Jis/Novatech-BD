@@ -7,10 +7,11 @@ import Modal from '../../components/ui/Modal'
 import StockMovementsModal from '../../components/StockMovementsModal'
 import ProductGalleryModal from '../../components/ProductGalleryModal'
 import ProductImportModal from '../../components/ProductImportModal'
+import ReplaceRiskModal from '../../components/ReplaceRiskModal'
 import toast from 'react-hot-toast'
 import {
   FiPlus, FiEdit, FiPackage, FiTrendingUp,
-  FiImage, FiPercent, FiTag, FiInfo, FiDollarSign, FiX, FiPlusCircle, FiList, FiUpload, FiTruck
+  FiAlertTriangle, FiImage, FiPercent, FiTag, FiInfo, FiDollarSign, FiX, FiPlusCircle, FiList, FiUpload, FiTruck
 } from 'react-icons/fi'
 import { sellPriceAfterDiscount, computeMargin, normalizeReplacePct } from '../../utils/marginDisplay'
 
@@ -134,14 +135,15 @@ const EMPTY_FORM = {
   vat: '', tax: '',
   cost_price: '', category_id: '', brand: '', reorder_point: '',
   warranty_months: '',  // '' = নীতি সেট নেই | '0' = নন-গ্যারান্টি | 'N' = N মাস
-  expected_replace_pct: ''  // '' = সেট নেই | '0'..'100' (%) — শুধু গ্যারান্টি থাকলে প্রযোজ্য
+  expected_replace_pct: '', // '' = সেট নেই | '0'..'100' (%) — শুধু গ্যারান্টি থাকলে প্রযোজ্য
+  supplier_refund_pct: ''   // '' = সেট নেই (০% ধরা হয়) | '0'..'100' — সাপ্লায়ার নষ্ট মালের কত % ফেরত/বদলে দেয়
 }
 
 // ─── মার্জিন সারাংশ (শুধু admin/manager cost_price দেখতে পাবে) ──
-function MarginSummary({ price, costPrice, discount = 0, discountType = 'flat', replacePct = null }) {
+function MarginSummary({ price, costPrice, discount = 0, discountType = 'flat', replacePct = null, refundPct = null }) {
   // হিসাব utils/marginDisplay.js-এ (বিদ্যমান নামমাত্র-মার্জিনের সূত্র হুবহু অপরিবর্তিত)
   const { sellPrice, discAmt } = sellPriceAfterDiscount(price, discount, discountType)
-  const r = computeMargin({ price, sellPrice, cost: costPrice, replacePct })
+  const r = computeMargin({ price, sellPrice, cost: costPrice, replacePct, refundPct })
   if (!r) return null
   const c = parseFloat(costPrice) || 0
   const fmt = (n) => n.toLocaleString('en', { maximumFractionDigits: 2 })
@@ -167,8 +169,20 @@ function MarginSummary({ price, costPrice, discount = 0, discountType = 'flat', 
         <>
           <div className="flex justify-between text-gray-600 dark:text-gray-300 pt-1">
             <span>রিপ্লেসের সম্ভাব্য ক্ষতি ({r.replacePct}% × ক্রয়মূল্য)</span>
-            <span className="text-red-600">− ৳{fmt(r.loss)}</span>
+            <span className={r.refundPct > 0 ? 'text-gray-500' : 'text-red-600'}>− ৳{fmt(r.grossLoss)}</span>
           </div>
+          {r.refundPct > 0 && (
+            <>
+              <div className="flex justify-between text-gray-600 dark:text-gray-300">
+                <span>সাপ্লায়ার ফেরত ({r.refundPct}%)</span>
+                <span className="text-green-600">+ ৳{fmt(r.grossLoss - r.loss)}</span>
+              </div>
+              <div className="flex justify-between text-gray-600 dark:text-gray-300">
+                <span>নিট ক্ষতি</span>
+                <span className="text-red-600">− ৳{fmt(r.loss)}</span>
+              </div>
+            </>
+          )}
           <div className="flex justify-between font-bold text-gray-800 dark:text-gray-100 pt-1 border-t border-purple-200 dark:border-purple-700">
             <span>ঝুঁকি-সমন্বিত লাভ / ইউনিট</span>
             <span className={r.adjustedMargin >= 0 ? 'text-green-600' : 'text-red-600'}>
@@ -176,7 +190,9 @@ function MarginSummary({ price, costPrice, discount = 0, discountType = 'flat', 
             </span>
           </div>
           <p className="text-[10px] text-gray-400 leading-relaxed">
-            ধরা হয়েছে রিপ্লেস হওয়া প্রতিটি নষ্ট পিসের কেনা দামই ক্ষতি। সাপ্লায়ার নষ্ট মাল ফেরত নিলে আসল ক্ষতি এর চেয়ে কম।
+            {r.refundPct > 0
+              ? 'সাপ্লায়ার নষ্ট মালের যত % ফেরত/বদলে দেয় বলে বসানো, সেটুকু ক্ষতি থেকে বাদ গেছে।'
+              : 'ধরা হয়েছে রিপ্লেস হওয়া প্রতিটি নষ্ট পিসের কেনা দামই ক্ষতি। সাপ্লায়ার নষ্ট মাল ফেরত নিলে নিচে ফেরতের হার বসান — তখন আসল ক্ষতি কম দেখাবে।'}
           </p>
         </>
       )}
@@ -193,6 +209,7 @@ export default function AdminProducts() {
   const [selected,   setSelected]   = useState(null)
   // সিস্টেমের হিসাব করা আসল রিপ্লেস হার — শুধু তথ্য (লাভের হিসাবে ঢোকে না; সেখানে অ্যাডমিনের বসানো % চলে)
   const [replaceStats, setReplaceStats] = useState(null)   // null = লোড হয়নি/নেই
+  const [riskOpen, setRiskOpen] = useState(false)           // ঝুঁকিপূর্ণ পণ্যের তালিকা (শুধু তথ্য)
   const [form,       setForm]       = useState(EMPTY_FORM)
   const [adjustForm, setAdjustForm] = useState({ quantity: '', note: '' })
   const [saving,     setSaving]     = useState(false)
@@ -289,6 +306,8 @@ export default function AdminProducts() {
       warranty_months: product.warranty_months ?? '',   // 0 বৈধ মান (নন-গ্যারান্টি), তাই || নয়
       expected_replace_pct: product.expected_replace_pct === null || product.expected_replace_pct === undefined
         ? '' : String(parseFloat(product.expected_replace_pct)),   // pg numeric '5.00' → '5'; ০ বৈধ
+      supplier_refund_pct: product.supplier_refund_pct === null || product.supplier_refund_pct === undefined
+        ? '' : String(parseFloat(product.supplier_refund_pct)),
     })
     setSelected(product)
     setTab('basic')
@@ -319,6 +338,9 @@ export default function AdminProducts() {
     if (hasWarranty && form.expected_replace_pct !== '' && normalizeReplacePct(form.expected_replace_pct) === null) {
       toast.error('রিপ্লেসমেন্ট হার ০ থেকে ১০০ এর মধ্যে হতে হবে।'); return
     }
+    if (hasWarranty && form.supplier_refund_pct !== '' && normalizeReplacePct(form.supplier_refund_pct) === null) {
+      toast.error('সাপ্লায়ার ফেরতের হার ০ থেকে ১০০ এর মধ্যে হতে হবে।'); return
+    }
     if (!form.name || !form.sku || !form.price) {
       toast.error('নাম, SKU এবং মূল্য আবশ্যক।')
       setTab('basic')
@@ -341,6 +363,7 @@ export default function AdminProducts() {
           ? null : parseInt(form.warranty_months, 10),
         // গ্যারান্টি না থাকলে (সেট নেই / নন-গ্যারান্টি) হার থাকার মানে নেই — পুরনো মান রয়ে না যায়, তাই null
         expected_replace_pct: hasWarranty ? normalizeReplacePct(form.expected_replace_pct) : null,
+        supplier_refund_pct:  hasWarranty ? normalizeReplacePct(form.supplier_refund_pct)  : null,
       }
       if (modal === 'add') {
         await api.post('/products', payload)
@@ -426,7 +449,7 @@ export default function AdminProducts() {
           {parseFloat(row.cost_price) > 0 && parseFloat(row.price) > 0 && Number(row.warranty_months) > 0
             && normalizeReplacePct(row.expected_replace_pct) !== null && (
             <p className="text-[10px] text-rose-600" title={`রিপ্লেস ${parseFloat(row.expected_replace_pct)}% ধরে`}>
-              ঝুঁকি-সহ: {(((row.price - row.cost_price - (row.cost_price * parseFloat(row.expected_replace_pct)) / 100) / row.price) * 100).toFixed(0)}%
+              ঝুঁকি-সহ: {(((row.price - row.cost_price - ((row.cost_price * parseFloat(row.expected_replace_pct)) / 100) * (1 - (normalizeReplacePct(row.supplier_refund_pct) ?? 0) / 100)) / row.price) * 100).toFixed(0)}%
             </p>
           )}
           {(parseFloat(row.discount) > 0 || parseFloat(row.vat) > 0 || parseFloat(row.tax) > 0) && (
@@ -554,12 +577,25 @@ export default function AdminProducts() {
             onChange={e => setWarehouseFilter(e.target.value)}
             className="w-44"
           />
+          <Button variant="outline" icon={<FiAlertTriangle />} onClick={() => setRiskOpen(true)}>রিপ্লেস ঝুঁকি</Button>
           <Button variant="outline" icon={<FiUpload />} onClick={() => setImportOpen(true)}>বাল্ক ইম্পোর্ট</Button>
           <Button icon={<FiPlus />} onClick={openAdd}>নতুন পণ্য</Button>
         </div>
       </div>
 
       <Table columns={columns} data={products} loading={loading} emptyText="কোনো পণ্য নেই।" />
+
+      <ReplaceRiskModal
+        isOpen={riskOpen}
+        onClose={() => setRiskOpen(false)}
+        onOpenProduct={(id) => {
+          const prod = products.find(p => String(p.id) === String(id))
+          if (!prod) { toast.error('পণ্যটা বর্তমান তালিকায় নেই — ফিল্টার বদলে খুঁজুন।'); return }
+          setRiskOpen(false)
+          openEdit(prod)
+          setTab('pricing')
+        }}
+      />
 
       {/* ══════════════════════════════════════════
           ADD / EDIT MODAL
@@ -761,6 +797,7 @@ export default function AdminProducts() {
               />
               {/* আনুমানিক রিপ্লেস% — শুধু গ্যারান্টি থাকলে (নন-গ্যারান্টিতে রিপ্লেসই হয় না) */}
               {form.warranty_months !== '' && Number(form.warranty_months) > 0 ? (
+                <>
                 <Input
                   label="🛡️ আনুমানিক রিপ্লেসমেন্ট হার (%)"
                   type="number"
@@ -770,8 +807,20 @@ export default function AdminProducts() {
                   placeholder="যেমন ৫"
                   value={form.expected_replace_pct}
                   onChange={e => setField('expected_replace_pct', e.target.value)}
-                  hint="বিক্রির কত শতাংশ গ্যারান্টিতে রিপ্লেস হতে পারে। ফাঁকা রাখলে ঝুঁকি হিসাব হবে না। প্রথমে অনুমান বসান — কয়েক মাসে আসল হার জানা যাবে।"
+                  hint="বিক্রির কত শতাংশ গ্যারান্টিতে রিপ্লেস হতে পারে। ফাঁকা রাখলে ঝুঁকি হিসাব হবে না। প্রথমে অনুমান বসান — নিচে সিস্টেমের হিসাবের সাথে মিলিয়ে নিন।"
                 />
+                <Input
+                  label="↩️ সাপ্লায়ার নষ্ট মালের কত % ফেরত/বদলে দেয় (%)"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="1"
+                  placeholder="যেমন ৬০"
+                  value={form.supplier_refund_pct}
+                  onChange={e => setField('supplier_refund_pct', e.target.value)}
+                  hint="ফাঁকা বা ০ = সাপ্লায়ার কিছু ফেরত দেয় না (নষ্ট পিসের পুরো কেনা দাম ক্ষতি)। যত বসাবেন, ঝুঁকি-সমন্বিত লাভের ক্ষতি তত কমে।"
+                />
+                </>
               ) : (
                 <p className="text-[11px] text-gray-400">
                   🛡️ রিপ্লেসমেন্ট হার বসাতে "মূল তথ্য" ট্যাবে গ্যারান্টির মেয়াদ দিন (নন-গ্যারান্টি পণ্যে রিপ্লেস হয় না)।
@@ -799,6 +848,7 @@ export default function AdminProducts() {
                 price={form.price} costPrice={form.cost_price}
                 discount={form.discount} discountType={form.discount_type}
                 replacePct={form.warranty_months !== '' && Number(form.warranty_months) > 0 ? form.expected_replace_pct : null}
+                refundPct={form.warranty_months !== '' && Number(form.warranty_months) > 0 ? form.supplier_refund_pct : null}
               />
             </div>
 
