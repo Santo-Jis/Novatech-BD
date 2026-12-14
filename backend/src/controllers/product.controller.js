@@ -4,6 +4,7 @@ const { adjustDefaultWarehouseStock } = require('../services/warehouseStock.util
 const { uploadToCloudinary } = require('../services/employee.service'); // ✅ FIX: base64 ছবি Cloudinary-তে সরানোর জন্য
 const { withVersionedCache, bumpVersion } = require('../config/cache'); // ← Phase 1: product listing cache
 const { getWorkerCommissionRateInfo } = require('../services/commission.service'); // SR-এর প্রডাক্টপ্রতি কমিশন রেট
+const { getReplaceStats: loadReplaceStats } = require('../services/replaceStats.service'); // সিস্টেমের হিসাব করা আসল রিপ্লেস হার (শুধু তথ্য)
 
 // ============================================================
 // ✅ FIX (২৬ আগস্ট ২০২৬): image_url raw base64 (data:image/...;base64,...)
@@ -653,6 +654,28 @@ const getProductAutocomplete = async (req, res) => {
     }
 };
 
+// ============================================================
+// GET /api/products/:id/replace-stats  (admin/manager)
+// সিস্টেমের হিসাব করা আসল রিপ্লেসমেন্ট হার — শুধু তথ্য, লাভের হিসাবে ঢোকে না।
+// ============================================================
+const getReplaceStats = async (req, res) => {
+    try {
+        const id = req.params.id;
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id))) {
+            return res.status(400).json({ success: false, message: 'অবৈধ পণ্য আইডি।' });
+        }
+        const own = await query(`SELECT id FROM products WHERE id = $1 AND tenant_id = $2`, [id, req.tenantId]);
+        if (own.rows.length === 0) {
+            return res.status(404).json({ success: false, message: 'পণ্য পাওয়া যায়নি।' });
+        }
+        const data = await loadReplaceStats(query, { tenantId: req.tenantId, productId: id });
+        return res.status(200).json({ success: true, data });
+    } catch (error) {
+        logger.error('❌ getReplaceStats Error:', error.message);
+        return res.status(500).json({ success: false, message: 'হিসাব আনতে সমস্যা হয়েছে।' });
+    }
+};
+
 module.exports = {
     getProducts,
     getProduct,
@@ -664,4 +687,5 @@ module.exports = {
     addProductImage,      // ✅ NEW (ফেজ ২)
     deleteProductImage,   // ✅ NEW (ফেজ ২)
     getProductAutocomplete, // ✅ NEW (ফেজ ২, commerce UX)
+    getReplaceStats,
 };

@@ -15,6 +15,7 @@ const {
     addProductImage,      // ✅ NEW (ফেজ ২)
     deleteProductImage,   // ✅ NEW (ফেজ ২)
     getProductAutocomplete, // ✅ NEW (ফেজ ২, commerce UX)
+    getReplaceStats,
 } = require('../controllers/product.controller');
 
 const {
@@ -85,6 +86,13 @@ router.get('/:id/movements',
     auth,
     allowRoles('admin', 'manager'),
     getStockMovements
+);
+
+// সিস্টেমের হিসাব করা আসল রিপ্লেস হার (শুধু তথ্য)
+router.get('/:id/replace-stats',
+    auth,
+    allowRoles('admin', 'manager'),
+    getReplaceStats
 );
 
 // এই পণ্য কোন কোন সাপ্লায়ার দেয় — দাম তুলনাসহ (সস্তা আগে)

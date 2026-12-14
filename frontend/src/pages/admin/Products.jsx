@@ -191,6 +191,8 @@ export default function AdminProducts() {
   const [loading,    setLoading]    = useState(true)
   const [modal,      setModal]      = useState(null) // 'add' | 'edit' | 'adjust' | 'view'
   const [selected,   setSelected]   = useState(null)
+  // সিস্টেমের হিসাব করা আসল রিপ্লেস হার — শুধু তথ্য (লাভের হিসাবে ঢোকে না; সেখানে অ্যাডমিনের বসানো % চলে)
+  const [replaceStats, setReplaceStats] = useState(null)   // null = লোড হয়নি/নেই
   const [form,       setForm]       = useState(EMPTY_FORM)
   const [adjustForm, setAdjustForm] = useState({ quantity: '', note: '' })
   const [saving,     setSaving]     = useState(false)
@@ -235,6 +237,17 @@ export default function AdminProducts() {
 
   useEffect(() => { fetchCategories(); fetchWarehouses() }, [])
   useEffect(() => { fetchProducts() }, [warehouseFilter])
+
+  // পণ্য সম্পাদনা খুললে (এবং গ্যারান্টি থাকলে) সিস্টেমের হিসাব আনা। ব্যর্থ হলে চুপচাপ — ফর্ম ঠিক থাকে।
+  useEffect(() => {
+    setReplaceStats(null)
+    if (modal !== 'edit' || !selected?.id) return
+    let cancelled = false
+    api.get(`/products/${selected.id}/replace-stats`)
+      .then(res => { if (!cancelled) setReplaceStats(res.data.data) })
+      .catch(() => { /* silent */ })
+    return () => { cancelled = true }
+  }, [modal, selected?.id])
 
   const quickAddCategory = async () => {
     const name = window.prompt('নতুন ক্যাটাগরির নাম লিখুন:')
@@ -763,6 +776,24 @@ export default function AdminProducts() {
                 <p className="text-[11px] text-gray-400">
                   🛡️ রিপ্লেসমেন্ট হার বসাতে "মূল তথ্য" ট্যাবে গ্যারান্টির মেয়াদ দিন (নন-গ্যারান্টি পণ্যে রিপ্লেস হয় না)।
                 </p>
+              )}
+              {form.warranty_months !== '' && Number(form.warranty_months) > 0 && replaceStats && (
+                <div className="rounded-lg border border-sky-200 bg-sky-50 dark:bg-slate-700/40 dark:border-slate-600 px-3 py-2 text-xs text-sky-800 dark:text-sky-200">
+                  {replaceStats.enough_data ? (
+                    <>
+                      📊 সিস্টেমের হিসাবে সম্ভবত <b>{replaceStats.rate_pct}%</b>
+                      <span className="opacity-80"> — গত {replaceStats.window_months} মাসে {replaceStats.sold_qty} পিস বিক্রি, {replaceStats.replaced_qty} পিস রিপ্লেস</span>
+                    </>
+                  ) : (
+                    <>
+                      📊 সিস্টেমের হিসাব: <b>ডেটা কম</b>
+                      <span className="opacity-80"> — গত {replaceStats.window_months} মাসে মাত্র {replaceStats.sold_qty} পিস বিক্রি ({replaceStats.min_sold_qty}-এর কম হলে হার দেখানো হয় না)</span>
+                    </>
+                  )}
+                  <p className="mt-1 opacity-70">
+                    আনুমানিক হিসাব — শুধু তথ্য। লাভের হিসাবে ওপরে আপনার বসানো % ই ধরা হয়। রিপ্লেস অনেক সময় আগের বিক্রির পণ্যের হয় এবং দোকানদারের বিক্রি সিস্টেমে নেই, তাই সংখ্যাটা নিখুঁত নয়।
+                  </p>
+                </div>
               )}
               <MarginSummary
                 price={form.price} costPrice={form.cost_price}
