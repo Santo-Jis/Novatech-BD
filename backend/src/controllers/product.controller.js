@@ -33,6 +33,18 @@ const parseWarrantyMonths = (raw) => {
     return { ok: true, provided: true, value: n };
 };
 
+// আনুমানিক রিপ্লেসমেন্ট হার (%): ফাঁকা/null = সেট নেই | ০..১০০ (সর্বোচ্চ ২ দশমিক)
+// ⚠️ এটা ব্যবসার ক্ষতির অনুমান — cost_price-এর মতোই শুধু admin/manager দেখে (নিচে strip করা হয়)।
+const parseReplacePct = (raw) => {
+    if (raw === undefined) return { ok: true, provided: false, value: null };
+    if (raw === null || raw === '') return { ok: true, provided: true, value: null };
+    if (typeof raw !== 'number' && typeof raw !== 'string') return { ok: false };
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0 || n > 100) return { ok: false };
+    return { ok: true, provided: true, value: Math.round(n * 100) / 100 };
+};
+const REPLACE_PCT_ERR = 'আনুমানিক রিপ্লেসমেন্ট হার ০ থেকে ১০০ এর মধ্যে হতে হবে।';
+
 const resolveImageUrl = async (rawUrl, folder, filenameHint) => {
     if (!rawUrl) return rawUrl;
 
@@ -123,7 +135,7 @@ const getProducts = async (req, res) => {
                     ${availableExpr} AS available_stock,
                     p.unit, p.is_active, p.updated_at,
                     p.image_url, p.description,
-                    p.discount, p.discount_type, p.vat, p.tax, p.warranty_months,
+                    p.discount, p.discount_type, p.vat, p.tax, p.warranty_months, p.expected_replace_pct,
                     p.cost_price, p.brand, p.category_id, p.reorder_point,
                     c.name AS category_name, c.name_bn AS category_name_bn,
                     (p.stock <= COALESCE(p.reorder_point, 0)) AS is_low_stock
@@ -167,7 +179,7 @@ const getProducts = async (req, res) => {
         const canSeeCost = ['admin', 'manager'].includes(req.user?.role);
         let responseRows = canSeeCost
             ? rows
-            : rows.map(({ cost_price, ...rest }) => rest);
+            : rows.map(({ cost_price, expected_replace_pct, ...rest }) => rest);
 
         // ✅ SR (worker) নিজের কমিশন রেট দেখতে পায়। ⚠️ ক্যাশের বাইরে, request-time-এ,
         // কারণ ক্যাশ tenant-জুড়ে শেয়ার্ড — SR-এর ব্যক্তিগত রেট সেখানে ঢুকলে এক SR-এর রেট
@@ -235,7 +247,7 @@ const getProduct = async (req, res) => {
         const canSeeCost = ['admin', 'manager'].includes(req.user?.role);
         const product = canSeeCost
             ? result.rows[0]
-            : (({ cost_price, ...rest }) => rest)(result.rows[0]);
+            : (({ cost_price, expected_replace_pct, ...rest }) => rest)(result.rows[0]);
 
         return res.status(200).json({ success: true, data: product });
 
@@ -257,8 +269,11 @@ const createProduct = async (req, res) => {
             image_url, description,
             discount, discount_type,
             vat, tax,
-            cost_price, category_id, brand, reorder_point, warranty_months
+            cost_price, category_id, brand, reorder_point, warranty_months, expected_replace_pct
         } = req.body;
+
+        const rp = parseReplacePct(expected_replace_pct);
+        if (!rp.ok) return res.status(400).json({ success: false, message: REPLACE_PCT_ERR });
 
         const wm = parseWarrantyMonths(warranty_months);
         if (!wm.ok) {
@@ -280,8 +295,8 @@ const createProduct = async (req, res) => {
                 image_url, description,
                 discount, discount_type,
                 vat, tax, tenant_id,
-                cost_price, category_id, brand, reorder_point, warranty_months)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+                cost_price, category_id, brand, reorder_point, warranty_months, expected_replace_pct)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
              RETURNING *`,
             [
                 name, sku, price, stock || 0, unit || 'pcs',
@@ -296,7 +311,8 @@ const createProduct = async (req, res) => {
                 category_id   || null,
                 brand         || null,
                 reorder_point || 0,
-                wm.value
+                wm.value,
+                rp.value
             ]
         );
 
@@ -345,8 +361,11 @@ const updateProduct = async (req, res) => {
             image_url, description,
             discount, discount_type,
             vat, tax,
-            cost_price, category_id, brand, reorder_point, warranty_months
+            cost_price, category_id, brand, reorder_point, warranty_months, expected_replace_pct
         } = req.body;
+
+        const rp = parseReplacePct(expected_replace_pct);
+        if (!rp.ok) return res.status(400).json({ success: false, message: REPLACE_PCT_ERR });
 
         const wm = parseWarrantyMonths(warranty_months);
         if (!wm.ok) {
@@ -378,6 +397,8 @@ const updateProduct = async (req, res) => {
                 -- warranty_months: COALESCE নয় — null ("সেট নেই") আর 0 ("নন-গ্যারান্টি") দুটোই বৈধ মান,
                 -- তাই শুধু ফিল্ডটা পাঠানো হলেই বদলায় ($19 ফ্ল্যাগ)
                 warranty_months = CASE WHEN $19::boolean THEN $18::smallint ELSE warranty_months END,
+                -- expected_replace_pct: একই কারণে COALESCE নয় — null (সেট নেই) আর 0 (০%) আলাদা বৈধ মান
+                expected_replace_pct = CASE WHEN $21::boolean THEN $20::numeric ELSE expected_replace_pct END,
                 updated_at    = NOW()
              WHERE id = $12 AND tenant_id = $13
              RETURNING *`,
@@ -400,7 +421,9 @@ const updateProduct = async (req, res) => {
                 brand         ?? null,
                 reorder_point ?? null,
                 wm.value,        // $18
-                wm.provided      // $19
+                wm.provided,     // $19
+                rp.value,        // $20
+                rp.provided      // $21
             ]
         );
 

@@ -12,6 +12,7 @@ import {
   FiPlus, FiEdit, FiPackage, FiTrendingUp,
   FiImage, FiPercent, FiTag, FiInfo, FiDollarSign, FiX, FiPlusCircle, FiList, FiUpload, FiTruck
 } from 'react-icons/fi'
+import { sellPriceAfterDiscount, computeMargin, normalizeReplacePct } from '../../utils/marginDisplay'
 
 // ─── ছবি আপলোড প্রিভিউ কম্পোনেন্ট ──────────────────────────
 function ImageUpload({ value, onChange }) {
@@ -132,29 +133,25 @@ const EMPTY_FORM = {
   discount: '', discount_type: 'flat',
   vat: '', tax: '',
   cost_price: '', category_id: '', brand: '', reorder_point: '',
-  warranty_months: ''   // '' = নীতি সেট নেই | '0' = নন-গ্যারান্টি | 'N' = N মাস
+  warranty_months: '',  // '' = নীতি সেট নেই | '0' = নন-গ্যারান্টি | 'N' = N মাস
+  expected_replace_pct: ''  // '' = সেট নেই | '0'..'100' (%) — শুধু গ্যারান্টি থাকলে প্রযোজ্য
 }
 
 // ─── মার্জিন সারাংশ (শুধু admin/manager cost_price দেখতে পাবে) ──
-function MarginSummary({ price, costPrice, discount = 0, discountType = 'flat' }) {
-  const p = parseFloat(price)     || 0
+function MarginSummary({ price, costPrice, discount = 0, discountType = 'flat', replacePct = null }) {
+  // হিসাব utils/marginDisplay.js-এ (বিদ্যমান নামমাত্র-মার্জিনের সূত্র হুবহু অপরিবর্তিত)
+  const { sellPrice, discAmt } = sellPriceAfterDiscount(price, discount, discountType)
+  const r = computeMargin({ price, sellPrice, cost: costPrice, replacePct })
+  if (!r) return null
   const c = parseFloat(costPrice) || 0
-  if (!p || !c) return null
-
-  // ছাড় বাদ দিয়ে আসল বিক্রয়মূল্য ধরে লাভ হিসাব (VAT/Tax সরকারের টাকা, লাভে ধরা হয় না)
-  const d         = parseFloat(discount) || 0
-  const discAmt   = discountType === 'percent' ? (p * d) / 100 : d
-  const sellPrice = Math.max(0, p - discAmt)
-
-  const margin    = sellPrice - c
-  const marginPct = sellPrice > 0 ? (margin / sellPrice) * 100 : 0
+  const fmt = (n) => n.toLocaleString('en', { maximumFractionDigits: 2 })
 
   return (
     <div className="p-3 bg-purple-50 dark:bg-purple-900/20 rounded-xl text-xs space-y-1 border border-purple-100 dark:border-purple-800">
       <p className="font-semibold text-purple-700 dark:text-purple-300 text-sm mb-1">মার্জিন সারাংশ (শুধু আপনি দেখছেন)</p>
       {discAmt > 0 && (
         <div className="flex justify-between text-gray-600 dark:text-gray-300">
-          <span>ছাড়ের পর বিক্রয়মূল্য</span><span>৳{sellPrice.toLocaleString('en', { maximumFractionDigits: 2 })}</span>
+          <span>ছাড়ের পর বিক্রয়মূল্য</span><span>৳{fmt(sellPrice)}</span>
         </div>
       )}
       <div className="flex justify-between text-gray-600 dark:text-gray-300">
@@ -162,10 +159,27 @@ function MarginSummary({ price, costPrice, discount = 0, discountType = 'flat' }
       </div>
       <div className="flex justify-between font-bold text-gray-800 dark:text-gray-100 pt-1 border-t border-purple-200 dark:border-purple-700">
         <span>লাভ / ইউনিট{discAmt > 0 ? ' (ছাড়ের পর)' : ''}</span>
-        <span className={margin >= 0 ? 'text-green-600' : 'text-red-600'}>
-          ৳{margin.toLocaleString('en', { maximumFractionDigits: 2 })} ({marginPct.toFixed(1)}%)
+        <span className={r.margin >= 0 ? 'text-green-600' : 'text-red-600'}>
+          ৳{fmt(r.margin)} ({r.marginPct.toFixed(1)}%)
         </span>
       </div>
+      {r.replacePct !== null && (
+        <>
+          <div className="flex justify-between text-gray-600 dark:text-gray-300 pt-1">
+            <span>রিপ্লেসের সম্ভাব্য ক্ষতি ({r.replacePct}% × ক্রয়মূল্য)</span>
+            <span className="text-red-600">− ৳{fmt(r.loss)}</span>
+          </div>
+          <div className="flex justify-between font-bold text-gray-800 dark:text-gray-100 pt-1 border-t border-purple-200 dark:border-purple-700">
+            <span>ঝুঁকি-সমন্বিত লাভ / ইউনিট</span>
+            <span className={r.adjustedMargin >= 0 ? 'text-green-600' : 'text-red-600'}>
+              ৳{fmt(r.adjustedMargin)} ({r.adjustedPct.toFixed(1)}%)
+            </span>
+          </div>
+          <p className="text-[10px] text-gray-400 leading-relaxed">
+            ধরা হয়েছে রিপ্লেস হওয়া প্রতিটি নষ্ট পিসের কেনা দামই ক্ষতি। সাপ্লায়ার নষ্ট মাল ফেরত নিলে আসল ক্ষতি এর চেয়ে কম।
+          </p>
+        </>
+      )}
     </div>
   )
 }
@@ -260,6 +274,8 @@ export default function AdminProducts() {
       brand:         product.brand        || '',
       reorder_point: product.reorder_point ?? '',
       warranty_months: product.warranty_months ?? '',   // 0 বৈধ মান (নন-গ্যারান্টি), তাই || নয়
+      expected_replace_pct: product.expected_replace_pct === null || product.expected_replace_pct === undefined
+        ? '' : String(parseFloat(product.expected_replace_pct)),   // pg numeric '5.00' → '5'; ০ বৈধ
     })
     setSelected(product)
     setTab('basic')
@@ -285,6 +301,11 @@ export default function AdminProducts() {
   }
 
   const saveProduct = async () => {
+    // গ্যারান্টি আছে কিনা (০ = নন-গ্যারান্টি, '' = সেট নেই) — শুধু আছে হলে রিপ্লেস% অর্থবহ
+    const hasWarranty = form.warranty_months !== '' && Number(form.warranty_months) > 0
+    if (hasWarranty && form.expected_replace_pct !== '' && normalizeReplacePct(form.expected_replace_pct) === null) {
+      toast.error('রিপ্লেসমেন্ট হার ০ থেকে ১০০ এর মধ্যে হতে হবে।'); return
+    }
     if (!form.name || !form.sku || !form.price) {
       toast.error('নাম, SKU এবং মূল্য আবশ্যক।')
       setTab('basic')
@@ -305,6 +326,8 @@ export default function AdminProducts() {
         // '' → null (নীতি সেট নেই); '0' → 0 (নন-গ্যারান্টি) — দুটো আলাদা, তাই || 0 নয়
         warranty_months: form.warranty_months === '' || form.warranty_months === null
           ? null : parseInt(form.warranty_months, 10),
+        // গ্যারান্টি না থাকলে (সেট নেই / নন-গ্যারান্টি) হার থাকার মানে নেই — পুরনো মান রয়ে না যায়, তাই null
+        expected_replace_pct: hasWarranty ? normalizeReplacePct(form.expected_replace_pct) : null,
       }
       if (modal === 'add') {
         await api.post('/products', payload)
@@ -385,6 +408,12 @@ export default function AdminProducts() {
           {parseFloat(row.cost_price) > 0 && (
             <p className="text-[10px] text-purple-600">
               মার্জিন: {(((row.price - row.cost_price) / row.price) * 100).toFixed(0)}%
+            </p>
+          )}
+          {parseFloat(row.cost_price) > 0 && parseFloat(row.price) > 0 && Number(row.warranty_months) > 0
+            && normalizeReplacePct(row.expected_replace_pct) !== null && (
+            <p className="text-[10px] text-rose-600" title={`রিপ্লেস ${parseFloat(row.expected_replace_pct)}% ধরে`}>
+              ঝুঁকি-সহ: {(((row.price - row.cost_price - (row.cost_price * parseFloat(row.expected_replace_pct)) / 100) / row.price) * 100).toFixed(0)}%
             </p>
           )}
           {(parseFloat(row.discount) > 0 || parseFloat(row.vat) > 0 || parseFloat(row.tax) > 0) && (
@@ -717,7 +746,29 @@ export default function AdminProducts() {
                 onChange={e => setField('cost_price', e.target.value)}
                 hint="এটা শুধু Admin/Manager দেখতে পাবে — worker বা customer দেখবে না"
               />
-              <MarginSummary price={form.price} costPrice={form.cost_price} discount={form.discount} discountType={form.discount_type} />
+              {/* আনুমানিক রিপ্লেস% — শুধু গ্যারান্টি থাকলে (নন-গ্যারান্টিতে রিপ্লেসই হয় না) */}
+              {form.warranty_months !== '' && Number(form.warranty_months) > 0 ? (
+                <Input
+                  label="🛡️ আনুমানিক রিপ্লেসমেন্ট হার (%)"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.1"
+                  placeholder="যেমন ৫"
+                  value={form.expected_replace_pct}
+                  onChange={e => setField('expected_replace_pct', e.target.value)}
+                  hint="বিক্রির কত শতাংশ গ্যারান্টিতে রিপ্লেস হতে পারে। ফাঁকা রাখলে ঝুঁকি হিসাব হবে না। প্রথমে অনুমান বসান — কয়েক মাসে আসল হার জানা যাবে।"
+                />
+              ) : (
+                <p className="text-[11px] text-gray-400">
+                  🛡️ রিপ্লেসমেন্ট হার বসাতে "মূল তথ্য" ট্যাবে গ্যারান্টির মেয়াদ দিন (নন-গ্যারান্টি পণ্যে রিপ্লেস হয় না)।
+                </p>
+              )}
+              <MarginSummary
+                price={form.price} costPrice={form.cost_price}
+                discount={form.discount} discountType={form.discount_type}
+                replacePct={form.warranty_months !== '' && Number(form.warranty_months) > 0 ? form.expected_replace_pct : null}
+              />
             </div>
 
             {/* Discount */}
