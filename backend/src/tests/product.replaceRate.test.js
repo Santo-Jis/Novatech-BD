@@ -85,7 +85,7 @@ describe('createProduct — expected_replace_pct', () => {
         const { res, params, sql } = await run({ expected_replace_pct: 5 });
         expect(res.status).toHaveBeenCalledWith(201);
         expect(sql).toContain('expected_replace_pct');
-        expect(params).toHaveLength(19);   // $19 = supplier_refund_pct (সাপ্লায়ার ফেরত%)
+        expect(params).toHaveLength(20);   // $19 = supplier_refund_pct, $20 = brand_id
         expect(params[17]).toBe(5);
     });
     test('"৫.২৫৭" → ২ দশমিকে গোল: ৫.২৬', async () => {

@@ -4,7 +4,8 @@ const { adjustDefaultWarehouseStock } = require('../services/warehouseStock.util
 const { uploadToCloudinary } = require('../services/employee.service'); // ✅ FIX: base64 ছবি Cloudinary-তে সরানোর জন্য
 const { withVersionedCache, bumpVersion } = require('../config/cache'); // ← Phase 1: product listing cache
 const { getWorkerCommissionRateInfo } = require('../services/commission.service'); // SR-এর প্রডাক্টপ্রতি কমিশন রেট
-const { getReplaceStats: loadReplaceStats, getReplaceRisk: loadReplaceRisk } = require('../services/replaceStats.service'); // সিস্টেমের হিসাব করা আসল রিপ্লেস হার (শুধু তথ্য)
+const { getReplaceStats: loadReplaceStats, getReplaceRisk: loadReplaceRisk } = require('../services/replaceStats.service');
+const { resolveBrand, cleanBrandName } = require('../services/brand.service'); // ব্র্যান্ড এক বানানে আনা (case/স্পেস-নিরপেক্ষ) // সিস্টেমের হিসাব করা আসল রিপ্লেস হার (শুধু তথ্য)
 
 // ============================================================
 // ✅ FIX (২৬ আগস্ট ২০২৬): image_url raw base64 (data:image/...;base64,...)
@@ -139,7 +140,7 @@ const getProducts = async (req, res) => {
                     p.unit, p.is_active, p.updated_at,
                     p.image_url, p.description,
                     p.discount, p.discount_type, p.vat, p.tax, p.warranty_months, p.expected_replace_pct, p.supplier_refund_pct,
-                    p.cost_price, p.brand, p.category_id, p.reorder_point,
+                    p.cost_price, p.brand, p.brand_id, p.category_id, p.reorder_point,
                     c.name AS category_name, c.name_bn AS category_name_bn,
                     (p.stock <= COALESCE(p.reorder_point, 0)) AS is_low_stock
                     ${warehouseSelect}
@@ -294,14 +295,15 @@ const createProduct = async (req, res) => {
 
         // ✅ FIX: base64 এলে Cloudinary URL-এ রূপান্তর, DB-তে raw base64 নয়
         const resolvedImageUrl = await resolveImageUrl(image_url, 'products', sku);
+        const br = await resolveBrand(query, req.tenantId, brand);   // null = ব্র্যান্ড দেওয়া হয়নি
 
         const result = await query(
             `INSERT INTO products (name, sku, price, stock, unit,
                 image_url, description,
                 discount, discount_type,
                 vat, tax, tenant_id,
-                cost_price, category_id, brand, reorder_point, warranty_months, expected_replace_pct, supplier_refund_pct)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+                cost_price, category_id, brand, reorder_point, warranty_months, expected_replace_pct, supplier_refund_pct, brand_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
              RETURNING *`,
             [
                 name, sku, price, stock || 0, unit || 'pcs',
@@ -314,11 +316,12 @@ const createProduct = async (req, res) => {
                 req.tenantId,   // $12 tenant_id
                 cost_price    || 0,
                 category_id   || null,
-                brand         || null,
+                br ? br.name : null,   // সঠিক বানান (brands.name) — "cico tech" লিখলেও "Cico Tech"
                 reorder_point || 0,
                 wm.value,
                 rp.value,
-                rf.value        // $19 supplier_refund_pct
+                rf.value,       // $19 supplier_refund_pct
+                br ? br.id : null   // $20 brand_id
             ]
         );
 
@@ -345,6 +348,7 @@ const createProduct = async (req, res) => {
 
     } catch (error) {
         logger.error('❌ Create Product Error:', error.message);
+        if (error.code === 'BRAND_NAME_INVALID') return res.status(400).json({ success: false, message: error.message });
         if (error.code === '23505') {
             return res.status(400).json({ success: false, message: 'এই SKU আগে থেকেই আছে।' });
         }
@@ -385,6 +389,10 @@ const updateProduct = async (req, res) => {
         // রিটার্ন করে, তাই COALESCE-এর পার্শিয়াল-আপডেট আচরণ ঠিক থাকে।
         const resolvedImageUrl = await resolveImageUrl(image_url, 'products', req.params.id);
 
+        const brandProvided = typeof brand === 'string';
+        const brandClear   = brandProvided && cleanBrandName(brand) === '';
+        const br = brandProvided && !brandClear ? await resolveBrand(query, req.tenantId, brand) : null;
+
         const result = await query(
             `UPDATE products SET
                 name          = COALESCE($1,  name),
@@ -400,7 +408,9 @@ const updateProduct = async (req, res) => {
                 tax           = COALESCE($11, tax),
                 cost_price    = COALESCE($14, cost_price),
                 category_id   = COALESCE($15, category_id),
-                brand         = COALESCE($16, brand),
+                -- brand/brand_id: ফাঁকা স্ট্রিং পাঠালে ($25) ব্র্যান্ড মুছে যায়; না পাঠালে অপরিবর্তিত
+                brand         = CASE WHEN $25::boolean THEN NULL ELSE COALESCE($16, brand) END,
+                brand_id      = CASE WHEN $25::boolean THEN NULL ELSE COALESCE($24::uuid, brand_id) END,
                 reorder_point = COALESCE($17, reorder_point),
                 -- warranty_months: COALESCE নয় — null ("সেট নেই") আর 0 ("নন-গ্যারান্টি") দুটোই বৈধ মান,
                 -- তাই শুধু ফিল্ডটা পাঠানো হলেই বদলায় ($19 ফ্ল্যাগ)
@@ -428,14 +438,16 @@ const updateProduct = async (req, res) => {
                 req.tenantId,   // $13 tenant_id
                 cost_price    ?? null,
                 category_id   ?? null,
-                brand         ?? null,
+                br ? br.name : null,   // $16 — সঠিক বানান
                 reorder_point ?? null,
                 wm.value,        // $18
                 wm.provided,     // $19
                 rp.value,        // $20
                 rp.provided,     // $21
                 rf.value,        // $22
-                rf.provided      // $23
+                rf.provided,     // $23
+                br ? br.id : null,   // $24 brand_id
+                brandClear       // $25 ব্র্যান্ড মুছুন
             ]
         );
 
@@ -453,6 +465,7 @@ const updateProduct = async (req, res) => {
 
     } catch (error) {
         logger.error('❌ Update Product Error:', error.message);
+        if (error.code === 'BRAND_NAME_INVALID') return res.status(400).json({ success: false, message: error.message });
         if (error.message === 'IMAGE_UPLOAD_FAILED') {
             return res.status(502).json({ success: false, message: 'ছবি আপলোড ব্যর্থ হয়েছে, আবার চেষ্টা করুন।' });
         }

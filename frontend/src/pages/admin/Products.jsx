@@ -8,6 +8,7 @@ import StockMovementsModal from '../../components/StockMovementsModal'
 import ProductGalleryModal from '../../components/ProductGalleryModal'
 import ProductImportModal from '../../components/ProductImportModal'
 import ReplaceRiskModal from '../../components/ReplaceRiskModal'
+import BrandManagerModal from '../../components/BrandManagerModal'
 import toast from 'react-hot-toast'
 import {
   FiPlus, FiEdit, FiPackage, FiTrendingUp,
@@ -210,6 +211,8 @@ export default function AdminProducts() {
   // সিস্টেমের হিসাব করা আসল রিপ্লেস হার — শুধু তথ্য (লাভের হিসাবে ঢোকে না; সেখানে অ্যাডমিনের বসানো % চলে)
   const [replaceStats, setReplaceStats] = useState(null)   // null = লোড হয়নি/নেই
   const [riskOpen, setRiskOpen] = useState(false)           // ঝুঁকিপূর্ণ পণ্যের তালিকা (শুধু তথ্য)
+  const [brandsOpen, setBrandsOpen] = useState(false)       // ব্র্যান্ড ও কোম্পানি পাতা
+  const [brandList, setBrandList]   = useState([])          // ব্র্যান্ডের নির্দিষ্ট তালিকা (ফর্মের সাজেশন)
   const [form,       setForm]       = useState(EMPTY_FORM)
   const [adjustForm, setAdjustForm] = useState({ quantity: '', note: '' })
   const [saving,     setSaving]     = useState(false)
@@ -252,7 +255,11 @@ export default function AdminProducts() {
     } catch { /* ফিল্টার ড্রপডাউন খালি থাকবে, বাকি পেইজ কাজ করবে */ }
   }
 
-  useEffect(() => { fetchCategories(); fetchWarehouses() }, [])
+  const fetchBrands = async () => {
+    try { const res = await api.get('/brands'); setBrandList(res.data.data || []) }
+    catch { /* silent — ফর্ম সাধারণ টেক্সট হিসেবেই চলবে */ }
+  }
+  useEffect(() => { fetchCategories(); fetchWarehouses(); fetchBrands() }, [])
   useEffect(() => { fetchProducts() }, [warehouseFilter])
 
   // পণ্য সম্পাদনা খুললে (এবং গ্যারান্টি থাকলে) সিস্টেমের হিসাব আনা। ব্যর্থ হলে চুপচাপ — ফর্ম ঠিক থাকে।
@@ -577,6 +584,7 @@ export default function AdminProducts() {
             onChange={e => setWarehouseFilter(e.target.value)}
             className="w-44"
           />
+          <Button variant="outline" onClick={() => setBrandsOpen(true)}>🏷️ ব্র্যান্ড ও কোম্পানি</Button>
           <Button variant="outline" icon={<FiAlertTriangle />} onClick={() => setRiskOpen(true)}>রিপ্লেস ঝুঁকি</Button>
           <Button variant="outline" icon={<FiUpload />} onClick={() => setImportOpen(true)}>বাল্ক ইম্পোর্ট</Button>
           <Button icon={<FiPlus />} onClick={openAdd}>নতুন পণ্য</Button>
@@ -584,6 +592,12 @@ export default function AdminProducts() {
       </div>
 
       <Table columns={columns} data={products} loading={loading} emptyText="কোনো পণ্য নেই।" />
+
+      <BrandManagerModal
+        isOpen={brandsOpen}
+        onClose={() => setBrandsOpen(false)}
+        onChanged={() => { fetchBrands(); fetchProducts() }}
+      />
 
       <ReplaceRiskModal
         isOpen={riskOpen}
@@ -666,12 +680,34 @@ export default function AdminProducts() {
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <Input
-                label="ব্র্যান্ড"
-                placeholder="যেমন: Nestle"
-                value={form.brand}
-                onChange={e => setField('brand', e.target.value)}
-              />
+              <div>
+                <Input
+                  label="ব্র্যান্ড"
+                  placeholder="যেমন: Nestle"
+                  list="brand-options"
+                  value={form.brand}
+                  onChange={e => setField('brand', e.target.value)}
+                  // বড়/ছোট হাত মিললে তালিকার সঠিক বানানটা বসিয়ে দেওয়া (সার্ভারও একই কাজ করে)
+                  onBlur={() => {
+                    const k = form.brand.replace(/\s+/g, ' ').trim().toLowerCase()
+                    const hit = brandList.find(b => b.name.toLowerCase() === k)
+                    if (hit && hit.name !== form.brand) setField('brand', hit.name)
+                    else if (!hit && form.brand !== form.brand.replace(/\s+/g, ' ').trim()) setField('brand', form.brand.replace(/\s+/g, ' ').trim())
+                  }}
+                />
+                <datalist id="brand-options">
+                  {brandList.map(b => <option key={b.id} value={b.name} />)}
+                </datalist>
+                {(() => {
+                  const k = form.brand.replace(/\s+/g, ' ').trim().toLowerCase()
+                  if (!k) return null
+                  const hit = brandList.find(b => b.name.toLowerCase() === k)
+                  if (!hit) return <p className="text-[11px] text-blue-500 mt-1">নতুন ব্র্যান্ড হিসেবে যোগ হবে।</p>
+                  return hit.supplier_name
+                    ? <p className="text-[11px] text-gray-400 mt-1">🏢 কোম্পানি: {hit.supplier_name}</p>
+                    : (hit.supplier_id === undefined ? null : <p className="text-[11px] text-amber-600 mt-1">⚠️ এই ব্র্যান্ডের কোম্পানি বসানো নেই</p>)
+                })()}
+              </div>
               <div className="flex flex-col gap-1">
                 <label className="text-sm font-medium text-gray-700 dark:text-gray-300">ক্যাটাগরি</label>
                 <div className="flex gap-1.5">
@@ -1166,7 +1202,7 @@ export default function AdminProducts() {
       <ProductImportModal
         isOpen={importOpen}
         onClose={() => setImportOpen(false)}
-        onImported={() => { fetchProducts(); fetchCategories() }}
+        onImported={() => { fetchProducts(); fetchCategories(); fetchBrands() }}
       />
     </div>
   )

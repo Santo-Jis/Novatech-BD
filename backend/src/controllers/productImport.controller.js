@@ -3,6 +3,7 @@ const { bumpVersion } = require('../config/cache'); // ← P1-5: import-এর �
 const { query, withTransaction } = require('../config/db');
 const { adjustDefaultWarehouseStock } = require('../services/warehouseStock.utils'); // ← per-warehouse স্টক ধাপ ৪
 const { parseCSV, rowsToObjects, buildCSV } = require('../services/csv.utils');
+const { resolveBrand } = require('../services/brand.service'); // ব্র্যান্ড এক বানানে ("cico tech" → "Cico Tech")
 const {
     TEMPLATE_HEADERS,
     REQUIRED_HEADERS,
@@ -221,6 +222,7 @@ const commitImport = async (req, res) => {
                 : null;
 
             try {
+                const br = await resolveBrand(query, tenantId, d.brand);   // ফাঁকা হলে null
                 if (r.existing_product_id) {
                     // ── UPDATE (স্টক বাদে — স্টক এডজাস্ট আলাদা ফিচার) ──
                     await query(
@@ -237,6 +239,7 @@ const commitImport = async (req, res) => {
                             cost_price    = $10,
                             category_id   = COALESCE($11, category_id),
                             brand         = COALESCE(NULLIF($12, ''), brand),
+                            brand_id      = COALESCE($16::uuid, brand_id),
                             reorder_point = $13,
                             updated_at    = NOW()
                          WHERE id = $14 AND tenant_id = $15`,
@@ -245,8 +248,9 @@ const commitImport = async (req, res) => {
                             d.image_url, d.description,
                             d.discount, d.discount_type,
                             d.vat, d.tax,
-                            d.cost_price, category_id, d.brand, d.reorder_point,
-                            r.existing_product_id, tenantId
+                            d.cost_price, category_id, br ? br.name : '', d.reorder_point,
+                            r.existing_product_id, tenantId,
+                            br ? br.id : null      // $16 brand_id
                         ]
                     );
                     updated++;
@@ -257,8 +261,8 @@ const commitImport = async (req, res) => {
                             image_url, description,
                             discount, discount_type,
                             vat, tax, tenant_id,
-                            cost_price, category_id, brand, reorder_point)
-                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+                            cost_price, category_id, brand, reorder_point, brand_id)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
                          RETURNING id`,
                         [
                             d.name, d.sku, d.price, d.stock, d.unit,
@@ -267,7 +271,8 @@ const commitImport = async (req, res) => {
                             d.discount, d.discount_type,
                             d.vat, d.tax,
                             tenantId,
-                            d.cost_price, category_id, d.brand || null, d.reorder_point
+                            d.cost_price, category_id, br ? br.name : null, d.reorder_point,
+                            br ? br.id : null      // $17 brand_id
                         ]
                     );
 

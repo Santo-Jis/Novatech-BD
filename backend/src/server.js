@@ -177,6 +177,7 @@ const routeRoutes       = require('./routes/route.routes');
 const customerRoutes    = require('./routes/customer.routes');
 const productRoutes     = require('./routes/product.routes');
 const categoryRoutes    = require('./routes/category.routes');
+const brandRoutes       = require('./routes/brand.routes');      // ব্র্যান্ড তালিকা + কোম্পানি সংযোগ
 const supplierRoutes    = require('./routes/supplier.routes');
 const purchaseOrderRoutes = require('./routes/purchaseOrder.routes');
 const batchRoutes         = require('./routes/batch.routes');       // ← নতুন (Step ৪: Batch/Expiry + FEFO)
@@ -247,6 +248,7 @@ app.use('/api/routes',      routeRoutes);
 app.use('/api/customers',   customerRoutes);
 app.use('/api/products',    productRoutes);
 app.use('/api/categories',  categoryRoutes);
+app.use('/api/brands',      brandRoutes);
 app.use('/api/suppliers',        supplierRoutes);
 app.use('/api/purchase-orders',  purchaseOrderRoutes);
 app.use('/api/batches',          batchRoutes);
