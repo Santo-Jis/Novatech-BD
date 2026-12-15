@@ -286,6 +286,28 @@ export default function AdminProducts() {
 
   const setField = (key, val) => setForm(p => ({ ...p, [key]: val }))
 
+  // ── ব্র্যান্ড: ক্যাটাগরির মতো তালিকা থেকে বাছাই + "+" দিয়ে নতুন যোগ ──
+  const brandKeyOf = (v) => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase()
+  const selectedBrand = form.brand ? brandList.find(b => brandKeyOf(b.name) === brandKeyOf(form.brand)) : null
+  const legacyBrand   = form.brand && !selectedBrand ? form.brand.replace(/\s+/g, ' ').trim() : ''
+  const brandSelectValue = selectedBrand ? selectedBrand.name : legacyBrand
+
+  const quickAddBrand = async () => {
+    const name = window.prompt('নতুন ব্র্যান্ডের নাম লিখুন:')
+    if (!name?.trim()) return
+    const exist = brandList.find(b => brandKeyOf(b.name) === brandKeyOf(name))
+    if (exist) { setField('brand', exist.name); toast('এই ব্র্যান্ড আগে থেকেই আছে — সেটাই বাছা হলো।'); return }
+    try {
+      const res = await api.post('/brands', { name: name.trim() })
+      toast.success('ব্র্যান্ড যোগ হয়েছে।')
+      await fetchBrands()
+      setField('brand', res.data.data.name)
+    } catch (err) {
+      if (err.response?.status === 409) { await fetchBrands(); toast('এই ব্র্যান্ড আগে থেকেই আছে।'); return }
+      toast.error(err.response?.data?.message || 'সমস্যা হয়েছে।')
+    }
+  }
+
   const openAdd = () => {
     setForm(EMPTY_FORM)
     setSelected(null)
@@ -680,33 +702,34 @@ export default function AdminProducts() {
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Input
-                  label="ব্র্যান্ড"
-                  placeholder="যেমন: Nestle"
-                  list="brand-options"
-                  value={form.brand}
-                  onChange={e => setField('brand', e.target.value)}
-                  // বড়/ছোট হাত মিললে তালিকার সঠিক বানানটা বসিয়ে দেওয়া (সার্ভারও একই কাজ করে)
-                  onBlur={() => {
-                    const k = form.brand.replace(/\s+/g, ' ').trim().toLowerCase()
-                    const hit = brandList.find(b => b.name.toLowerCase() === k)
-                    if (hit && hit.name !== form.brand) setField('brand', hit.name)
-                    else if (!hit && form.brand !== form.brand.replace(/\s+/g, ' ').trim()) setField('brand', form.brand.replace(/\s+/g, ' ').trim())
-                  }}
-                />
-                <datalist id="brand-options">
-                  {brandList.map(b => <option key={b.id} value={b.name} />)}
-                </datalist>
-                {(() => {
-                  const k = form.brand.replace(/\s+/g, ' ').trim().toLowerCase()
-                  if (!k) return null
-                  const hit = brandList.find(b => b.name.toLowerCase() === k)
-                  if (!hit) return <p className="text-[11px] text-blue-500 mt-1">নতুন ব্র্যান্ড হিসেবে যোগ হবে।</p>
-                  return hit.supplier_name
-                    ? <p className="text-[11px] text-gray-400 mt-1">🏢 কোম্পানি: {hit.supplier_name}</p>
-                    : (hit.supplier_id === undefined ? null : <p className="text-[11px] text-amber-600 mt-1">⚠️ এই ব্র্যান্ডের কোম্পানি বসানো নেই</p>)
-                })()}
+              <div className="flex flex-col gap-1">
+                <label className="text-sm font-medium text-gray-700 dark:text-gray-300">ব্র্যান্ড</label>
+                <div className="flex gap-1.5">
+                  <select
+                    value={brandSelectValue}
+                    onChange={e => setField('brand', e.target.value)}
+                    className="w-full border rounded-xl px-3 py-2.5 text-sm border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  >
+                    <option value="">— বাছাই করুন —</option>
+                    {brandList.map(b => <option key={b.id} value={b.name}>{b.name}</option>)}
+                    {/* তালিকায় নেই এমন পুরনো টেক্সট ব্র্যান্ড (ব্যাকফিলের আগে) হারিয়ে না যায় */}
+                    {legacyBrand && <option value={legacyBrand}>{legacyBrand}</option>}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={quickAddBrand}
+                    title="নতুন ব্র্যান্ড যোগ করুন"
+                    className="px-3 rounded-xl border border-dashed border-primary/40 text-primary hover:bg-primary/5 flex-shrink-0"
+                  >
+                    <FiPlus size={16} />
+                  </button>
+                </div>
+                {selectedBrand && selectedBrand.supplier_name && (
+                  <p className="text-[11px] text-gray-400">🏢 কোম্পানি: {selectedBrand.supplier_name}</p>
+                )}
+                {selectedBrand && selectedBrand.supplier_id === null && (
+                  <p className="text-[11px] text-amber-600">⚠️ এই ব্র্যান্ডের কোম্পানি বসানো নেই</p>
+                )}
               </div>
               <div className="flex flex-col gap-1">
                 <label className="text-sm font-medium text-gray-700 dark:text-gray-300">ক্যাটাগরি</label>
