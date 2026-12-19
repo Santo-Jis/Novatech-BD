@@ -1,806 +1,734 @@
 const logger = require('../config/logger');
-const { query, withTransaction } = require('../config/db');
-const { generatePurchaseOrderPDF } = require('../services/purchaseOrderPdf.service');
+const { query } = require('../config/db');
+const { adjustDefaultWarehouseStock } = require('../services/warehouseStock.utils'); // ← per-warehouse স্টক ধাপ ৪
+const { uploadToCloudinary } = require('../services/employee.service'); // ✅ FIX: base64 ছবি Cloudinary-তে সরানোর জন্য
+const { withVersionedCache, bumpVersion } = require('../config/cache'); // ← Phase 1: product listing cache
+const { getWorkerCommissionRateInfo } = require('../services/commission.service'); // SR-এর প্রডাক্টপ্রতি কমিশন রেট
+const { getReplaceStats: loadReplaceStats, getReplaceRisk: loadReplaceRisk } = require('../services/replaceStats.service');
+const { resolveBrand, cleanBrandName } = require('../services/brand.service'); // ব্র্যান্ড এক বানানে আনা (case/স্পেস-নিরপেক্ষ) // সিস্টেমের হিসাব করা আসল রিপ্লেস হার (শুধু তথ্য)
 
 // ============================================================
-// ধাপ ৩: Purchase Order — লাইফসাইকেল
+// ✅ FIX (২৬ আগস্ট ২০২৬): image_url raw base64 (data:image/...;base64,...)
+// আকারে এলে সরাসরি DB-তে সেভ হয়ে যাচ্ছিল — একেকটা ছবি গড়ে ~২৭৩ KB,
+// কিছু ১.৬ MB পর্যন্ত। ফলে /portal/products লিস্ট, ডিটেইল, related —
+// প্রতিটা রেসপন্স কয়েকশ KB থেকে কয়েক MB হয়ে যাচ্ছিল, আর স্লো/অস্থির
+// মোবাইল নেটওয়ার্কে (৫ KB/s-এর মতো) frontend-এর ১৫s timeout পার হয়ে
+// product detail sheet ক্র্যাশ করছিল (ErrorBoundary "কিছু একটা ভুল
+// হয়েছে" স্ক্রিন)।
 //
-//   draft ── place-order ──> ordered ── receive ──> partial ── receive ──> received
-//     │                          │
-//     └──────── cancel ──────────┘   (draft/ordered অবস্থায় বাতিল করা যায়, partial/received-এ না)
-//     └──────── delete (শুধু draft) ──> মুছে ফেলা
-//
-// মাল গ্রহণের সময়:
-//   ১. purchase_order_items.quantity_received বাড়ে
-//   ২. products.stock বাড়ে
-//   ৩. products.cost_price ওয়েটেড এভারেজ দিয়ে রিক্যালকুলেট হয়
-//      new_cost = (old_stock*old_cost + received_qty*unit_cost) / (old_stock+received_qty)
-//   ৪. stock_movements-এ লগ হয় (reference_type='purchase', reference_id=PO id)
+// এই হেল্পার base64 ধরলে Cloudinary-তে আপলোড করে ছোট্ট URL রিটার্ন করে
+// (বাকি সব মডিউলে যেভাবে uploadToCloudinary ব্যবহার হয় সেই একই ইউটিলিটি,
+// শুধু এখানে ইনপুট multer file না হয়ে JSON body-এর base64 string)
+// আগে থেকেই http(s) URL হলে অপরিবর্তিত রেখে দেয়। খালি/undefined হলেও
+// অপরিবর্তিত রিটার্ন করে (updateProduct-এর COALESCE পার্শিয়াল-আপডেট
+// প্যাটার্নের সাথে সামঞ্জস্যপূর্ণ থাকার জন্য)।
 // ============================================================
+const BASE64_IMAGE_RE = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/;
 
-// PO নাম্বার: PO-YYYYMM-XXXX (প্রতি মাসে ০০০১ থেকে শুরু, প্রতি tenant আলাদা)
-const generatePoNumber = async (tenantId) => {
-    const now    = new Date();
-    const prefix = `PO-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
-    const result = await query(
-        `SELECT COUNT(*) AS cnt FROM purchase_orders WHERE tenant_id = $1 AND po_number LIKE $2`,
-        [tenantId, `${prefix}-%`]
-    );
-    const seq = parseInt(result.rows[0].cnt, 10) + 1;
-    return `${prefix}-${String(seq).padStart(4, '0')}`;
+// গ্যারান্টির মেয়াদ (মাস): ফাঁকা/null = নীতি সেট নেই | 0 = নন-গ্যারান্টি | 1..120 = মাস
+// ফেরত: { ok, value } — value null মানে "সেট নেই"
+const parseWarrantyMonths = (raw) => {
+    if (raw === undefined) return { ok: true, provided: false, value: null };
+    if (raw === null || raw === '') return { ok: true, provided: true, value: null };
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0 || n > 120) return { ok: false };
+    return { ok: true, provided: true, value: n };
+};
+
+// আনুমানিক রিপ্লেসমেন্ট হার (%): ফাঁকা/null = সেট নেই | ০..১০০ (সর্বোচ্চ ২ দশমিক)
+// ⚠️ এটা ব্যবসার ক্ষতির অনুমান — cost_price-এর মতোই শুধু admin/manager দেখে (নিচে strip করা হয়)।
+const parseReplacePct = (raw) => {
+    if (raw === undefined) return { ok: true, provided: false, value: null };
+    if (raw === null || raw === '') return { ok: true, provided: true, value: null };
+    if (typeof raw !== 'number' && typeof raw !== 'string') return { ok: false };
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0 || n > 100) return { ok: false };
+    return { ok: true, provided: true, value: Math.round(n * 100) / 100 };
+};
+const REPLACE_PCT_ERR = 'আনুমানিক রিপ্লেসমেন্ট হার ০ থেকে ১০০ এর মধ্যে হতে হবে।';
+// সাপ্লায়ার ফেরত % — একই নিয়ম (ফাঁকা/null = সেট নেই | ০..১০০)
+const REFUND_PCT_ERR = 'সাপ্লায়ার ফেরতের হার ০ থেকে ১০০ এর মধ্যে হতে হবে।';
+
+const resolveImageUrl = async (rawUrl, folder, filenameHint) => {
+    if (!rawUrl) return rawUrl;
+
+    const match = BASE64_IMAGE_RE.exec(rawUrl);
+    if (!match) return rawUrl; // ইতিমধ্যে normal URL — অপরিবর্তিত
+
+    const [, mimetype, base64Payload] = match;
+    const buffer = Buffer.from(base64Payload, 'base64');
+    const safeHint = String(filenameHint || 'product').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const filename = `${safeHint}-${Date.now()}`;
+
+    const uploadedUrl = await uploadToCloudinary(buffer, folder, filename, mimetype);
+    if (!uploadedUrl) {
+        // চুপচাপ raw base64 DB-তে পড়তে দেওয়া হবে না — বরং স্পষ্ট error,
+        // যাতে সমস্যাটা আবার নিঃশব্দে ফিরে না আসে
+        throw new Error('IMAGE_UPLOAD_FAILED');
+    }
+    return uploadedUrl;
 };
 
 // ============================================================
-// GET PURCHASE ORDERS (তালিকা)
-// GET /api/purchase-orders?status=&supplier_id=&search=&page=&limit=
+// GET PRODUCTS
+// GET /api/products
 // ============================================================
-// ── তালিকা/ফিল্টার/সামারির একই সংজ্ঞা (alias: po) ──
-// paid     = এই PO-তে বরাদ্দ করা সাপ্লায়ার-পেমেন্ট
-// received = গৃহীত মালের মূল্য − সাপ্লায়ারকে ফেরত  (আইটেম-ছাড়া ম্যানুয়াল এন্ট্রি PO-তে ০ — আগের নিয়মই বহাল)
-const PO_PAID_EXPR = `COALESCE((SELECT SUM(a.amount) FROM supplier_payment_allocations a WHERE a.purchase_order_id = po.id), 0)`;
-const PO_RECEIVED_EXPR = `(COALESCE((SELECT SUM(poi.quantity_received * poi.unit_cost) FROM purchase_order_items poi WHERE poi.purchase_order_id = po.id), 0)
-                    - COALESCE((SELECT SUM(pr.total_amount) FROM purchase_returns pr WHERE pr.purchase_order_id = po.id), 0))`;
-const PO_HAS_ITEMS_EXPR = `EXISTS (SELECT 1 FROM purchase_order_items hx WHERE hx.purchase_order_id = po.id)`;
-const PO_ACTIVE_STATUSES = `('ordered','partial','received')`;
-const TODAY_BD = `(NOW() AT TIME ZONE 'Asia/Dhaka')::date`;
-const isDateStr = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
 
-const getPurchaseOrders = async (req, res) => {
+const getProducts = async (req, res) => {
     try {
-        const { status, supplier_id, search, payment, overdue, from, to, page = 1, limit = 30 } = req.query;
+        const { search, is_active = true, warehouse_id, category_id } = req.query; // ✅ warehouse_id: per-warehouse স্টক; category_id: Phase 2 facet filter
 
-        const conditions = [`po.tenant_id = $1`];
-        const params      = [req.tenantId];
-        let paramCount    = 1;
+        let conditions = [`p.is_active = $1`, `p.tenant_id = $2`];
+        let params     = [is_active, req.tenantId];
+        let paramCount = 2;
 
-        if (status) {
-            const statusList = String(status).split(',').map(x => x.trim()).filter(Boolean);
-            if (statusList.length) {
-                paramCount++;
-                conditions.push(`po.status::text = ANY($${paramCount}::text[])`);
-                params.push(statusList);
-            }
-        }
-        if (supplier_id) {
-            paramCount++;
-            conditions.push(`po.supplier_id = $${paramCount}`);
-            params.push(supplier_id);
-        }
         if (search) {
             paramCount++;
-            conditions.push(`(po.po_number ILIKE $${paramCount} OR s.name ILIKE $${paramCount} OR po.supplier_invoice_no ILIKE $${paramCount})`);
+            conditions.push(`(p.name ILIKE $${paramCount} OR p.sku ILIKE $${paramCount})`);
             params.push(`%${search}%`);
         }
 
-        // অর্ডারের তারিখ-সীমা
-        if (isDateStr(from)) { paramCount++; conditions.push(`po.order_date::date >= $${paramCount}::date`); params.push(from); }
-        if (isDateStr(to))   { paramCount++; conditions.push(`po.order_date::date <= $${paramCount}::date`); params.push(to); }
-
-        // পেমেন্ট অবস্থা (ফ্রন্টএন্ডের লেবেলের সাথে হুবহু মেলানো)
-        if (payment === 'due') {
-            conditions.push(`po.status IN ${PO_ACTIVE_STATUSES} AND (${PO_RECEIVED_EXPR} - ${PO_PAID_EXPR}) > 0`);
-        } else if (payment === 'advance') {
-            conditions.push(`po.status IN ${PO_ACTIVE_STATUSES} AND ${PO_HAS_ITEMS_EXPR} AND ${PO_PAID_EXPR} > ${PO_RECEIVED_EXPR}`);
-        } else if (payment === 'settled') {
-            conditions.push(`po.status IN ${PO_ACTIVE_STATUSES}
-                AND (${PO_RECEIVED_EXPR} - ${PO_PAID_EXPR}) <= 0
-                AND (${PO_RECEIVED_EXPR} > 0 OR ${PO_PAID_EXPR} > 0)
-                AND NOT (${PO_HAS_ITEMS_EXPR} AND ${PO_PAID_EXPR} > ${PO_RECEIVED_EXPR})`);
+        if (category_id) {
+            paramCount++;
+            conditions.push(`p.category_id = $${paramCount}`);
+            params.push(category_id);
         }
 
-        // দেরিতে — প্রত্যাশিত তারিখ পেরিয়েছে অথচ মাল পুরো আসেনি
-        if (overdue === '1') {
-            conditions.push(`po.status IN ('ordered','partial') AND po.expected_date IS NOT NULL AND po.expected_date::date < ${TODAY_BD}`);
+        let warehouseJoin = '';
+        let warehouseSelect = '';
+        if (warehouse_id) {
+            paramCount++;
+            // LEFT JOIN — যে গুদামে কোনো ট্র্যাক করা এন্ট্রি নেই তার জন্যও পণ্য দেখাতে হবে (০ হিসেবে)
+            warehouseJoin = `LEFT JOIN warehouse_stock ws ON ws.product_id = p.id AND ws.warehouse_id = $${paramCount}`;
+            warehouseSelect = `, COALESCE(ws.quantity, 0) AS warehouse_stock_qty`;
+            params.push(warehouse_id);
         }
 
-        const limitNum  = Math.min(parseInt(limit, 10) || 30, 100);
-        const offsetNum = (Math.max(parseInt(page, 10) || 1, 1) - 1) * limitNum;
+        // ✅ P2-3: available_stock আগে প্রতিটি পণ্যের জন্য *সব অর্ডারের* items JSON স্ক্যান করে
+        // হিসাব হতো (O(পণ্য × অর্ডার), প্রতি request-এ)। reserved_stock কলাম ইতিমধ্যে
+        // order.controller-এ লেনদেনের ভেতরে আপডেট হয় + reservedStock.job একই status-তালিকা
+        // ('pending','approved','processing') দিয়ে পুনর্মিলন করে — তাই সেটাই ব্যবহার করা হচ্ছে।
+        // নিষ্ক্রিয় পণ্যের reserved_stock job আপডেট করে না, তাই শুধু তাদের জন্য live হিসাব (CASE lazy)।
+        // জরুরি রোলব্যাক: PRODUCT_LIST_LIVE_AVAILABLE=true দিলে সবার জন্য আগের live হিসাব।
+        const LIVE_AVAILABLE_SQL = `(p.stock - COALESCE((
+                        SELECT SUM((item->>'quantity')::int)
+                        FROM orders o,
+                             jsonb_array_elements(
+                                 CASE WHEN jsonb_typeof(o.items::jsonb) = 'array'
+                                      THEN o.items::jsonb
+                                      ELSE '[]'::jsonb
+                                 END
+                             ) AS item
+                        WHERE (item->>'product_id')::uuid = p.id
+                          AND o.status IN ('pending', 'approved', 'processing')
+                    ), 0))`;
+        const availableExpr = process.env.PRODUCT_LIST_LIVE_AVAILABLE === 'true'
+            ? LIVE_AVAILABLE_SQL
+            : `(CASE WHEN p.is_active THEN p.stock - COALESCE(p.reserved_stock, 0) ELSE ${LIVE_AVAILABLE_SQL} END)`;
+
+        // ✅ P2-1: ঐচ্ছিক পেজিনেশন — `limit` (১–২০০) না দিলে আগের মতো সব পণ্য, ফ্রন্টএন্ড অপরিবর্তিত।
+        const limitRaw = parseInt(req.query.limit, 10);
+        const limit = Number.isInteger(limitRaw) && limitRaw >= 1 ? Math.min(limitRaw, 200) : null;
+        const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+        const offset = limit ? (page - 1) * limit : 0;
+
+        const isCacheable = !search && !warehouse_id && !category_id && is_active === true;
+
+        const runQuery = () => query(
+            `SELECT p.id, p.name, p.sku, p.price, p.stock, p.reserved_stock, p.return_stock, p.defective_stock,
+                    ${availableExpr} AS available_stock,
+                    p.unit, p.is_active, p.updated_at,
+                    p.image_url, p.description,
+                    p.discount, p.discount_type, p.vat, p.tax, p.warranty_months, p.expected_replace_pct, p.supplier_refund_pct,
+                    p.cost_price, p.brand, p.brand_id, p.category_id, p.reorder_point,
+                    c.name AS category_name, c.name_bn AS category_name_bn,
+                    (p.stock <= COALESCE(p.reorder_point, 0)) AS is_low_stock
+                    ${warehouseSelect}
+             FROM products p
+             LEFT JOIN product_categories c ON c.id = p.category_id
+             ${warehouseJoin}
+             WHERE ${conditions.join(' AND ')}
+             ORDER BY p.name ASC, p.id ASC
+             ${(!isCacheable && limit) ? `LIMIT ${limit + 1} OFFSET ${offset}` : ''}`,
+            params
+        );
+
+        // ✅ Phase 1: শুধু default listing (filter/search/warehouse ছাড়া, active-only)
+        // 30s cache হয় — cache-key space ছোট রাখতে, invalidation সহজ রাখতে।
+        // ⚠️ available_stock live-computed (pending/approved/processing অর্ডার থেকে) —
+        // ছোট TTL দিয়ে staleness bound করা, কিন্তু actual order-commit path
+        // সবসময় live DB পড়বে, এই cache সেটার জন্য না, শুধু browsing-এর জন্য।
+        // ✅ P1-5: version-based key — লিখলে bumpVersion() পুরনো সব key অকেজো করে দেয়
+        const cacheScope = `products:${req.tenantId}`;
+
+        let rows;
+        if (isCacheable) {
+            const { data } = await withVersionedCache(cacheScope, 'list', 30, async () => (await runQuery()).rows);
+            rows = data;
+        } else {
+            rows = (await runQuery()).rows;
+        }
+
+        // cost_price শুধু admin/manager দেখতে পারবে — worker/অন্য রোলের রেসপন্স থেকে বাদ
+        // (cache-এ cost_price সহই থাকে, filter সবসময় request-time-এ হয় — role-blind
+        // cache, role-aware response, এভাবে cached ডেটা ভুল role-এ leak হয় না)
+        // পেজিনেশন: cached পথে পুরো তালিকা থেকে slice; non-cached পথে SQL LIMIT limit+1 (has_more বোঝার জন্য)
+        let pagination;
+        if (limit) {
+            const windowRows = isCacheable ? rows.slice(offset, offset + limit + 1) : rows;
+            pagination = { page, limit, has_more: windowRows.length > limit };
+            rows = windowRows.slice(0, limit);
+        }
+
+        const canSeeCost = ['admin', 'manager'].includes(req.user?.role);
+        let responseRows = canSeeCost
+            ? rows
+            : rows.map(({ cost_price, expected_replace_pct, supplier_refund_pct, ...rest }) => rest);
+
+        // ✅ SR (worker) নিজের কমিশন রেট দেখতে পায়। ⚠️ ক্যাশের বাইরে, request-time-এ,
+        // কারণ ক্যাশ tenant-জুড়ে শেয়ার্ড — SR-এর ব্যক্তিগত রেট সেখানে ঢুকলে এক SR-এর রেট
+        // অন্যজনকে দেখাত। শুধু নিজের আইডি দিয়ে খোঁজা হয়, ব্যর্থ হলে ফিল্ড বাদ (রেসপন্স অক্ষত)।
+        // পেজিনেশনের পরে চলে, তাই responseRows = শুধু এই পাতার পণ্য।
+        if (req.user?.role === 'worker') {
+            const info = await getWorkerCommissionRateInfo(
+                req.user.id, req.tenantId, responseRows.map(r => r.id)
+            );
+            if (info) {
+                responseRows = responseRows.map(r => ({
+                    ...r,
+                    commission_rate:   info[String(r.id)]?.rate ?? null,
+                    commission_source: info[String(r.id)]?.source ?? null,
+                }));
+            }
+        }
+
+        return res.status(200).json(
+            pagination
+                ? { success: true, data: responseRows, pagination }
+                : { success: true, data: responseRows }
+        );
+
+    } catch (error) {
+        logger.error('❌ Get Products Error:', error.message);
+        return res.status(500).json({ success: false, message: 'তথ্য আনতে সমস্যা হয়েছে।' });
+    }
+};
+
+// ============================================================
+// GET ONE PRODUCT
+// GET /api/products/:id
+// ============================================================
+
+const getProduct = async (req, res) => {
+    try {
+        const result = await query(
+            `SELECT p.*, (p.stock - COALESCE((
+                        SELECT SUM((item->>'quantity')::int)
+                        FROM orders o,
+                             jsonb_array_elements(
+                                 CASE WHEN jsonb_typeof(o.items::jsonb) = 'array'
+                                      THEN o.items::jsonb
+                                      ELSE '[]'::jsonb
+                                 END
+                             ) AS item
+                        WHERE (item->>'product_id')::uuid = p.id
+                          AND o.status IN ('pending', 'approved', 'processing')
+                    ), 0)) AS available_stock,
+                    c.name AS category_name, c.name_bn AS category_name_bn,
+                    (p.stock <= COALESCE(p.reorder_point, 0)) AS is_low_stock
+             FROM products p
+             LEFT JOIN product_categories c ON c.id = p.category_id
+             WHERE p.id = $1
+             AND p.tenant_id = $2`,
+            [req.params.id,
+                req.tenantId]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({ success: false, message: 'পণ্য পাওয়া যায়নি।' });
+        }
+
+        const canSeeCost = ['admin', 'manager'].includes(req.user?.role);
+        const product = canSeeCost
+            ? result.rows[0]
+            : (({ cost_price, expected_replace_pct, supplier_refund_pct, ...rest }) => rest)(result.rows[0]);
+
+        return res.status(200).json({ success: true, data: product });
+
+    } catch (error) {
+        logger.error('❌ Get Product Error:', error.message);
+        return res.status(500).json({ success: false, message: 'তথ্য আনতে সমস্যা হয়েছে।' });
+    }
+};
+
+// ============================================================
+// CREATE PRODUCT
+// POST /api/products
+// ============================================================
+
+const createProduct = async (req, res) => {
+    try {
+        const {
+            name, sku, price, stock, unit,
+            image_url, description,
+            discount, discount_type,
+            vat, tax,
+            cost_price, category_id, brand, reorder_point, warranty_months, expected_replace_pct, supplier_refund_pct
+        } = req.body;
+
+        const rp = parseReplacePct(expected_replace_pct);
+        if (!rp.ok) return res.status(400).json({ success: false, message: REPLACE_PCT_ERR });
+        const rf = parseReplacePct(supplier_refund_pct);
+        if (!rf.ok) return res.status(400).json({ success: false, message: REFUND_PCT_ERR });
+
+        const wm = parseWarrantyMonths(warranty_months);
+        if (!wm.ok) {
+            return res.status(400).json({ success: false, message: 'গ্যারান্টির মেয়াদ ০ থেকে ১২০ মাসের মধ্যে পূর্ণসংখ্যা হতে হবে (০ = নন-গ্যারান্টি)।' });
+        }
+
+        if (!name || !sku || price === undefined) {
+            return res.status(400).json({
+                success: false,
+                message: 'পণ্যের নাম, SKU এবং দাম আবশ্যক।'
+            });
+        }
+
+        // ✅ FIX: base64 এলে Cloudinary URL-এ রূপান্তর, DB-তে raw base64 নয়
+        const resolvedImageUrl = await resolveImageUrl(image_url, 'products', sku);
+        const br = await resolveBrand(query, req.tenantId, brand);   // null = ব্র্যান্ড দেওয়া হয়নি
 
         const result = await query(
-            `SELECT po.*, s.name AS supplier_name, w.name AS warehouse_name,
-                    (SELECT COUNT(*) FROM purchase_order_items poi WHERE poi.purchase_order_id = po.id) AS item_count,
-                    COALESCE((SELECT SUM(poi.quantity_ordered)  FROM purchase_order_items poi WHERE poi.purchase_order_id = po.id), 0) AS qty_ordered,
-                    COALESCE((SELECT SUM(poi.quantity_received) FROM purchase_order_items poi WHERE poi.purchase_order_id = po.id), 0) AS qty_received,
-                    ${PO_PAID_EXPR} AS paid_amount,
-                    ${PO_RECEIVED_EXPR} AS received_value
-             FROM purchase_orders po
-             JOIN suppliers s ON s.id = po.supplier_id
-             LEFT JOIN warehouses w ON w.id = po.warehouse_id
-             WHERE ${conditions.join(' AND ')}
-             ORDER BY po.created_at DESC
-             LIMIT ${limitNum} OFFSET ${offsetNum}`,
-            params
+            `INSERT INTO products (name, sku, price, stock, unit,
+                image_url, description,
+                discount, discount_type,
+                vat, tax, tenant_id,
+                cost_price, category_id, brand, reorder_point, warranty_months, expected_replace_pct, supplier_refund_pct, brand_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+             RETURNING *`,
+            [
+                name, sku, price, stock || 0, unit || 'pcs',
+                resolvedImageUrl || null,
+                description  || null,
+                discount     || 0,
+                discount_type || 'flat',
+                vat          || 0,
+                tax          || 0,
+                req.tenantId,   // $12 tenant_id
+                cost_price    || 0,
+                category_id   || null,
+                br ? br.name : null,   // সঠিক বানান (brands.name) — "cico tech" লিখলেও "Cico Tech"
+                reorder_point || 0,
+                wm.value,
+                rp.value,
+                rf.value,       // $19 supplier_refund_pct
+                br ? br.id : null   // $20 brand_id
+            ]
         );
 
-        const countResult = await query(
-            `SELECT COUNT(*) FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id WHERE ${conditions.join(' AND ')}`,
-            params
+        // স্টক মুভমেন্ট লগ
+        if (stock > 0) {
+            await query(
+                `INSERT INTO stock_movements (product_id, movement_type, quantity, reference_type, note, created_by, tenant_id) VALUES ($1, 'in', $2, 'manual', 'প্রারম্ভিক স্টক', $3, $4)`,
+                [result.rows[0].id, stock, req.user.id, req.tenantId]
+            );
+            // ✅ per-warehouse স্টক ধাপ ৪: প্রোডাক্ট তৈরির ফর্মে গুদাম বাছার UI
+            // এখনো নেই, তাই ডিফল্ট গুদামে প্রারম্ভিক স্টক ক্রেডিট হচ্ছে
+            await adjustDefaultWarehouseStock(query, {
+                tenantId: req.tenantId, productId: result.rows[0].id, delta: stock
+            });
+        }
+
+        await bumpVersion(`products:${req.tenantId}`); // ← Phase 1: নতুন পণ্য এলে cached listing পুরনো হয়ে যায়
+
+        return res.status(201).json({
+            success: true,
+            message: 'পণ্য তৈরি সফল।',
+            data: result.rows[0]
+        });
+
+    } catch (error) {
+        logger.error('❌ Create Product Error:', error.message);
+        if (error.code === 'BRAND_NAME_INVALID') return res.status(400).json({ success: false, message: error.message });
+        if (error.code === '23505') {
+            return res.status(400).json({ success: false, message: 'এই SKU আগে থেকেই আছে।' });
+        }
+        if (error.message === 'IMAGE_UPLOAD_FAILED') {
+            return res.status(502).json({ success: false, message: 'ছবি আপলোড ব্যর্থ হয়েছে, আবার চেষ্টা করুন।' });
+        }
+        return res.status(500).json({ success: false, message: 'পণ্য তৈরিতে সমস্যা হয়েছে।' });
+    }
+};
+
+// ============================================================
+// UPDATE PRODUCT
+// PUT /api/products/:id
+// ============================================================
+
+const updateProduct = async (req, res) => {
+    try {
+        const {
+            name, sku, price, unit, is_active,
+            image_url, description,
+            discount, discount_type,
+            vat, tax,
+            cost_price, category_id, brand, reorder_point, warranty_months, expected_replace_pct, supplier_refund_pct
+        } = req.body;
+
+        const rp = parseReplacePct(expected_replace_pct);
+        if (!rp.ok) return res.status(400).json({ success: false, message: REPLACE_PCT_ERR });
+        const rf = parseReplacePct(supplier_refund_pct);
+        if (!rf.ok) return res.status(400).json({ success: false, message: REFUND_PCT_ERR });
+
+        const wm = parseWarrantyMonths(warranty_months);
+        if (!wm.ok) {
+            return res.status(400).json({ success: false, message: 'গ্যারান্টির মেয়াদ ০ থেকে ১২০ মাসের মধ্যে পূর্ণসংখ্যা হতে হবে (০ = নন-গ্যারান্টি)।' });
+        }
+
+        // ✅ FIX: base64 এলে Cloudinary URL-এ রূপান্তর, DB-তে raw base64 নয়।
+        // image_url না পাঠালে (undefined/null) resolveImageUrl অপরিবর্তিত
+        // রিটার্ন করে, তাই COALESCE-এর পার্শিয়াল-আপডেট আচরণ ঠিক থাকে।
+        const resolvedImageUrl = await resolveImageUrl(image_url, 'products', req.params.id);
+
+        const brandProvided = typeof brand === 'string';
+        const brandClear   = brandProvided && cleanBrandName(brand) === '';
+        const br = brandProvided && !brandClear ? await resolveBrand(query, req.tenantId, brand) : null;
+
+        const result = await query(
+            `UPDATE products SET
+                name          = COALESCE($1,  name),
+                sku           = COALESCE($2,  sku),
+                price         = COALESCE($3,  price),
+                unit          = COALESCE($4,  unit),
+                is_active     = COALESCE($5,  is_active),
+                image_url     = COALESCE($6,  image_url),
+                description   = COALESCE($7,  description),
+                discount      = COALESCE($8,  discount),
+                discount_type = COALESCE($9,  discount_type),
+                vat           = COALESCE($10, vat),
+                tax           = COALESCE($11, tax),
+                cost_price    = COALESCE($14, cost_price),
+                category_id   = COALESCE($15, category_id),
+                -- brand/brand_id: ফাঁকা স্ট্রিং পাঠালে ($25) ব্র্যান্ড মুছে যায়; না পাঠালে অপরিবর্তিত
+                brand         = CASE WHEN $25::boolean THEN NULL ELSE COALESCE($16, brand) END,
+                brand_id      = CASE WHEN $25::boolean THEN NULL ELSE COALESCE($24::uuid, brand_id) END,
+                reorder_point = COALESCE($17, reorder_point),
+                -- warranty_months: COALESCE নয় — null ("সেট নেই") আর 0 ("নন-গ্যারান্টি") দুটোই বৈধ মান,
+                -- তাই শুধু ফিল্ডটা পাঠানো হলেই বদলায় ($19 ফ্ল্যাগ)
+                warranty_months = CASE WHEN $19::boolean THEN $18::smallint ELSE warranty_months END,
+                -- expected_replace_pct: একই কারণে COALESCE নয় — null (সেট নেই) আর 0 (০%) আলাদা বৈধ মান
+                expected_replace_pct = CASE WHEN $21::boolean THEN $20::numeric ELSE expected_replace_pct END,
+                -- supplier_refund_pct: একই কারণে COALESCE নয় — null (সেট নেই) আর 0 আলাদা
+                supplier_refund_pct = CASE WHEN $23::boolean THEN $22::numeric ELSE supplier_refund_pct END,
+                updated_at    = NOW()
+             WHERE id = $12 AND tenant_id = $13
+             RETURNING *`,
+            [
+                name        ?? null,
+                sku         ?? null,
+                price       ?? null,
+                unit        ?? null,
+                is_active   ?? null,
+                resolvedImageUrl ?? null,
+                description ?? null,
+                discount    ?? null,
+                discount_type ?? null,
+                vat         ?? null,
+                tax         ?? null,
+                req.params.id,
+                req.tenantId,   // $13 tenant_id
+                cost_price    ?? null,
+                category_id   ?? null,
+                br ? br.name : null,   // $16 — সঠিক বানান
+                reorder_point ?? null,
+                wm.value,        // $18
+                wm.provided,     // $19
+                rp.value,        // $20
+                rp.provided,     // $21
+                rf.value,        // $22
+                rf.provided,     // $23
+                br ? br.id : null,   // $24 brand_id
+                brandClear       // $25 ব্র্যান্ড মুছুন
+            ]
         );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({ success: false, message: 'পণ্য পাওয়া যায়নি।' });
+        }
+
+        await bumpVersion(`products:${req.tenantId}`); // ← Phase 1: category/price/is_active বদলালে cached listing পুরনো হয়ে যায়
 
         return res.status(200).json({
             success: true,
-            data: result.rows,
-            pagination: {
-                page: parseInt(page, 10) || 1,
-                limit: limitNum,
-                total: parseInt(countResult.rows[0].count, 10)
-            }
-        });
-    } catch (error) {
-        logger.error('❌ Get Purchase Orders Error:', error.message);
-        return res.status(500).json({ success: false, message: 'তথ্য আনতে সমস্যা হয়েছে।' });
-    }
-};
-
-// ============================================================
-// SUMMARY (তালিকার ওপরের কার্ড)
-// GET /api/purchase-orders/summary
-// বাতিল PO বাদে পুরো টেন্যান্টের হিসাব (ফিল্টারে বদলায় না)।
-// total_due = Σ max(0, গৃহীত মূল্য − পরিশোধ) — তালিকার "বাকি ৳X" লেবেলের যোগফল।
-// ============================================================
-const getPurchaseOrderSummary = async (req, res) => {
-    try {
-        const r = await query(
-            `SELECT
-                COUNT(*) FILTER (WHERE t.status = 'draft')::int                                   AS draft_count,
-                COALESCE(SUM(t.total_amount) FILTER (WHERE t.status = 'draft'), 0)                AS draft_amount,
-                COUNT(*) FILTER (WHERE t.status IN ('ordered','partial'))::int                    AS in_transit_count,
-                COALESCE(SUM(t.total_amount) FILTER (WHERE t.status IN ('ordered','partial')), 0) AS in_transit_amount,
-                COUNT(*) FILTER (WHERE t.status IN ('ordered','partial')
-                                   AND t.expected_date IS NOT NULL
-                                   AND t.expected_date::date < ${TODAY_BD})::int                  AS overdue_count,
-                COALESCE(SUM(GREATEST(t.received - t.paid, 0))
-                         FILTER (WHERE t.status IN ${PO_ACTIVE_STATUSES}), 0)                     AS total_due,
-                COUNT(*) FILTER (WHERE t.status IN ${PO_ACTIVE_STATUSES}
-                                   AND t.received - t.paid > 0)::int                              AS due_po_count
-               FROM (
-                    SELECT po.status, po.total_amount, po.expected_date,
-                           ${PO_PAID_EXPR}     AS paid,
-                           ${PO_RECEIVED_EXPR} AS received
-                      FROM purchase_orders po
-                     WHERE po.tenant_id = $1 AND po.status <> 'cancelled'
-               ) t`,
-            [req.tenantId]
-        );
-        return res.status(200).json({ success: true, data: r.rows[0] });
-    } catch (error) {
-        logger.error('❌ Get PO Summary Error:', error.message);
-        return res.status(500).json({ success: false, message: 'সারসংক্ষেপ আনতে সমস্যা হয়েছে।' });
-    }
-};
-
-// ============================================================
-// PDF (সাপ্লায়ারকে পাঠানোর জন্য ক্রয় আদেশ)
-// GET /api/purchase-orders/:id/pdf
-// ============================================================
-const getPurchaseOrderPdf = async (req, res) => {
-    try {
-        if (!/^[0-9a-fA-F-]{36}$/.test(req.params.id)) {
-            return res.status(404).json({ success: false, message: 'Purchase Order পাওয়া যায়নি।' });
-        }
-        const poResult = await query(
-            `SELECT po.*, s.name AS supplier_name, s.phone AS supplier_phone, s.address AS supplier_address,
-                    w.name AS warehouse_name
-               FROM purchase_orders po
-               JOIN suppliers s ON s.id = po.supplier_id
-               LEFT JOIN warehouses w ON w.id = po.warehouse_id
-              WHERE po.id = $1 AND po.tenant_id = $2`,
-            [req.params.id, req.tenantId]
-        );
-        if (poResult.rows.length === 0) {
-            return res.status(404).json({ success: false, message: 'Purchase Order পাওয়া যায়নি।' });
-        }
-        const po = poResult.rows[0];
-
-        const itemsResult = await query(
-            `SELECT poi.quantity_ordered, poi.unit_cost, p.name AS product_name, p.sku, p.unit
-               FROM purchase_order_items poi
-               JOIN products p ON p.id = poi.product_id
-              WHERE poi.purchase_order_id = $1
-              ORDER BY p.name ASC`,
-            [po.id]
-        );
-
-        const t = await query(
-            `SELECT company_name, company_name_bn, company_address, company_phone, company_email
-               FROM tenants WHERE id = $1`,
-            [req.tenantId]
-        );
-        const row = t.rows[0] || {};
-        const company = {
-            name:    row.company_name_bn || row.company_name || '',
-            address: row.company_address || null,
-            phone:   row.company_phone || null,
-            email:   row.company_email || null,
-        };
-
-        const buffer = await generatePurchaseOrderPDF({ company, po, items: itemsResult.rows });
-        res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `attachment; filename="${po.po_number}.pdf"`);
-        res.setHeader('Content-Length', buffer.length);
-        return res.status(200).send(buffer);
-    } catch (error) {
-        logger.error('❌ PO PDF Error:', error.message);
-        return res.status(500).json({ success: false, message: 'PDF তৈরিতে সমস্যা হয়েছে।' });
-    }
-};
-
-// ============================================================
-// GET ONE PURCHASE ORDER (বিস্তারিত + আইটেম)
-// GET /api/purchase-orders/:id
-// ============================================================
-const getPurchaseOrder = async (req, res) => {
-    try {
-        const poResult = await query(
-            `SELECT po.*, s.name AS supplier_name, s.phone AS supplier_phone, u.name_bn AS created_by_name,
-                    w.name AS warehouse_name
-             FROM purchase_orders po
-             JOIN suppliers s ON s.id = po.supplier_id
-             LEFT JOIN users u ON u.id = po.created_by
-             LEFT JOIN warehouses w ON w.id = po.warehouse_id
-             WHERE po.id = $1 AND po.tenant_id = $2`,
-            [req.params.id, req.tenantId]
-        );
-
-        if (poResult.rows.length === 0) {
-            return res.status(404).json({ success: false, message: 'Purchase Order পাওয়া যায়নি।' });
-        }
-
-        const itemsResult = await query(
-            `SELECT poi.*, p.name AS product_name, p.sku, p.unit
-             FROM purchase_order_items poi
-             JOIN products p ON p.id = poi.product_id
-             WHERE poi.purchase_order_id = $1
-             ORDER BY p.name ASC`,
-            [req.params.id]
-        );
-
-        return res.status(200).json({
-            success: true,
-            data: { ...poResult.rows[0], items: itemsResult.rows }
-        });
-    } catch (error) {
-        logger.error('❌ Get Purchase Order Error:', error.message);
-        return res.status(500).json({ success: false, message: 'তথ্য আনতে সমস্যা হয়েছে।' });
-    }
-};
-
-// ============================================================
-// CREATE PURCHASE ORDER (ড্রাফট হিসেবে তৈরি হয়)
-// POST /api/purchase-orders
-// body: { supplier_id, order_date, expected_date, notes, items: [{ product_id, quantity_ordered, unit_cost }] }
-// ============================================================
-const ALLOWED_CURRENCIES = ['BDT', 'USD', 'EUR', 'CNY', 'INR', 'GBP', 'OTHER'];
-const ALLOWED_ALLOCATION_METHODS = ['value', 'quantity', 'equal'];
-
-const createPurchaseOrder = async (req, res) => {
-    try {
-        const { supplier_id, order_date, expected_date, notes, items, currency, exchange_rate, cost_allocation_method } = req.body;
-        let { warehouse_id } = req.body;
-
-        if (!supplier_id) {
-            return res.status(400).json({ success: false, message: 'সাপ্লায়ার বাছাই করুন।' });
-        }
-        if (!Array.isArray(items) || items.length === 0) {
-            return res.status(400).json({ success: false, message: 'অন্তত একটি পণ্য যোগ করুন।' });
-        }
-
-        // মুদ্রা — বিদেশি হলে exchange_rate বাধ্যতামূলক (PO-র unit_cost সবসময় BDT-তে থাকে,
-        // এটা শুধু "কত বিদেশি মুদ্রায় কেনা হয়েছিল" রেফারেন্সের জন্য)
-        const poCurrency = ALLOWED_CURRENCIES.includes(currency) ? currency : 'BDT';
-        const poRate = poCurrency === 'BDT' ? 1 : parseFloat(exchange_rate);
-        if (poCurrency !== 'BDT' && (!poRate || poRate <= 0)) {
-            return res.status(400).json({ success: false, message: 'বিদেশি মুদ্রার জন্য সঠিক এক্সচেঞ্জ রেট দিন।' });
-        }
-        const allocMethod = ALLOWED_ALLOCATION_METHODS.includes(cost_allocation_method) ? cost_allocation_method : 'value';
-
-        // সাপ্লায়ার এই tenant-এর কিনা যাচাই
-        const supplierCheck = await query(
-            `SELECT id FROM suppliers WHERE id = $1 AND tenant_id = $2`,
-            [supplier_id, req.tenantId]
-        );
-        if (supplierCheck.rows.length === 0) {
-            return res.status(400).json({ success: false, message: 'সাপ্লায়ার পাওয়া যায়নি।' });
-        }
-
-        // ✅ মাল্টি-ওয়্যারহাউজ ধাপ ৩: warehouse_id দেওয়া না থাকলে tenant-এর ডিফল্ট
-        // গুদাম বসানো হবে (Step ১ মাইগ্রেশনে প্রতিটা tenant-এর জন্য একটা ডিফল্ট
-        // "প্রধান গুদাম" গ্যারান্টিড আছে, তাই এই lookup কখনো ফাঁকা আসবে না)
-        if (warehouse_id) {
-            const warehouseCheck = await query(
-                `SELECT id FROM warehouses WHERE id = $1 AND tenant_id = $2 AND is_active = true`,
-                [warehouse_id, req.tenantId]
-            );
-            if (warehouseCheck.rows.length === 0) {
-                return res.status(400).json({ success: false, message: 'গুদাম পাওয়া যায়নি বা নিষ্ক্রিয়।' });
-            }
-        } else {
-            const defaultWarehouse = await query(
-                `SELECT id FROM warehouses WHERE tenant_id = $1 AND is_default = true`,
-                [req.tenantId]
-            );
-            warehouse_id = defaultWarehouse.rows[0]?.id || null;
-        }
-
-        // প্রতিটা আইটেম যাচাই
-        const cleanItems = [];
-        for (const [idx, item] of items.entries()) {
-            const qty  = parseInt(item.quantity_ordered, 10);
-            const cost = parseFloat(item.unit_cost);
-
-            if (!item.product_id) {
-                return res.status(400).json({ success: false, message: `আইটেম #${idx + 1}: পণ্য বাছাই করুন।` });
-            }
-            if (isNaN(qty) || qty <= 0) {
-                return res.status(400).json({ success: false, message: `আইটেম #${idx + 1}: পরিমাণ ০-এর বেশি হতে হবে।` });
-            }
-            if (isNaN(cost) || cost < 0) {
-                return res.status(400).json({ success: false, message: `আইটেম #${idx + 1}: ইউনিট মূল্য সঠিক নয়।` });
-            }
-
-            const productCheck = await query(
-                `SELECT id FROM products WHERE id = $1 AND tenant_id = $2`,
-                [item.product_id, req.tenantId]
-            );
-            if (productCheck.rows.length === 0) {
-                return res.status(400).json({ success: false, message: `আইটেম #${idx + 1}: পণ্য পাওয়া যায়নি।` });
-            }
-
-            const foreignCost = (item.foreign_unit_cost !== undefined && item.foreign_unit_cost !== null && item.foreign_unit_cost !== '')
-                ? parseFloat(item.foreign_unit_cost) : null;
-
-            cleanItems.push({ product_id: item.product_id, quantity_ordered: qty, unit_cost: cost, foreign_unit_cost: foreignCost });
-        }
-
-        const totalAmount = cleanItems.reduce((sum, i) => sum + (i.quantity_ordered * i.unit_cost), 0);
-
-        // po_number generate করা ও সংঘর্ষ হলে আবার চেষ্টা (সর্বোচ্চ ৩ বার)
-        let po = null;
-        for (let attempt = 0; attempt < 3 && !po; attempt++) {
-            const poNumber = await generatePoNumber(req.tenantId);
-            try {
-                po = await withTransaction(async (client) => {
-                    const poInsert = await client.query(
-                        `INSERT INTO purchase_orders
-                            (tenant_id, po_number, supplier_id, status, order_date, expected_date, notes, total_amount, created_by, warehouse_id,
-                             currency, exchange_rate, cost_allocation_method)
-                         VALUES ($1, $2, $3, 'draft', COALESCE($4, CURRENT_DATE), $5, $6, $7, $8, $9, $10, $11, $12)
-                         RETURNING *`,
-                        [
-                            req.tenantId, poNumber, supplier_id,
-                            order_date || null, expected_date || null, notes || null,
-                            totalAmount, req.user.id, warehouse_id,
-                            poCurrency, poRate, allocMethod
-                        ]
-                    );
-                    const poRow = poInsert.rows[0];
-
-                    for (const item of cleanItems) {
-                        await client.query(
-                            `INSERT INTO purchase_order_items (purchase_order_id, product_id, quantity_ordered, unit_cost, foreign_unit_cost)
-                             VALUES ($1, $2, $3, $4, $5)`,
-                            [poRow.id, item.product_id, item.quantity_ordered, item.unit_cost, item.foreign_unit_cost]
-                        );
-                    }
-
-                    return poRow;
-                });
-            } catch (err) {
-                if (err.code === '23505') continue; // po_number সংঘর্ষ — আবার চেষ্টা
-                throw err;
-            }
-        }
-
-        if (!po) {
-            return res.status(500).json({ success: false, message: 'PO নাম্বার তৈরি করতে সমস্যা হয়েছে — আবার চেষ্টা করুন।' });
-        }
-
-        return res.status(201).json({ success: true, message: `Purchase Order তৈরি হয়েছে — ${po.po_number}`, data: po });
-    } catch (error) {
-        logger.error('❌ Create Purchase Order Error:', error.message);
-        return res.status(500).json({ success: false, message: 'Purchase Order তৈরিতে সমস্যা হয়েছে।' });
-    }
-};
-
-// ============================================================
-// UPDATE PURCHASE ORDER (শুধু draft অবস্থায়)
-// PUT /api/purchase-orders/:id
-// body: { supplier_id, order_date, expected_date, notes, items: [...] }  (items দিলে পুরোটা replace হবে)
-// ============================================================
-const updatePurchaseOrder = async (req, res) => {
-    try {
-        const existing = await query(
-            `SELECT * FROM purchase_orders WHERE id = $1 AND tenant_id = $2`,
-            [req.params.id, req.tenantId]
-        );
-        if (existing.rows.length === 0) {
-            return res.status(404).json({ success: false, message: 'Purchase Order পাওয়া যায়নি।' });
-        }
-        if (existing.rows[0].status !== 'draft') {
-            return res.status(400).json({ success: false, message: 'শুধু ড্রাফট অবস্থার Purchase Order সম্পাদনা করা যায়।' });
-        }
-
-        const { supplier_id, order_date, expected_date, notes, items, warehouse_id, currency, exchange_rate } = req.body;
-
-        // নিরাপত্তা: সাপ্লায়ার বদলাতে চাইলে সেটা এই tenant-এর কিনা যাচাই
-        if (supplier_id) {
-            const supplierCheck = await query(
-                `SELECT id FROM suppliers WHERE id = $1 AND tenant_id = $2`,
-                [supplier_id, req.tenantId]
-            );
-            if (supplierCheck.rows.length === 0) {
-                return res.status(400).json({ success: false, message: 'সাপ্লায়ার পাওয়া যায়নি।' });
-            }
-        }
-
-        if (warehouse_id) {
-            const warehouseCheck = await query(
-                `SELECT id FROM warehouses WHERE id = $1 AND tenant_id = $2 AND is_active = true`,
-                [warehouse_id, req.tenantId]
-            );
-            if (warehouseCheck.rows.length === 0) {
-                return res.status(400).json({ success: false, message: 'গুদাম পাওয়া যায়নি বা নিষ্ক্রিয়।' });
-            }
-        }
-
-        // মুদ্রা বদলাতে চাইলে যাচাই (না দিলে বিদ্যমান মান অপরিবর্তিত থাকবে)
-        let poCurrency = null, poRate = null;
-        if (currency !== undefined) {
-            poCurrency = ALLOWED_CURRENCIES.includes(currency) ? currency : 'BDT';
-            poRate = poCurrency === 'BDT' ? 1 : parseFloat(exchange_rate);
-            if (poCurrency !== 'BDT' && (!poRate || poRate <= 0)) {
-                return res.status(400).json({ success: false, message: 'বিদেশি মুদ্রার জন্য সঠিক এক্সচেঞ্জ রেট দিন।' });
-            }
-        }
-
-        let totalAmount = existing.rows[0].total_amount;
-        let cleanItems  = null;
-
-        if (Array.isArray(items)) {
-            cleanItems = [];
-            for (const [idx, item] of items.entries()) {
-                const qty  = parseInt(item.quantity_ordered, 10);
-                const cost = parseFloat(item.unit_cost);
-                if (!item.product_id || isNaN(qty) || qty <= 0 || isNaN(cost) || cost < 0) {
-                    return res.status(400).json({ success: false, message: `আইটেম #${idx + 1}-এ ভুল তথ্য আছে।` });
-                }
-                // নিরাপত্তা: প্রতিটা পণ্য এই tenant-এর কিনা যাচাই (createPurchaseOrder-এর মতোই)
-                const productCheck = await query(
-                    `SELECT id FROM products WHERE id = $1 AND tenant_id = $2`,
-                    [item.product_id, req.tenantId]
-                );
-                if (productCheck.rows.length === 0) {
-                    return res.status(400).json({ success: false, message: `আইটেম #${idx + 1}: পণ্য পাওয়া যায়নি।` });
-                }
-                const foreignCost = (item.foreign_unit_cost !== undefined && item.foreign_unit_cost !== null && item.foreign_unit_cost !== '')
-                    ? parseFloat(item.foreign_unit_cost) : null;
-                cleanItems.push({ product_id: item.product_id, quantity_ordered: qty, unit_cost: cost, foreign_unit_cost: foreignCost });
-            }
-            totalAmount = cleanItems.reduce((sum, i) => sum + (i.quantity_ordered * i.unit_cost), 0);
-        }
-
-        const updated = await withTransaction(async (client) => {
-            const poUpdate = await client.query(
-                `UPDATE purchase_orders SET
-                    supplier_id   = COALESCE($1, supplier_id),
-                    order_date    = COALESCE($2, order_date),
-                    expected_date = $3,
-                    notes         = $4,
-                    total_amount  = $5,
-                    warehouse_id  = COALESCE($6, warehouse_id),
-                    currency       = COALESCE($7, currency),
-                    exchange_rate  = COALESCE($8, exchange_rate),
-                    updated_at    = NOW()
-                 WHERE id = $9 AND tenant_id = $10
-                 RETURNING *`,
-                [
-                    supplier_id || null, order_date || null,
-                    // undefined = পাঠানো হয়নি → বিদ্যমান মান; খালি স্ট্রিং/null = ইচ্ছাকৃতভাবে মুছে ফেলা
-                    expected_date === undefined ? existing.rows[0].expected_date : (expected_date || null),
-                    notes === undefined ? existing.rows[0].notes : (notes || null),
-                    totalAmount, warehouse_id || null, poCurrency, poRate, req.params.id, req.tenantId
-                ]
-            );
-
-            if (cleanItems) {
-                await client.query(`DELETE FROM purchase_order_items WHERE purchase_order_id = $1`, [req.params.id]);
-                for (const item of cleanItems) {
-                    await client.query(
-                        `INSERT INTO purchase_order_items (purchase_order_id, product_id, quantity_ordered, unit_cost, foreign_unit_cost)
-                         VALUES ($1, $2, $3, $4, $5)`,
-                        [req.params.id, item.product_id, item.quantity_ordered, item.unit_cost, item.foreign_unit_cost]
-                    );
-                }
-            }
-
-            return poUpdate.rows[0];
+            message: 'পণ্য আপডেট সফল।',
+            data: result.rows[0]
         });
 
-        return res.status(200).json({ success: true, message: 'আপডেট সফল।', data: updated });
     } catch (error) {
-        logger.error('❌ Update Purchase Order Error:', error.message);
+        logger.error('❌ Update Product Error:', error.message);
+        if (error.code === 'BRAND_NAME_INVALID') return res.status(400).json({ success: false, message: error.message });
+        if (error.message === 'IMAGE_UPLOAD_FAILED') {
+            return res.status(502).json({ success: false, message: 'ছবি আপলোড ব্যর্থ হয়েছে, আবার চেষ্টা করুন।' });
+        }
         return res.status(500).json({ success: false, message: 'আপডেটে সমস্যা হয়েছে।' });
     }
 };
 
 // ============================================================
-// PLACE ORDER (draft → ordered)
-// POST /api/purchase-orders/:id/place-order
+// ADJUST STOCK (Manual)
+// POST /api/products/:id/adjust-stock
 // ============================================================
-const placeOrder = async (req, res) => {
+
+const adjustStock = async (req, res) => {
     try {
-        const existing = await query(
-            `SELECT * FROM purchase_orders WHERE id = $1 AND tenant_id = $2`,
-            [req.params.id, req.tenantId]
-        );
-        if (existing.rows.length === 0) {
-            return res.status(404).json({ success: false, message: 'Purchase Order পাওয়া যায়নি।' });
-        }
-        if (existing.rows[0].status !== 'draft') {
-            return res.status(400).json({ success: false, message: 'শুধু ড্রাফট PO অর্ডার করা যায়।' });
+        const { quantity, note } = req.body;
+        const productId          = req.params.id;
+
+        if (!quantity) {
+            return res.status(400).json({ success: false, message: 'পরিমাণ দিন।' });
         }
 
-        const itemCheck = await query(`SELECT COUNT(*) FROM purchase_order_items WHERE purchase_order_id = $1`, [req.params.id]);
-        if (parseInt(itemCheck.rows[0].count, 10) === 0) {
-            return res.status(400).json({ success: false, message: 'অন্তত একটি পণ্য ছাড়া অর্ডার করা যাবে না।' });
+        const product = await query('SELECT * FROM products WHERE id = $1 AND tenant_id = $2', [productId, req.tenantId]);
+        if (product.rows.length === 0) {
+            return res.status(404).json({ success: false, message: 'পণ্য পাওয়া যায়নি।' });
         }
 
-        const result = await query(
-            `UPDATE purchase_orders SET status = 'ordered', updated_at = NOW() WHERE id = $1 AND tenant_id = $2 RETURNING *`,
-            [req.params.id, req.tenantId]
-        );
+        const newStock     = parseInt(product.rows[0].stock) + parseInt(quantity);
+        const movementType = quantity > 0 ? 'in' : 'adjustment';
 
-        return res.status(200).json({ success: true, message: `${result.rows[0].po_number} সাপ্লায়ারকে অর্ডার করা হয়েছে।`, data: result.rows[0] });
-    } catch (error) {
-        logger.error('❌ Place Order Error:', error.message);
-        return res.status(500).json({ success: false, message: 'অর্ডার করতে সমস্যা হয়েছে।' });
-    }
-};
-
-// ============================================================
-// RECEIVE GOODS (আংশিক বা সম্পূর্ণ)
-// POST /api/purchase-orders/:id/receive
-// body: { note, items: [{ item_id, quantity_received_now, unit_cost? }] }
-// ============================================================
-const receivePurchaseOrder = async (req, res) => {
-    try {
-        const { note, items } = req.body;
-        const supplierInvoiceNo = (req.body.supplier_invoice_no || '').toString().trim().slice(0, 100) || null;
-
-        if (!Array.isArray(items) || items.length === 0) {
-            return res.status(400).json({ success: false, message: 'কী পরিমাণ মাল এসেছে তা উল্লেখ করুন।' });
-        }
-
-        const poResult = await query(
-            `SELECT * FROM purchase_orders WHERE id = $1 AND tenant_id = $2`,
-            [req.params.id, req.tenantId]
-        );
-        if (poResult.rows.length === 0) {
-            return res.status(404).json({ success: false, message: 'Purchase Order পাওয়া যায়নি।' });
-        }
-        const po = poResult.rows[0];
-
-        if (!['ordered', 'partial'].includes(po.status)) {
+        if (newStock < 0) {
             return res.status(400).json({
                 success: false,
-                message: po.status === 'draft'
-                    ? 'আগে PO সাপ্লায়ারকে অর্ডার করুন, তারপর মাল গ্রহণ করা যাবে।'
-                    : `${po.status === 'received' ? 'এই PO ইতিমধ্যে সম্পূর্ণ গ্রহণ করা হয়েছে।' : 'বাতিল করা PO-তে মাল গ্রহণ করা যাবে না।'}`
+                message: `স্টক ঋণাত্মক হতে পারবে না। বর্তমান স্টক: ${product.rows[0].stock}`
             });
         }
 
-        const updatedPO = await withTransaction(async (client) => {
-            let glReceiptValue = 0;   // Phase 4b: এই গ্রহণের মোট মূল্য (জেনারেল লেজারের জন্য)
-            for (const [idx, entry] of items.entries()) {
-                const qtyNow = parseInt(entry.quantity_received_now, 10);
-                if (!entry.item_id || isNaN(qtyNow) || qtyNow <= 0) {
-                    throw Object.assign(new Error(`আইটেম #${idx + 1}: সঠিক পরিমাণ দিন।`), { isValidation: true });
-                }
-
-                const itemResult = await client.query(
-                    `SELECT * FROM purchase_order_items WHERE id = $1 AND purchase_order_id = $2 FOR UPDATE`,
-                    [entry.item_id, req.params.id]
-                );
-                if (itemResult.rows.length === 0) {
-                    throw Object.assign(new Error(`আইটেম #${idx + 1} এই PO-তে পাওয়া যায়নি।`), { isValidation: true });
-                }
-                const item = itemResult.rows[0];
-
-                const remaining = item.quantity_ordered - item.quantity_received;
-                if (qtyNow > remaining) {
-                    throw Object.assign(
-                        new Error(`অর্ডারকৃত পরিমাণের বেশি গ্রহণ করা যাবে না (বাকি আছে ${remaining})।`),
-                        { isValidation: true }
-                    );
-                }
-
-                const unitCost = entry.unit_cost !== undefined && entry.unit_cost !== null && entry.unit_cost !== ''
-                    ? parseFloat(entry.unit_cost)
-                    : parseFloat(item.unit_cost);
-
-                // ১. আইটেমের quantity_received বাড়াও
-                glReceiptValue += qtyNow * unitCost;
-                await client.query(
-                    `UPDATE purchase_order_items SET quantity_received = quantity_received + $1 WHERE id = $2`,
-                    [qtyNow, item.id]
-                );
-
-                // ২. প্রডাক্টের স্টক + cost_price (ওয়েটেড এভারেজ) আপডেট করো
-                const productResult = await client.query(
-                    `SELECT stock, cost_price FROM products WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
-                    [item.product_id, req.tenantId]
-                );
-                const product   = productResult.rows[0];
-                const oldStock  = parseInt(product.stock, 10) || 0;
-                const oldCost   = parseFloat(product.cost_price) || 0;
-                const newStock  = oldStock + qtyNow;
-                const newCost   = newStock > 0
-                    ? Math.round(((oldStock * oldCost + qtyNow * unitCost) / newStock) * 100) / 100
-                    : unitCost;
-
-                await client.query(
-                    `UPDATE products SET stock = $1, cost_price = $2, updated_at = NOW() WHERE id = $3 AND tenant_id = $4`,
-                    [newStock, newCost, item.product_id, req.tenantId]
-                );
-
-                // ✅ per-warehouse স্টক ধাপ ২: products.stock-এর পাশাপাশি (সমান্তরাল)
-                // warehouse_stock-এও এই PO-র গুদামে ক্রেডিট করা হচ্ছে। এই আপডেট ব্যর্থ
-                // হলেও products.stock ইতোমধ্যে আপডেট হয়ে গেছে, তাই মূল ফ্লো অক্ষত থাকবে —
-                // কিন্তু আমরা একই ট্রানজ্যাকশনে থাকায় দুটো একসাথেই কমিট/রোলব্যাক হবে।
-                if (po.warehouse_id) {
-                    await client.query(
-                        `INSERT INTO warehouse_stock (tenant_id, warehouse_id, product_id, quantity, updated_at)
-                         VALUES ($1, $2, $3, $4, NOW())
-                         ON CONFLICT (warehouse_id, product_id)
-                         DO UPDATE SET quantity = warehouse_stock.quantity + $4, updated_at = NOW()`,
-                        [req.tenantId, po.warehouse_id, item.product_id, qtyNow]
-                    );
-                }
-
-                // ৩. স্টক মুভমেন্ট লগ
-                // Step ৪ (Batch/Expiry): batch_id নিচে ব্যাচ তৈরি হলে সেট হবে, না হলে NULL থাকবে
-                // (batch tracking ঐচ্ছিক — সব পণ্যের জন্য batch/expiry না দিলেও রিসিভ করা যায়)
-                let batchId = null;
-
-                // ৩ক. ব্যাচ/মেয়াদ তথ্য দেওয়া থাকলে product_batches-এ নতুন ব্যাচ তৈরি করো
-                // (batch_number বা expiry_date যেকোনো একটা দিলেই যথেষ্ট — দুটোই বাধ্যতামূলক নয়)
-                if (entry.batch_number || entry.expiry_date) {
-                    const batchResult = await client.query(
-                        `INSERT INTO product_batches
-                            (tenant_id, product_id, batch_number, quantity, manufacture_date, expiry_date, received_at,
-                             status, unit_cost, supplier_id, purchase_order_id, warehouse_id)
-                         VALUES ($1, $2, $3, $4, $5, $6, NOW(), 'active', $7, $8, $9, $10)
-                         RETURNING id`,
-                        [
-                            req.tenantId,
-                            item.product_id,
-                            entry.batch_number || null,
-                            qtyNow,
-                            entry.manufacture_date || null,
-                            entry.expiry_date || null,
-                            unitCost,
-                            po.supplier_id || null,
-                            po.id,
-                            po.warehouse_id || null
-                        ]
-                    );
-                    batchId = batchResult.rows[0].id;
-                }
-
-                await client.query(
-                    `INSERT INTO stock_movements (product_id, movement_type, quantity, reference_id, reference_type, note, created_by, tenant_id, batch_id)
-                     VALUES ($1, 'in', $2, $3, 'purchase', $4, $5, $6, $7)`,
-                    [item.product_id, qtyNow, po.id, note || `${po.po_number} থেকে মাল গ্রহণ`, req.user.id, req.tenantId, batchId]
-                );
-            }
-
-            // ৪. সব আইটেম মিলিয়ে PO-এর সার্বিক status ঠিক করো
-            const allItems = await client.query(
-                `SELECT quantity_ordered, quantity_received FROM purchase_order_items WHERE purchase_order_id = $1`,
-                [req.params.id]
-            );
-            const fullyReceived = allItems.rows.every(i => i.quantity_received >= i.quantity_ordered);
-            const anyReceived   = allItems.rows.some(i => i.quantity_received > 0);
-            const newStatus     = fullyReceived ? 'received' : (anyReceived ? 'partial' : po.status);
-
-            const poUpdate = await client.query(
-                `UPDATE purchase_orders
-                    SET status = $1, supplier_invoice_no = COALESCE($3, supplier_invoice_no), updated_at = NOW()
-                  WHERE id = $2 RETURNING *`,
-                [newStatus, req.params.id, supplierInvoiceNo]
-            );
-
-            // Phase 4b: মাল গ্রহণের জেনারেল লেজার পোস্টিং (glReceiptValue এই ফাংশনেই ডিফাইন করা)
-            await require('../services/glAutoPost.service').postPurchaseReceipt(client, poUpdate.rows[0], {
-                value: glReceiptValue,
-                receivedQty: allItems.rows.reduce((a, i) => a + (parseInt(i.quantity_received, 10) || 0), 0),
-                userId: req.user && req.user.id });
-            return poUpdate.rows[0];
+        await query(
+            'UPDATE products SET stock = $1, updated_at = NOW() WHERE id = $2 AND tenant_id = $3',
+            [newStock, productId, req.tenantId]
+        );
+        await bumpVersion(`products:${req.tenantId}`); // ← স্টক বদলালে listing দ্রুত সতেজ হোক
+        // ✅ per-warehouse স্টক ধাপ ৪: ম্যানুয়াল অ্যাডজাস্টমেন্টে গুদাম বাছার UI এখনো
+        // নেই, তাই ডিফল্ট গুদামে সিঙ্ক করা হচ্ছে (quantity ঋণাত্মক হলে ডেবিট হবে)
+        await adjustDefaultWarehouseStock(query, {
+            tenantId: req.tenantId, productId, delta: parseInt(quantity)
         });
+
+        await query(
+            `INSERT INTO stock_movements (product_id, movement_type, quantity, reference_type, note, created_by, tenant_id) VALUES ($1, $2, $3, 'manual', $4, $5, $6)`,
+            [productId, movementType, Math.abs(quantity), note || 'ম্যানুয়াল এডজাস্টমেন্ট', req.user.id, req.tenantId]
+        );
 
         return res.status(200).json({
             success: true,
-            message: updatedPO.status === 'received' ? 'সব পণ্য গ্রহণ সম্পন্ন — PO সম্পূর্ণ।' : 'আংশিক মাল গ্রহণ রেকর্ড করা হয়েছে।',
-            data: updatedPO
+            message: `স্টক আপডেট। নতুন স্টক: ${newStock}`,
+            data: { new_stock: newStock }
         });
+
     } catch (error) {
-        if (error.isValidation) {
-            return res.status(400).json({ success: false, message: error.message });
-        }
-        logger.error('❌ Receive Purchase Order Error:', error.message);
-        return res.status(500).json({ success: false, message: 'মাল গ্রহণ রেকর্ড করতে সমস্যা হয়েছে।' });
+        logger.error('❌ Adjust Stock Error:', error.message);
+        return res.status(500).json({ success: false, message: 'স্টক আপডেটে সমস্যা হয়েছে।' });
     }
 };
 
 // ============================================================
-// CANCEL PURCHASE ORDER
-// POST /api/purchase-orders/:id/cancel
+// GET STOCK MOVEMENTS
+// GET /api/products/:id/movements
 // ============================================================
-const cancelPurchaseOrder = async (req, res) => {
+
+const getStockMovements = async (req, res) => {
     try {
-        const existing = await query(
-            `SELECT * FROM purchase_orders WHERE id = $1 AND tenant_id = $2`,
+        const result = await query(
+            `SELECT sm.*, u.name_bn AS created_by_name
+             FROM stock_movements sm
+             JOIN users u ON sm.created_by = u.id
+             WHERE sm.product_id = $1 AND sm.tenant_id = $2
+             ORDER BY sm.created_at DESC
+             LIMIT 100`,
             [req.params.id, req.tenantId]
         );
-        if (existing.rows.length === 0) {
-            return res.status(404).json({ success: false, message: 'Purchase Order পাওয়া যায়নি।' });
+
+        return res.status(200).json({ success: true, data: result.rows });
+
+    } catch (error) {
+        logger.error('❌ Stock Movements Error:', error.message);
+        return res.status(500).json({ success: false, message: 'তথ্য আনতে সমস্যা হয়েছে।' });
+    }
+};
+
+// ============================================================
+// PRODUCT IMAGE GALLERY — ✅ NEW (ফেজ ২ — মাল্টি-ইমেজ গ্যালারি)
+// products.image_url কভার/প্রথম ছবি হিসেবে থাকে (অপরিবর্তিত), এই
+// টেবিল ADDITIONAL গ্যালারি ছবি। প্রতিটা এন্ডপয়েন্টে tenant_id
+// দিয়ে product-এর মালিকানা যাচাই করা হয় — অন্য কোম্পানির প্রোডাক্টের
+// গ্যালারি এডিট করতে পারবে না।
+// ============================================================
+
+// GET /api/products/:id/images
+const getProductImages = async (req, res) => {
+    try {
+        const owns = await query(
+            `SELECT id FROM products WHERE id = $1 AND tenant_id = $2`,
+            [req.params.id, req.tenantId]
+        );
+        if (!owns.rows.length) {
+            return res.status(404).json({ success: false, message: 'পণ্য পাওয়া যায়নি।' });
         }
-        if (!['draft', 'ordered'].includes(existing.rows[0].status)) {
-            return res.status(400).json({
-                success: false,
-                message: existing.rows[0].status === 'cancelled'
-                    ? 'এই PO আগে থেকেই বাতিল করা আছে।'
-                    : 'কিছু পণ্য ইতিমধ্যে গ্রহণ করা হয়েছে — এই PO বাতিল করা যাবে না।'
-            });
+        const result = await query(
+            `SELECT * FROM product_images WHERE product_id = $1 ORDER BY sort_order ASC, created_at ASC`,
+            [req.params.id]
+        );
+        return res.json({ success: true, data: result.rows });
+    } catch (error) {
+        logger.error('❌ getProductImages Error:', error.message);
+        return res.status(500).json({ success: false, message: 'তথ্য আনতে সমস্যা হয়েছে।' });
+    }
+};
+
+// POST /api/products/:id/images  { image_url }
+const addProductImage = async (req, res) => {
+    try {
+        const { image_url } = req.body;
+        if (!image_url) {
+            return res.status(400).json({ success: false, message: 'ছবির URL দিন।' });
+        }
+        const owns = await query(
+            `SELECT id FROM products WHERE id = $1 AND tenant_id = $2`,
+            [req.params.id, req.tenantId]
+        );
+        if (!owns.rows.length) {
+            return res.status(404).json({ success: false, message: 'পণ্য পাওয়া যায়নি।' });
+        }
+        // সর্বোচ্চ ৬টা গ্যালারি ছবি — মোবাইল ডেটার কথা মাথায় রেখে
+        const countRes = await query(`SELECT COUNT(*) FROM product_images WHERE product_id = $1`, [req.params.id]);
+        if (parseInt(countRes.rows[0].count) >= 6) {
+            return res.status(400).json({ success: false, message: 'সর্বোচ্চ ৬টা ছবি যোগ করা যাবে।' });
+        }
+
+        // ✅ FIX: base64 এলে Cloudinary URL-এ রূপান্তর, DB-তে raw base64 নয়
+        const resolvedImageUrl = await resolveImageUrl(image_url, 'products/gallery', req.params.id);
+
+        const result = await query(
+            `INSERT INTO product_images (product_id, image_url, sort_order)
+             VALUES ($1, $2, COALESCE((SELECT MAX(sort_order)+1 FROM product_images WHERE product_id = $1), 0))
+             RETURNING *`,
+            [req.params.id, resolvedImageUrl]
+        );
+        return res.status(201).json({ success: true, data: result.rows[0] });
+    } catch (error) {
+        logger.error('❌ addProductImage Error:', error.message);
+        if (error.message === 'IMAGE_UPLOAD_FAILED') {
+            return res.status(502).json({ success: false, message: 'ছবি আপলোড ব্যর্থ হয়েছে, আবার চেষ্টা করুন।' });
+        }
+        return res.status(500).json({ success: false, message: 'সার্ভারে সমস্যা হয়েছে।' });
+    }
+};
+
+// DELETE /api/products/:id/images/:imageId
+const deleteProductImage = async (req, res) => {
+    try {
+        const owns = await query(
+            `SELECT id FROM products WHERE id = $1 AND tenant_id = $2`,
+            [req.params.id, req.tenantId]
+        );
+        if (!owns.rows.length) {
+            return res.status(404).json({ success: false, message: 'পণ্য পাওয়া যায়নি।' });
+        }
+        await query(
+            `DELETE FROM product_images WHERE id = $1 AND product_id = $2`,
+            [req.params.imageId, req.params.id]
+        );
+        return res.json({ success: true, message: 'ছবি সরানো হয়েছে।' });
+    } catch (error) {
+        logger.error('❌ deleteProductImage Error:', error.message);
+        return res.status(500).json({ success: false, message: 'সার্ভারে সমস্যা হয়েছে।' });
+    }
+};
+
+// ============================================================
+// AUTOCOMPLETE — GET /api/products/autocomplete?q=...
+// ============================================================
+// getProducts()-এর ILIKE '%x%' শুধু "আছে কিনা" বলে, ranking করে না —
+// typo/আংশিক শব্দে ফলাফল random লাগে। এটা pg_trgm-এর similarity()
+// দিয়ে rank করে, existing idx_products_name_trgm GIN index-ই ব্যবহার
+// করে (নতুন index লাগে না)। ✅ Phase 2
+
+const getProductAutocomplete = async (req, res) => {
+    try {
+        const { q } = req.query;
+        if (!q || q.trim().length < 2) {
+            return res.json({ success: true, data: [] }); // ২ ক্যারেক্টারের কমে suggest করার মানে নেই
         }
 
         const result = await query(
-            `UPDATE purchase_orders SET status = 'cancelled', updated_at = NOW() WHERE id = $1 AND tenant_id = $2 RETURNING *`,
-            [req.params.id, req.tenantId]
+            `SELECT id, name, sku, price, image_url,
+                    similarity(name, $1) AS score
+             FROM products
+             WHERE tenant_id = $2
+               AND is_active = true
+               AND (name % $1 OR sku ILIKE $3)
+             ORDER BY score DESC, name ASC
+             LIMIT 8`,
+            [q.trim(), req.tenantId, `%${q.trim()}%`]
         );
 
-        return res.status(200).json({ success: true, message: 'Purchase Order বাতিল করা হয়েছে।', data: result.rows[0] });
+        res.json({ success: true, data: result.rows });
     } catch (error) {
-        logger.error('❌ Cancel Purchase Order Error:', error.message);
-        return res.status(500).json({ success: false, message: 'বাতিল করতে সমস্যা হয়েছে।' });
+        logger.error('❌ getProductAutocomplete Error:', error.message);
+        res.status(500).json({ success: false, message: 'Search-এ সমস্যা হয়েছে।' });
     }
 };
 
 // ============================================================
-// DELETE PURCHASE ORDER (শুধু draft)
-// DELETE /api/purchase-orders/:id
+// GET /api/products/:id/replace-stats  (admin/manager)
+// সিস্টেমের হিসাব করা আসল রিপ্লেসমেন্ট হার — শুধু তথ্য, লাভের হিসাবে ঢোকে না।
 // ============================================================
-const deletePurchaseOrder = async (req, res) => {
+const getReplaceStats = async (req, res) => {
     try {
-        const existing = await query(
-            `SELECT status FROM purchase_orders WHERE id = $1 AND tenant_id = $2`,
-            [req.params.id, req.tenantId]
-        );
-        if (existing.rows.length === 0) {
-            return res.status(404).json({ success: false, message: 'Purchase Order পাওয়া যায়নি।' });
+        const id = req.params.id;
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id))) {
+            return res.status(400).json({ success: false, message: 'অবৈধ পণ্য আইডি।' });
         }
-        if (existing.rows[0].status !== 'draft') {
-            return res.status(400).json({ success: false, message: 'শুধু ড্রাফট PO মুছে ফেলা যায় — অন্যগুলো "বাতিল" করুন।' });
+        const own = await query(`SELECT id FROM products WHERE id = $1 AND tenant_id = $2`, [id, req.tenantId]);
+        if (own.rows.length === 0) {
+            return res.status(404).json({ success: false, message: 'পণ্য পাওয়া যায়নি।' });
         }
-
-        await query(`DELETE FROM purchase_orders WHERE id = $1 AND tenant_id = $2`, [req.params.id, req.tenantId]);
-
-        return res.status(200).json({ success: true, message: 'Purchase Order মুছে ফেলা হয়েছে।' });
+        const data = await loadReplaceStats(query, { tenantId: req.tenantId, productId: id });
+        return res.status(200).json({ success: true, data });
     } catch (error) {
-        logger.error('❌ Delete Purchase Order Error:', error.message);
-        return res.status(500).json({ success: false, message: 'মুছতে সমস্যা হয়েছে।' });
+        logger.error('❌ getReplaceStats Error:', error.message);
+        return res.status(500).json({ success: false, message: 'হিসাব আনতে সমস্যা হয়েছে।' });
+    }
+};
+
+// ============================================================
+// GET /api/products/replace-risk  (admin/manager)
+// ঝুঁকিপূর্ণ গ্যারান্টি-পণ্যের তালিকা: অনুমান কম / লোকসান — শুধু তথ্য।
+// ?all=1 দিলে সব গ্যারান্টি-পণ্য (শুধু সতর্কতাওয়ালা নয়)।
+// ============================================================
+const getReplaceRisk = async (req, res) => {
+    try {
+        const data = await loadReplaceRisk(query, {
+            tenantId: req.tenantId,
+            onlyFlagged: !(req.query.all === '1' || req.query.all === 'true'),
+        });
+        return res.status(200).json({ success: true, data });
+    } catch (error) {
+        logger.error('❌ getReplaceRisk Error:', error.message);
+        return res.status(500).json({ success: false, message: 'ঝুঁকির তালিকা আনতে সমস্যা হয়েছে।' });
     }
 };
 
 module.exports = {
-    getPurchaseOrders,
-    getPurchaseOrderPdf,
-    getPurchaseOrderSummary,
-    getPurchaseOrder,
-    createPurchaseOrder,
-    updatePurchaseOrder,
-    placeOrder,
-    receivePurchaseOrder,
-    cancelPurchaseOrder,
-    deletePurchaseOrder
+    getProducts,
+    getProduct,
+    createProduct,
+    updateProduct,
+    adjustStock,
+    getStockMovements,
+    getProductImages,     // ✅ NEW (ফেজ ২)
+    addProductImage,      // ✅ NEW (ফেজ ২)
+    deleteProductImage,   // ✅ NEW (ফেজ ২)
+    getProductAutocomplete, // ✅ NEW (ফেজ ২, commerce UX)
+    getReplaceStats,
+    getReplaceRisk,
 };

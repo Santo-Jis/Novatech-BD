@@ -513,9 +513,6 @@ const updatePurchaseOrder = async (req, res) => {
                 }
             }
 
-            await require('../services/glAutoPost.service').postPurchaseReceipt(client, poUpdate.rows[0], {
-                value: glReceiptValue, receivedQty: allItems.rows.reduce((a, i) => a + (parseInt(i.quantity_received, 10) || 0), 0),
-                userId: req.user && req.user.id });
             return poUpdate.rows[0];
         });
 
@@ -712,6 +709,12 @@ const receivePurchaseOrder = async (req, res) => {
                   WHERE id = $2 RETURNING *`,
                 [newStatus, req.params.id, supplierInvoiceNo]
             );
+
+            // Phase 4b: মাল গ্রহণের জেনারেল লেজার পোস্টিং (glReceiptValue এই ফাংশনেই ডিফাইন করা)
+            await require('../services/glAutoPost.service').postPurchaseReceipt(client, poUpdate.rows[0], {
+                value: glReceiptValue,
+                receivedQty: allItems.rows.reduce((a, i) => a + (parseInt(i.quantity_received, 10) || 0), 0),
+                userId: req.user && req.user.id });
             return poUpdate.rows[0];
         });
 
