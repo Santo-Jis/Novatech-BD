@@ -407,6 +407,7 @@ const { startBonusJob }             = require('./jobs/bonus.job');
 const { startAIJob }                = require('./jobs/ai.job');
 const { startGpsTrailCleanupJob }   = require('./jobs/gpsTrail.job');
 const { scheduleCreditReminderJob } = require('./jobs/creditReminder.job');
+const { scheduleYearEndDueNoticeJob } = require('./jobs/yearEndDueNotice.job');
 const { startReservedStockJob }     = require('./jobs/reservedStock.job');
 const { startSessionCleanupJob }    = require('./jobs/sessionCleanup.job');
 const { startAccountDeletionJob }   = require('./jobs/accountDeletion.job');   // ← নতুন
@@ -467,6 +468,7 @@ seedPlatformStaffFromEnv();
         startAIJob();
         startGpsTrailCleanupJob();
         scheduleCreditReminderJob();
+        scheduleYearEndDueNoticeJob();
         startReservedStockJob();
         startSessionCleanupJob();
         startAccountDeletionJob();   // ← নতুন
