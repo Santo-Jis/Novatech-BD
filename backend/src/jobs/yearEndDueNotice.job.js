@@ -11,8 +11,8 @@ const END_DATE      = process.env.YEAR_END_NOTICE_END   || '2026-12-31';
 const MIN_DUE       = Number(process.env.YEAR_END_NOTICE_MIN_DUE || 200);
 const WINDOW_MIN    = Number(process.env.YEAR_END_NOTICE_WINDOW_MIN || 180);
 const MIN_GAP_MS    = 90 * 1000;
-const DEADLINE_DATE = '2026-12-28';
-const DEADLINE_TEXT = '২৮ ডিসেম্বর ২০২৬';
+const DEADLINE_DATE = '2026-12-25';
+const DEADLINE_TEXT = '২৫ ডিসেম্বর ২০২৬';
 
 const bn = (n) => parseFloat(n || 0).toLocaleString('bn-BD');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
