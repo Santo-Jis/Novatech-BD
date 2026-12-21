@@ -99,6 +99,7 @@ const runYearEndDueNotice = async ({ force = false, windowMin = WINDOW_MIN } = {
 
 const scheduleYearEndDueNoticeJob = () => {
     cron.schedule('30 9 * * *', () => runYearEndDueNotice(), { timezone: 'Asia/Dhaka' });
+    if (process.env.YEAR_END_NOTICE_RUN_NOW === todayDhaka()) setTimeout(() => runYearEndDueNotice({ force: true, windowMin: Number(process.env.YEAR_END_NOTICE_RUN_NOW_WINDOW_MIN || 60) }), 60000);
     logger.info(`⏰ Year-End Due Notice: প্রতিদিন ৯:৩০ থেকে ${WINDOW_MIN} মিনিটের জানালায় (ঢাকা) — ${START_DATE} থেকে ${END_DATE}, বাকি > ৳${MIN_DUE}`);
 };
 
