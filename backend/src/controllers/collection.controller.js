@@ -208,6 +208,32 @@ const createCollection = async (req, res) => {
             );
             collection = insertResult.rows[0];
 
+            // ✅ নগদ/চেক = দোকানে গিয়ে নেওয়া → আজকের ভিজিট ধরা হয় (আজ আগে ভিজিট না থাকলে)।
+            // বিকাশ/নগদ(Nagad) ফোনে আসে — ভিজিট ধরা হয় না। will_sell = NULL মানে "শুধু আদায়":
+            // বিক্রি/রাখেনি কোনো গণনায় পড়ে না, কিন্তু মোট ভিজিটে গোনা হয়।
+            // best-effort (SAVEPOINT) — ব্যর্থ হলে আদায় আটকায় না।
+            if (payment_mode === 'cash' || payment_mode === 'cheque') {
+                await client.query('SAVEPOINT collection_visit');
+                try {
+                    await client.query(
+                        `INSERT INTO visits (worker_id, customer_id, route_id, will_sell, location_matched, visit_date, tenant_id)
+                         SELECT $1, c.id, c.route_id, NULL, NULL, (now() AT TIME ZONE 'Asia/Dhaka')::date, $3
+                         FROM customers c
+                         WHERE c.id = $2 AND c.tenant_id = $3
+                           AND NOT EXISTS (
+                               SELECT 1 FROM visits v
+                               WHERE v.worker_id = $1 AND v.customer_id = $2 AND v.tenant_id = $3
+                                 AND v.visit_date = (now() AT TIME ZONE 'Asia/Dhaka')::date
+                           )`,
+                        [sr_id, customer_id, req.tenantId]
+                    );
+                    await client.query('RELEASE SAVEPOINT collection_visit');
+                } catch (e) {
+                    await client.query('ROLLBACK TO SAVEPOINT collection_visit');
+                    console.error('[Collection] visit auto-create failed:', e.message);
+                }
+            }
+
             // ক্যাশ লেজার: SR-এর আদায় করা টাকা পদ্ধতির অ্যাকাউন্টে ঢোকে (cheque এখনো নগদ নয়, তাই ওঠে না)
             await postCashByMethod(client, {
                 tenantId: req.tenantId, method: payment_mode, entryDate: dhakaYmd(collection.created_at),

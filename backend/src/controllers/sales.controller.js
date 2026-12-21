@@ -829,6 +829,14 @@ const createSale = async (req, res) => {
                 }
             }
 
+            // শুধু-আদায়ের ভিজিট (will_sell NULL) পরে বিক্রি হলে "বিক্রি হয়েছে" চিহ্নিত করো
+            if (resolvedVisitId) {
+                await client.query(
+                    `UPDATE visits SET will_sell = true WHERE id = $1 AND will_sell IS NULL`,
+                    [resolvedVisitId]
+                );
+            }
+
             const verifyToken = crypto.randomBytes(32).toString('hex'); // 64-char unique token
 
             // ✅ কমিশন রেট স্ন্যাপশট: বিক্রির মুহূর্তের SR-রেট ও এই বিক্রির প্রডাক্টগুলোর রেট বিক্রির
