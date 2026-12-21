@@ -63,5 +63,8 @@ export const useCheckinStore = create((set, get) => ({
   },
 
   // Attendance.jsx-এ checkin সফল হওয়ার সাথে সাথে call করো (optimistic update)
+  // সার্ভার থেকে আসা মান ফোনে জমা রাখে (Dashboard ইত্যাদি থেকে call হয়)
+  setStatus: (value) => { save(value); set({ checkedIn: value, lastFetchedDate: getTodayDate() }) },
+
   markCheckedIn: () => { save(true); set({ checkedIn: true, lastFetchedDate: getTodayDate() }) },
 }))

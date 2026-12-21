@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import api from '../../api/axios'
 import { useAuthStore } from '../../store/auth.store'
 import { useAppStore }  from '../../store/app.store'
+import { useCheckinStore } from '../../store/checkin.store'
 import { ProgressBar }  from '../../components/charts/Charts'
 import { usePullToRefresh } from '../../hooks/usePullToRefresh'
 import PullToRefreshIndicator from '../../components/PullToRefreshIndicator'
@@ -25,6 +26,7 @@ export default function WorkerDashboard() {
   const [loading,   setLoading]   = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [expandedOrderId, setExpandedOrderId] = useState(null)
+  const storedCheckedIn = useCheckinStore(s => s.checkedIn)  // অফলাইনে জমানো চেক-ইন
 
   // ✅ একটাই aggregate কল — আগে today-summary + orders/today + my-progress +
   // commission/live + leaderboard/my-rank + promotions/active + notices — এই ৭টা
@@ -33,6 +35,7 @@ export default function WorkerDashboard() {
     try {
       const res = await api.get('/sales/dashboard-summary')
       setSummary(res.data.data)
+      useCheckinStore.getState().setStatus(res.data.data?.checked_in ?? false)
       setTodaySummary(res.data.data)
     } catch (err) {
       console.error(err)
@@ -65,7 +68,7 @@ export default function WorkerDashboard() {
   const dues     = parseFloat(summary?.dues?.outstanding_dues || 0)
   const cashDues = parseFloat(summary?.dues?.cash_dues        || 0)
   const prodDues = Math.max(0, dues - cashDues)
-  const checkedIn = summary?.checked_in ?? false  // ✅ API fail হলে false — true রাখলে চেক-ইন ছাড়াই সব করা যেত
+  const checkedIn = summary ? (summary.checked_in ?? false) : (storedCheckedIn === true)  // ✅ API fail হলে false — true রাখলে চেক-ইন ছাড়াই সব করা যেত
 
   const allOrders      = summary?.orders?.all_orders || []
   const remainingSlots = summary?.orders?.remaining_slots ?? 3
