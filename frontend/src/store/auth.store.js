@@ -51,6 +51,7 @@ export const useAuthStore = create((set, get) => ({
 
       // ✅ accessToken শুধু memory-তে — localStorage-এ যাবে না
       tokenStore.set(accessToken)
+      tokenStore.pending = false
 
       // ⚠️ SECURITY: sensitive fields বাদ দিয়ে localStorage-এ সেভ
       const safeUser = toSafeUser(user)
@@ -85,9 +86,17 @@ export const useAuthStore = create((set, get) => ({
 
       const { accessToken } = response.data.data
       tokenStore.set(accessToken)
+      tokenStore.pending = false
       set({ token: accessToken, authReady: true })
       return true
-    } catch {
+    } catch (error) {
+      // নেট নেই বা সার্ভার বন্ধ — সেশন রেখে দাও, পরে token নেওয়া হবে
+      const status = error.response?.status
+      if ((!error.response || status >= 500) && localStorage.getItem('user')) {
+        tokenStore.pending = true
+        set({ token: 'offline', authReady: true })
+        return false
+      }
       // refreshToken নেই বা expire বা timeout — logout state
       tokenStore.clear()
       localStorage.removeItem('user')
@@ -108,6 +117,7 @@ export const useAuthStore = create((set, get) => ({
     localStorage.clear()
     sessionStorage.clear()  // sessionStorage clear
     tokenStore.clear()   // memory-ও clear
+    tokenStore.pending = false
 
     // portal_jwt গুলো sessionStorage-এ ফিরিয়ে দাও
     Object.entries(portalKeysLS_data).forEach(([k, v]) => sessionStorage.setItem(k, v))

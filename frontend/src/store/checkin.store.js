@@ -20,6 +20,18 @@ import api from '../api/axios'
 
 const getTodayDate = () => new Date().toISOString().slice(0, 10)
 
+// আজকের চেক-ইন ফোনে জমা রাখা — অফলাইনে রিলোড হলেও মনে থাকবে
+const KEY = 'zovorix_checkin'
+const save = (value) => {
+  try { localStorage.setItem(KEY, JSON.stringify({ date: getTodayDate(), value })) } catch { /* ignore */ }
+}
+const saved = () => {
+  try {
+    const c = JSON.parse(localStorage.getItem(KEY))
+    return c?.date === getTodayDate() ? c.value : null
+  } catch { return null }
+}
+
 export const useCheckinStore = create((set, get) => ({
   checkedIn:       null,  // null = এখনো জানা নেই/লোডিং, true/false = জানা আছে
   lastFetchedDate: null,
@@ -38,15 +50,18 @@ export const useCheckinStore = create((set, get) => ({
       const res   = await api.get('/sales/today-summary')
       const value = res.data.data?.checked_in ?? false
       set({ checkedIn: value, lastFetchedDate: today })
+      save(value)
       return value
     } catch {
       // নেটওয়ার্ক/সার্ভার এরর হলে নিরাপদ ধরে নিই: checked_in = false
       // (action button disabled থাকবে, কিন্তু ভুল করে enable হয়ে যাবে না)
-      set({ checkedIn: false, lastFetchedDate: today })
-      return false
+      const value = saved() ?? false
+      // lastFetchedDate বসানো হয় না — পরেরবার আবার সার্ভারে যাচাই হবে
+      set({ checkedIn: value, lastFetchedDate: null })
+      return value
     }
   },
 
   // Attendance.jsx-এ checkin সফল হওয়ার সাথে সাথে call করো (optimistic update)
-  markCheckedIn: () => set({ checkedIn: true, lastFetchedDate: getTodayDate() }),
+  markCheckedIn: () => { save(true); set({ checkedIn: true, lastFetchedDate: getTodayDate() }) },
 }))

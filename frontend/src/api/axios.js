@@ -54,8 +54,25 @@ export function toastShown(error) {
   return !!error?._toastShown
 }
 
+// অফলাইনে অ্যাপ খুললে access token থাকে না — নেট পেলে প্রথম request-এর আগে নেওয়া হয়
+let sessionRefresh = null
+function restoreSession() {
+  sessionRefresh ||= api.post('/auth/refresh', {})
+    .then(res => { tokenStore.set(res.data.data.accessToken); tokenStore.pending = false })
+    .catch(err => {
+      const s = err.response?.status
+      if (s === 401 || s === 403) { tokenStore.pending = false; window.location.href = '/login' }
+      throw err
+    })
+    .finally(() => { sessionRefresh = null })
+  return sessionRefresh
+}
+
 api.interceptors.request.use(
-  (config) => {
+  async (config) => {
+    if (tokenStore.pending && !tokenStore.get() && !config.url?.includes('/auth/') && !config.url?.includes('/portal/')) {
+      await restoreSession()
+    }
     const token = tokenStore.get()   // ✅ memory থেকে — localStorage নয়
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
@@ -166,6 +183,11 @@ api.interceptors.response.use(
       } catch (refreshError) {
         processQueue(refreshError, null)
 
+        // নেট/সার্ভার সমস্যায় লগআউট নয়
+        if (!refreshError.response || refreshError.response.status >= 500) {
+          return Promise.reject(refreshError)
+        }
+
         // portal_jwt_* keys save করো
         // ✅ FIX: sessionStorage থেকে নিতে হবে — localStorage নয়
         const portalKeys2 = Object.keys(sessionStorage).filter(k => k.startsWith('portal_jwt_'))
@@ -185,7 +207,8 @@ api.interceptors.response.use(
     }
 
     if (isNetworkError(error)) {
-      if (error.config?.method !== 'get') {
+      // পেছনে চলা লোকেশন আপডেট ব্যর্থ হলে SR-কে বার্তা দেখানো হবে না
+      if (error.config?.method !== 'get' && !error.config?.url?.includes('/location/') && !error.config?.url?.includes('/auth/refresh')) {
         toast.error('নেটওয়ার্ক সমস্যা। ডেটা পাঠানো যায়নি।')
         error._toastShown = true
       }

@@ -164,6 +164,12 @@ async function syncItem(item) {
     // ৩ বারের বেশি fail হলে failed mark করো
     const newStatus = newRetry >= 3 ? 'failed' : 'pending'
     const errorMsg  = err.response?.data?.message || err.message
+    // নেট/সার্ভার সমস্যা হলে retry গোনা হবে না — pending থাকবে
+    const status = err.response?.status
+    if ((!err.response && err.request) || status >= 500 || status === 401) {
+      await updateQueueItem(item.id, { status: 'pending', last_error: errorMsg })
+      return { success: false, item, errorMsg, transient: true }
+    }
     await updateQueueItem(item.id, {
       status: newStatus,
       retry_count: newRetry,
@@ -178,11 +184,18 @@ export async function syncAll() {
   if (isSyncing) return
   if (!navigator.onLine) return
 
+  isSyncing = true   // await-এর আগেই lock
+  try {
+    await runSync()
+  } finally {
+    isSyncing = false
+  }
+}
+
+async function runSync() {
   const items = await getPendingQueue()
   const toSync = items.filter(i => i.status === 'pending' || i.status === 'syncing')
   if (toSync.length === 0) return
-
-  isSyncing = true
 
   const toastId = toast.loading(
     `⏳ ${toSync.length}টি offline ডেটা sync হচ্ছে...`,
@@ -196,6 +209,7 @@ export async function syncAll() {
     const result = await syncItem(item)
     if (result.success) successCount++
     else failures.push({ item: result.item, errorMsg: result.errorMsg })
+    if (result.transient) break   // নেট খারাপ — ক্রম ঠিক রেখে পরে চেষ্টা
   }
 
   toast.dismiss(toastId)
@@ -223,15 +237,20 @@ export async function syncAll() {
     })
   }
 
-  isSyncing = false
-
   // Update listener
   const remaining = await getPendingCount()
   notifyListeners(remaining)
 }
 
 // ── Online event এ auto sync ─────────────────────────────────
+let autoSyncStarted = false
+
 export function initAutoSync() {
+  if (autoSyncStarted) return
+  autoSyncStarted = true
+  // দুর্বল নেটে pending থেকে গেলে প্রতি মিনিটে আবার চেষ্টা
+  setInterval(() => syncAll(), 60_000)
+
   // App crash হলে 'syncing' status আটকে যেতে পারে —
   // startup-এ এগুলো 'pending'-এ reset করো
   getPendingQueue().then(items => {

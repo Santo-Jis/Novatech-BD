@@ -18,6 +18,11 @@ function todayStr() {
 
 let db = null
 
+// লগইন করা ইউজারের id — queue item কার, তা চেনার জন্য
+function currentUserId() {
+  try { return JSON.parse(localStorage.getItem('user'))?.id ?? null } catch { return null }
+}
+
 // ── IndexedDB খোলা ──────────────────────────────────────────
 function openDB() {
   return new Promise((resolve, reject) => {
@@ -59,8 +64,14 @@ export async function enqueue(action) {
   return new Promise((resolve, reject) => {
     const tx = database.transaction(STORE_QUEUE, 'readwrite')
     const store = tx.objectStore(STORE_QUEUE)
+    // আদায়ে duplicate ঠেকানোর key
+    const payload = action.type === 'COLLECTION'
+      ? { ...action.payload, idempotency_key: action.payload.idempotency_key || crypto.randomUUID() }
+      : action.payload
     const item = {
       ...action,
+      payload,
+      owner_id: currentUserId(),
       created_at: Date.now(),
       status: 'pending', // pending | syncing | failed
       retry_count: 0,
@@ -75,11 +86,18 @@ export async function enqueue(action) {
 export async function getPendingQueue() {
   const database = await openDB()
   return new Promise((resolve, reject) => {
-    const tx = database.transaction(STORE_QUEUE, 'readonly')
+    const tx = database.transaction(STORE_QUEUE, 'readwrite')
     const store = tx.objectStore(STORE_QUEUE)
     const req = store.getAll()
-    req.onsuccess = () =>
-      resolve(req.result.filter(i => i.status !== 'synced'))
+    req.onsuccess = () => {
+      const me = currentUserId()
+      const mine = req.result.filter(i =>
+        i.status !== 'synced' && (i.owner_id == null || i.owner_id === me))
+      // পুরনো (মালিক-বিহীন) item-এ বর্তমান ইউজারের id বসানো
+      if (me != null) mine.filter(i => i.owner_id == null)
+        .forEach(i => { i.owner_id = me; store.put(i) })
+      resolve(mine)
+    }
     req.onerror = () => reject(req.error)
   })
 }
@@ -158,17 +176,12 @@ export async function getPendingCount() {
 // ── Logout এ সব data মুছে ফেলা ──────────────────────────────
 // user পরিবর্তন হলে অবশ্যই call করতে হবে
 export async function clearAllData() {
-  // in-memory reference বন্ধ করো
-  if (db) {
-    db.close()
-    db = null
-  }
-
+  // শুধু cache মোছা হয়। না-পাঠানো queue থেকে যায় (owner_id দিয়ে আলাদা থাকে)।
+  const database = await openDB()
   return new Promise((resolve, reject) => {
-    const req = indexedDB.deleteDatabase(DB_NAME)
-    req.onsuccess = () => resolve()
-    req.onerror   = () => reject(req.error)
-    // blocked হলে অন্য tab DB ধরে আছে — তবু resolve করো
-    req.onblocked = () => resolve()
+    const tx = database.transaction(STORE_CACHE, 'readwrite')
+    tx.objectStore(STORE_CACHE).clear()
+    tx.oncomplete = () => resolve()
+    tx.onerror    = () => reject(tx.error)
   })
 }

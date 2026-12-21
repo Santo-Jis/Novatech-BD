@@ -408,7 +408,8 @@ export default function WorkerLayout() {
 
       {/* ── Main Content ───────────────────────────────────── */}
       <main className="flex-1 overflow-auto pb-20">
-        <ErrorBoundary>
+        {/* key — অন্য পেজে গেলে error স্ক্রিন সরে যাবে */}
+        <ErrorBoundary key={location.pathname}>
           <Outlet />
         </ErrorBoundary>
       </main>
