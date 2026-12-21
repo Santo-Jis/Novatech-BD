@@ -120,6 +120,9 @@
         }
       };
       window.addEventListener('unhandledrejection', function(e) {
+        // অফলাইন/নেটওয়ার্ক error স্ক্রিন ঢাকবে না
+        var r = e.reason;
+        if (r && ((r.isAxiosError && !r.response) || r.message === 'Network Error' || r.code === 'ERR_NETWORK')) { e.preventDefault(); return; }
         var box = document.getElementById('__err__');
         if (box) {
           box.style.display = 'block';
