@@ -19,6 +19,7 @@ import { getPendingQueue } from '../api/offlineQueue'
 import api from '../api/axios'
 import { useLiveTracking } from '../hooks/useLiveTracking'
 import { prefetchProducts } from '../api/prefetchProducts'
+import { prefetchCustomers } from '../api/prefetchCustomers'
 
 // ─── Bottom Navigation (সবসময় দেখা যাবে) ───────────────────
 // "বিক্রয় করুন" সবচেয়ে বেশি ব্যবহৃত — সরাসরি BottomNav-এ রাখা হয়েছে
@@ -132,6 +133,13 @@ export default function WorkerLayout() {
     window.addEventListener('online', prefetchProducts)
     return () => window.removeEventListener('online', prefetchProducts)
   }, [])
+  // বাছাই করা রুটের কাস্টমার আগে থেকে cache করো (রুট বদলালে ও নেট ফিরলে)
+  useEffect(() => {
+    const run = () => prefetchCustomers(selectedRoute?.id)
+    run()
+    window.addEventListener('online', run)
+    return () => window.removeEventListener('online', run)
+  }, [selectedRoute?.id])
 
   useEffect(() => {
     api.get('/auth/my-sensitive-info')

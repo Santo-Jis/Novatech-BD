@@ -14,6 +14,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import api, { isNetworkError } from '../api/axios';
 import { saveCache, getCache } from '../api/offlineQueue';
+import { cacheCustomerDetails } from '../api/prefetchCustomers';
 
 const OFFLINE_NO_DATA_MSG = 'আজকের ডেটা নেই। WiFi বা ইন্টারনেটে গিয়ে sync করুন।';
 const STALE_FALLBACK_MSG = 'নেটওয়ার্ক ধীর — আজকের সংরক্ষিত তালিকা দেখানো হচ্ছে';
@@ -100,6 +101,7 @@ async function fetchCustomers(routeId) {
         const meta = res.data.meta || {};
         const merged = applyPendingCreditReductions(data);
         saveCache(cacheKey, merged);
+        cacheCustomerDetails(merged);  // অফলাইনে প্রতিটি কাস্টমারের পেজের জন্য
 
         if (meta.has_more) {
             console.warn(
