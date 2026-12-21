@@ -1762,7 +1762,7 @@ const getDashboardSummary = async (req, res) => {
             query(
                 `SELECT COUNT(*) AS total_sales, COALESCE(SUM(total_amount),0) AS total_amount,
                         COALESCE(SUM(cash_received),0) AS cash_received, COALESCE(SUM(credit_used),0) AS credit_given,
-                        COALESCE(SUM(replacement_value),0) AS replacement_value, COALESCE(SUM(credit_balance_used),0) AS credit_collected
+                        COALESCE(SUM(replacement_value),0) AS replacement_value, (SELECT COALESCE(SUM(c.amount),0) FROM collections c WHERE c.sr_id=$1 AND c.tenant_id=$3 AND c.status<>'rejected' AND (c.created_at AT TIME ZONE 'Asia/Dhaka')::date=$2::date) AS credit_collected
                  FROM sales_transactions WHERE worker_id=$1 AND date=$2 AND tenant_id=$3`,
                 [workerId, today, tenantId]
             ),
