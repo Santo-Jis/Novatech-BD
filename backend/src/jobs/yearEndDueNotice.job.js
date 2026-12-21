@@ -62,13 +62,13 @@ const runYearEndDueNotice = async ({ force = false, windowMin = WINDOW_MIN } = {
 
         logger.info(`📣 [YearEndNotice] ${ids.length} জন, জানালা ${windowMin} মিনিট (${date})`);
         const t0 = Date.now();
-        let ok = 0, fail = 0, skipped = 0;
+        let ok = 0, fail = 0, skipped = 0, streak = 0;
 
         for (let i = 0; i < ids.length; i++) {
             const wait = t0 + offsets[i] - Date.now();
             if (wait > 0) await sleep(wait);
 
-            if (isWhatsAppLikelyDown()) {
+            if (streak >= 4) {
                 logger.warn('⚠️ [YearEndNotice] WhatsApp গেটওয়ে ডাউন — বাকিগুলো বাদ');
                 break;
             }
@@ -83,9 +83,9 @@ const runYearEndDueNotice = async ({ force = false, windowMin = WINDOW_MIN } = {
                 const c = cur[0];
                 const r = await sendPortalWhatsAppMessage(
                     c.whatsapp, buildMessage(c, date), 'year_end_notice', { tenantId: c.tenant_id });
-                if (r && r.success) { ok++; done.add(c.id); } else { fail++; }
+                if (r && r.success) { ok++; streak = 0; done.add(c.id); } else { fail++; streak++; }
             } catch (e) {
-                fail++;
+                fail++; streak++;
                 logger.error(`❌ [YearEndNotice] ${ids[i]}: ${e.message}`);
             }
         }
