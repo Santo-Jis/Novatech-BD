@@ -84,6 +84,29 @@ self.addEventListener('fetch', (event) => {
   }
 })
 
+// ── পণ্যের ছবি (Cloudinary) — অফলাইনে দেখানোর জন্য Cache-first ──
+// ছবির URL বদলালে নতুন ছবি আসে, তাই cache-first নিরাপদ।
+// cors mode-এ আনা হয় যাতে opaque response না হয় (opaque response browser কোটায় অনেক জায়গা নেয়)।
+const IMG_CACHE = 'img-cache-v1'
+self.addEventListener('fetch', (event) => {
+  const req = event.request
+  if (req.method !== 'GET') return
+  const url = new URL(req.url)
+  if (url.hostname !== 'res.cloudinary.com') return
+  event.respondWith((async () => {
+    const cache  = await caches.open(IMG_CACHE)
+    const cached = await cache.match(url.href)
+    if (cached) return cached
+    try {
+      const res = await fetch(url.href, { mode: 'cors', credentials: 'omit' })
+      if (res.ok) cache.put(url.href, res.clone())
+      return res
+    } catch {
+      return fetch(req) // cors না মিললে/অফলাইনে — আগের মতোই সাধারণ আচরণ
+    }
+  })())
+})
+
 // ============================================================
 // ✅ FIX: importScripts ES module SW-তে কাজ করে না।
 // এখন 'install' event-এ Firebase compat scripts load করা হয়।

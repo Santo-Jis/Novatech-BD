@@ -3,6 +3,17 @@ import api from './axios'
 import { saveCache } from './offlineQueue'
 import { fetchAndCachePromoSnapshot } from '../utils/offlinePromotions'
 
+// পণ্যের ছবিগুলো service worker-এর cache-এ নামিয়ে রাখো (অফলাইনে দেখানোর জন্য)।
+// একটা একটা করে, ব্যাকগ্রাউন্ডে। আগে cache হয়ে থাকলে নেটওয়ার্কে যায় না।
+async function warmImages(list) {
+  for (const p of list || []) {
+    if (!navigator.onLine) return
+    const u = p?.image_url
+    if (!u || !/^https:\/\/res\.cloudinary\.com\//.test(u)) continue
+    try { await fetch(u, { mode: 'cors', credentials: 'omit' }) } catch { /* ignore */ }
+  }
+}
+
 export async function prefetchProducts() {
   if (!navigator.onLine) return
   try {
@@ -11,6 +22,7 @@ export async function prefetchProducts() {
     if (data.length) {
       await saveCache('products_active',  data)
       await saveCache('products_catalog', data)
+      warmImages(data)   // await নয় — ব্যাকগ্রাউন্ডে চলবে
     }
   } catch { /* নীরবে ignore */ }
   // হাতের স্টক — অফলাইনে বিক্রয় ফর্মের জন্য
