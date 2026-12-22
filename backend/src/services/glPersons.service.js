@@ -1,4 +1,5 @@
 const cashLedger = require('./cashLedger.service');
+const accounting = require('./accounting.service');
 
 // ============================================================
 // Accounting Phase 3 — ব্যক্তির পাওনা (ব্যক্তি / SR / Ex-SR)
@@ -146,19 +147,40 @@ const updatePerson = async (client, tenantId, id, input) => {
     }
 };
 
+/** পুরোনো ধার: ক্যাশে হাত দেয় না। অটো-পোস্টিং চালু থাকলে Dr 1440 / Cr 3100 (মূলধন)। */
+const postOldLoanJournal = async (client, tenantId, entry, personName, userId) => {
+    const st = (await q(client)(
+        `SELECT auto_post_enabled, go_live_date::text AS go_live_date FROM gl_settings WHERE tenant_id = $1`, [tenantId])).rows[0];
+    if (!st || !st.auto_post_enabled || !st.go_live_date) return;
+    const acc = (await q(client)(
+        `SELECT code, id FROM gl_accounts WHERE tenant_id = $1 AND code IN ('1440','3100')`, [tenantId])).rows;
+    const id = (c) => (acc.find(a => a.code === c) || {}).id;
+    if (!id('1440') || !id('3100')) throw fail('অ্যাকাউন্ট 1440 বা 3100 পাওয়া যায়নি।', 'ACCOUNT_MISSING');
+    const amount = round2(entry.amount);
+    const day = String(input_date(entry));
+    await accounting.createJournal(client, tenantId, {
+        voucher_type: 'auto', entry_date: day < st.go_live_date ? st.go_live_date : day, post: true,
+        description: `পুরোনো ধার (ক্যাশ ছাড়া) — ${personName}, মূল তারিখ ${day}`,
+        source_table: 'gl_person_entries', source_id: entry.id,
+        lines: [{ account_id: id('1440'), debit: amount, credit: 0 }, { account_id: id('3100'), debit: 0, credit: amount }],
+    }, userId, { allowedTypes: ['auto'] });
+};
+// pg DATE কলাম Date অবজেক্ট হয়ে আসতে পারে
+const input_date = (e) => (e.entry_date instanceof Date ? e.entry_date.toLocaleDateString('en-CA') : String(e.entry_date).slice(0, 10));
+
 /**
  * ধার দেওয়া (lend) বা ফেরত নেওয়া (repay)। ক্যাশ বুকে ঢোকে; অটো-পোস্টিং চালু থাকলে জেনারেল লেজারেও।
  */
 const addEntry = async (client, tenantId, personId, input, userId, todayYmd) => {
     const type = input.entry_type;
-    if (!['lend', 'repay'].includes(type)) throw fail('ধরন হবে ধার দেওয়া অথবা ফেরত নেওয়া।', 'BAD_TYPE');
+    if (!['opening', 'lend', 'repay'].includes(type)) throw fail('ধরন হবে ধার দেওয়া অথবা ফেরত নেওয়া।', 'BAD_TYPE');
     const amount = round2(input.amount);
     if (!(amount > 0) || amount > MAX_AMOUNT) throw fail('অঙ্ক ঠিক নয়।', 'BAD_AMOUNT');
     const date = input.entry_date || todayYmd;
     if (!isYmd(date)) throw fail('তারিখ ঠিক নয় (YYYY-MM-DD)।', 'BAD_DATE');
     if (todayYmd && date > todayYmd) throw fail('ভবিষ্যতের তারিখ দেওয়া যাবে না।', 'FUTURE_DATE');
-    const account = cashLedger.accountOf(input.method || 'cash');
-    if (!account) throw fail('পেমেন্ট পদ্ধতি ঠিক নয়।', 'BAD_METHOD');
+    const account = type === 'opening' ? null : cashLedger.accountOf(input.method || 'cash');
+    if (type !== 'opening' && !account) throw fail('পেমেন্ট পদ্ধতি ঠিক নয়।', 'BAD_METHOD');
 
     const person = (await q(client)('SELECT * FROM gl_persons WHERE tenant_id = $1 AND id = $2 FOR UPDATE', [tenantId, personId])).rows[0];
     if (!person) throw fail('ব্যক্তি পাওয়া যায়নি।', 'PERSON_NOT_FOUND', 404);
@@ -176,6 +198,11 @@ const addEntry = async (client, tenantId, personId, input, userId, todayYmd) => 
         `INSERT INTO gl_person_entries (tenant_id, person_id, entry_date, entry_type, amount, account, note, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
         [tenantId, personId, date, type, amount, account, note, userId || null])).rows[0];
+
+    if (type === 'opening') {
+        await postOldLoanJournal(client, tenantId, { ...row, entry_date: date }, person.name, userId || null);
+        return { entry: row, balance: round2(bal + amount) };
+    }
 
     const cash = await cashLedger.postCash(client, {
         tenantId, entryDate: date,
@@ -214,6 +241,12 @@ const voidEntry = async (client, tenantId, entryId, reason, userId, todayYmd) =>
             tenantId, sourceTable: 'gl_person_entries', sourceId: e.id,
             reason: `ব্যক্তির পাওনার এন্ট্রি বাতিল: ${why}`, createdBy: userId || null, entryDate: todayYmd || null,
         });
+    }
+    if (e.entry_type === 'opening') {
+        const j = (await q(client)(
+            `SELECT id FROM gl_journals WHERE tenant_id = $1 AND source_table = 'gl_person_entries' AND source_id = $2
+                AND reverses_id IS NULL AND status = 'posted'`, [tenantId, String(e.id)])).rows[0];
+        if (j) await accounting.reverseJournal(client, tenantId, j.id, { entryDate: todayYmd || undefined, reason: why }, userId || null);
     }
     await q(client)(
         'UPDATE gl_person_entries SET voided_at = NOW(), voided_by = $1, void_reason = $2 WHERE id = $3',

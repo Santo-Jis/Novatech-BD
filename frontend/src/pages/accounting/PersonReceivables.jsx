@@ -17,7 +17,7 @@ const METHOD_OPTIONS = [
 const TYPE_LABEL = { opening: 'শুরুর বাকি', lend: 'ধার দেওয়া', repay: 'ফেরত পাওয়া' }
 
 const emptyPerson = () => ({ name: '', kind: 'person', phone: '', note: '', opening_balance: '', opening_date: todayBD() })
-const emptyEntry = () => ({ amount: '', method: 'cash', entry_date: todayBD(), note: '' })
+const emptyEntry = () => ({ old: false, amount: '', method: 'cash', entry_date: todayBD(), note: '' })
 
 const Stat = ({ label, value, tone = '' }) => (
   <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-slate-700 p-4">
@@ -65,7 +65,7 @@ export default function PersonReceivables() {
     setSaving(true)
     try {
       await api.post(`/accounting/persons/${entryFor.person.id}/entries`, {
-        entry_type: entryFor.type, amount: Number(entryForm.amount), method: entryForm.method,
+        entry_type: entryFor.type === 'lend' && entryForm.old ? 'opening' : entryFor.type, amount: Number(entryForm.amount), method: entryForm.method,
         entry_date: entryForm.entry_date, note: entryForm.note,
       })
       toast.success(entryFor.type === 'lend' ? 'ধার লেখা হয়েছে।' : 'ফেরত লেখা হয়েছে।')
@@ -172,12 +172,20 @@ export default function PersonReceivables() {
         {entryFor && (
           <div className="space-y-4">
             <p className="text-xs text-gray-400">
-              বর্তমান বাকি: <b>{fmtAmt(entryFor.person.balance)}</b>। এটি ক্যাশ বুকে {entryFor.type === 'lend' ? 'বেরোনো' : 'ঢোকা'} টাকা হিসেবে লেখা হবে;
-              অটো-পোস্টিং চালু থাকলে জেনারেল লেজারেও যাবে।
+              বর্তমান বাকি: <b>{fmtAmt(entryFor.person.balance)}</b>। {entryForm.old ? 'শুধু পাওনা বাড়বে, ক্যাশ বদলাবে না।' : <>এটি ক্যাশ বুকে {entryFor.type === 'lend' ? 'বেরোনো' : 'ঢোকা'} টাকা হিসেবে লেখা হবে;
+              অটো-পোস্টিং চালু থাকলে জেনারেল লেজারেও যাবে।</>}
             </p>
+            {entryFor.type === 'lend' && (
+              <label className="flex items-start gap-2 text-sm text-gray-700 dark:text-gray-200">
+                <input type="checkbox" className="mt-1" checked={entryForm.old} onChange={e => setEntryForm(f => ({ ...f, old: e.target.checked }))} />
+                <span>পুরোনো ধার (সিস্টেম চালুর আগে দেওয়া) — ক্যাশ থেকে কাটবে না</span>
+              </label>
+            )}
             <Input type="number" min="0" label="অঙ্ক (টাকা)" required value={entryForm.amount} onChange={e => setEntryForm(f => ({ ...f, amount: e.target.value }))} />
-            <Select label={entryFor.type === 'lend' ? 'কোথা থেকে দিলেন' : 'কোথায় পেলেন'} value={entryForm.method} options={METHOD_OPTIONS} placeholder="বেছে নিন"
-              onChange={e => setEntryForm(f => ({ ...f, method: e.target.value }))} />
+            {!entryForm.old && (
+              <Select label={entryFor.type === 'lend' ? 'কোথা থেকে দিলেন' : 'কোথায় পেলেন'} value={entryForm.method} options={METHOD_OPTIONS} placeholder="বেছে নিন"
+                onChange={e => setEntryForm(f => ({ ...f, method: e.target.value }))} />
+            )}
             <Input type="date" label="তারিখ" value={entryForm.entry_date} max={todayBD()} onChange={e => setEntryForm(f => ({ ...f, entry_date: e.target.value }))} />
             <Textarea label="নোট (ঐচ্ছিক)" value={entryForm.note} onChange={e => setEntryForm(f => ({ ...f, note: e.target.value }))} />
           </div>

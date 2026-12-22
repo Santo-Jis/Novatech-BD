@@ -30,8 +30,14 @@ const subledgerCheck = async (client, tenantId) => {
           app: () => scalar(client, `SELECT COALESCE(SUM(current_credit),0) AS v FROM customers WHERE tenant_id = $1`, [tenantId]) },
         { code: '2400', name: 'কাস্টমারের অগ্রিম/ক্রেডিট', normal: 'credit', source: 'কাস্টমারদের ক্রেডিট ব্যালেন্স (customers.credit_balance)',
           app: () => scalar(client, `SELECT COALESCE(SUM(credit_balance),0) AS v FROM customers WHERE tenant_id = $1`, [tenantId]) },
-        { code: '1300', name: 'মজুত পণ্য', normal: 'debit', source: 'গুদামের পণ্য × কেনা দাম (products.stock × cost_price)', fixable: true,
-          app: () => scalar(client, `SELECT COALESCE(SUM(stock * cost_price),0) AS v FROM products WHERE tenant_id = $1`, [tenantId]) },
+        { code: '1300', name: 'মজুত পণ্য', normal: 'debit', source: 'গুদাম + SR-এর হাতের পণ্য × কেনা দাম', fixable: true,
+          app: () => scalar(client,
+            `SELECT COALESCE((SELECT SUM(stock * cost_price) FROM products WHERE tenant_id = $1), 0)
+                  + COALESCE((SELECT SUM(b.q * COALESCE(p.cost_price, 0))
+                                FROM (SELECT worker_id, product_id::text AS pid, SUM(direction * qty) AS q
+                                        FROM sr_stock_ledger WHERE tenant_id = $1
+                                       GROUP BY worker_id, product_id::text HAVING SUM(direction * qty) > 0) b
+                                JOIN products p ON p.id::text = b.pid AND p.tenant_id = $1), 0) AS v`, [tenantId]) },
         { code: '2100', name: 'সাপ্লায়ারের পাওনা', normal: 'credit', source: 'সাপ্লায়ার-ভিত্তিক হিসাবের মোট ("দেনা" ট্যাব) — PO-তে থেকে যাওয়া ছোট বাকি লেজারে মওকুফ ধরা থাকতে পারে', info: true,
           app: async () => round2((await payables.bySupplier(client, tenantId)).totals.net) },
         { code: '1400', name: 'অগ্রিম দেওয়া (সাপ্লায়ারকে)', normal: 'debit', source: 'মাল আসার আগে সাপ্লায়ারকে দেওয়া টাকা — শুধু আনুমানিক (অন্য অগ্রিম খরচও এখানে থাকতে পারে)', info: true,

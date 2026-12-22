@@ -20,7 +20,7 @@ describe('glPersons — যাচাই (ডাটাবেস ছাড়া)'
     });
     test('এন্ট্রির ধরন/অঙ্ক/তারিখ/পদ্ধতি আগেই আটকায়', async () => {
         const e = (input) => persons.addEntry(noDb, 't', 'p', input, 'u', '2026-12-10');
-        await expect(e({ entry_type: 'opening', amount: 5 })).rejects.toMatchObject({ code: 'BAD_TYPE' });
+        await expect(e({ entry_type: 'borrow', amount: 5 })).rejects.toMatchObject({ code: 'BAD_TYPE' });
         await expect(e({ entry_type: 'lend', amount: -5 })).rejects.toMatchObject({ code: 'BAD_AMOUNT' });
         await expect(e({ entry_type: 'lend', amount: 5, entry_date: '2026-13-40' })).rejects.toMatchObject({ code: 'BAD_DATE' });
         await expect(e({ entry_type: 'lend', amount: 5, entry_date: '2027-01-01' })).rejects.toMatchObject({ code: 'FUTURE_DATE' });
