@@ -135,10 +135,10 @@ const listCompanyExpenses = async (req, res) => {
         if (payment_method) { params.push(payment_method); filters += ` AND e.payment_method = $${params.length}`; }
         if (source)         { params.push(source);         filters += ` AND e.source = $${params.length}`; }
 
-        const [rows, totals, byType, bySource] = await Promise.all([
+        const [rows, totals, byType, bySource, dues] = await Promise.all([
             query(
                 `SELECT e.id, e.expense_type, e.category_id, e.amount, e.date, e.note, e.source,
-                        e.payment_method, e.paid_to, e.receipt_url, e.recurring_expense_id, e.created_at,
+                        e.payment_method, e.paid_to, e.receipt_url, e.recurring_expense_id, e.created_at, e.is_paid, e.paid_date,
                         cu.name_bn AS created_by_name, wu.name_bn AS worker_name
                    FROM expenses e
                    LEFT JOIN users cu ON cu.id = e.created_by
@@ -156,12 +156,16 @@ const listCompanyExpenses = async (req, res) => {
             query(`SELECT e.source, COALESCE(SUM(e.amount),0) AS amount
                      FROM expenses e WHERE ${filters}
                     GROUP BY e.source`, params),
+            // বকেয়া সব মাসের — তারিখ ফিল্টারের বাইরে
+            query(`SELECT id, expense_type, amount, date, paid_to, payment_method FROM expenses
+                    WHERE tenant_id = $1 AND NOT is_paid ORDER BY date`, [req.tenantId]),
         ]);
 
         const total = parseInt(totals.rows[0].total);
         return res.json({
             success: true,
             data: rows.rows,
+            dues: dues.rows,
             summary: {
                 total_amount: parseFloat(totals.rows[0].total_amount),
                 by_type:   byType.rows.map(r => ({ ...r, amount: parseFloat(r.amount), count: parseInt(r.count) })),
@@ -227,7 +231,7 @@ const createCompanyExpense = async (req, res) => {
 const updateCompanyExpense = async (req, res) => {
     try {
         const cur = await query(
-            `SELECT id, category_id, receipt_url, source, amount, date, payment_method FROM expenses
+            `SELECT id, category_id, receipt_url, source, amount, date, payment_method, is_paid, paid_date FROM expenses
               WHERE id = $1 AND tenant_id = $2 AND source = ANY($3)`,
             [req.params.id, req.tenantId, EDITABLE_SOURCES]
         );
@@ -257,7 +261,7 @@ const updateCompanyExpense = async (req, res) => {
 
         const old = cur.rows[0];
         // অগ্রিম খরচের কিস্তি (source = prepaid) আসল টাকা বেরোনোর সময়েই লেজারে গেছে, তাই কিস্তি বদলালে নগদ বদলায় না
-        const cashChanged = old.source !== 'prepaid' && (
+        const cashChanged = old.source !== 'prepaid' && old.is_paid !== false && (
             Math.round(parseFloat(old.amount) * 100) !== Math.round(v.amount * 100) ||
             toYmd(old.date) !== date ||
             (old.payment_method || 'cash') !== (v.payment_method || 'cash'));
@@ -279,7 +283,7 @@ const updateCompanyExpense = async (req, res) => {
                     reason: 'খরচ সংশোধন', createdBy: req.user.id,
                 });
                 await postCashByMethod(client, {
-                    tenantId: req.tenantId, method: v.payment_method, entryDate: date,
+                    tenantId: req.tenantId, method: v.payment_method, entryDate: old.paid_date ? toYmd(old.paid_date) : date,
                     direction: 'out', amount: v.amount, category: 'expense',
                     sourceTable: 'expenses', sourceId: req.params.id,
                     note: `খরচ: ${cat.expense_type} (সংশোধিত)`, createdBy: req.user.id,
@@ -291,6 +295,44 @@ const updateCompanyExpense = async (req, res) => {
     } catch (error) {
         logger.error('❌ updateCompanyExpense Error:', error.message);
         return res.status(500).json({ success: false, message: 'খরচ আপডেট করতে সমস্যা হয়েছে।' });
+    }
+};
+
+// বকেয়া খরচ পরিশোধ — নগদ কাটে পরিশোধের তারিখে; খরচের তারিখ (লাভের হিসাব) বদলায় না
+const payCompanyExpense = async (req, res) => {
+    try {
+        const paidDate = req.body.paid_date || todayBD();
+        const method = req.body.payment_method || 'cash';
+        if (!isDate(paidDate) || paidDate > todayBD()) {
+            return res.status(400).json({ success: false, message: 'পরিশোধের তারিখ সঠিক নয়।' });
+        }
+        const v = validateCommon({ amount: 1, payment_method: method });
+        if (v.error) return res.status(400).json({ success: false, message: v.error });
+
+        const row = await withTransaction(async (client) => {
+            // NOT is_paid শর্ত: দুবার চাপলেও একবারই কাটে
+            const upd = await client.query(
+                `UPDATE expenses SET is_paid = true, paid_date = $1, payment_method = $2
+                  WHERE id = $3 AND tenant_id = $4 AND NOT is_paid
+                  RETURNING id, expense_type, amount`,
+                [paidDate, v.payment_method, req.params.id, req.tenantId]
+            );
+            const e = upd.rows[0];
+            if (e) {
+                await postCashByMethod(client, {
+                    tenantId: req.tenantId, method: v.payment_method, entryDate: paidDate,
+                    direction: 'out', amount: e.amount, category: 'expense',
+                    sourceTable: 'expenses', sourceId: e.id,
+                    note: `বকেয়া পরিশোধ: ${e.expense_type}`, createdBy: req.user.id,
+                });
+            }
+            return e;
+        });
+        if (!row) return res.status(404).json({ success: false, message: 'বকেয়া পাওয়া যায়নি, হয়তো আগেই পরিশোধ হয়েছে।' });
+        return res.json({ success: true, message: 'পরিশোধ ধরা হয়েছে।', data: row });
+    } catch (error) {
+        logger.error('❌ payCompanyExpense Error:', error.message);
+        return res.status(500).json({ success: false, message: 'পরিশোধ সংরক্ষণ করা যায়নি।' });
     }
 };
 
@@ -792,7 +834,7 @@ const setBudget = async (req, res) => {
 module.exports = {
     receiptUpload,
     listPrepaid, createPrepaid, deletePrepaid, getBudgets, setBudget,
-    listCompanyExpenses, createCompanyExpense, updateCompanyExpense, deleteCompanyExpense,
+    listCompanyExpenses, createCompanyExpense, updateCompanyExpense, deleteCompanyExpense, payCompanyExpense,
     listCategories, createCategory, updateCategory, deleteCategory,
     listRecurring, createRecurring, updateRecurring, deleteRecurring, skipRecurringMonth,
     PAYMENT_METHODS,

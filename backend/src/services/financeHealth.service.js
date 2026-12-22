@@ -196,7 +196,7 @@ const getFinanceHealth = async (req, getPLStatement) => {
                    FROM collections
                    WHERE tenant_id=$1 AND created_at::date BETWEEN $2 AND $3`, [tenant, from, to]),
             query(`SELECT COALESCE(SUM(amount),0) AS v FROM expenses
-                    WHERE tenant_id=$1 AND date BETWEEN $2 AND $3`, [tenant, from, to]),
+                    WHERE tenant_id=$1 AND is_paid AND COALESCE(paid_date, date) BETWEEN $2 AND $3`, [tenant, from, to]),
             query(`SELECT COALESCE(SUM(net_payable),0) AS v FROM salary_payments
                     WHERE tenant_id=$1 AND status='paid' AND paid_at::date BETWEEN $2 AND $3`, [tenant, from, to]),
             // সাপ্লায়ারকে দেওয়া টাকা — নগদ বের হয়, কিন্তু খরচ নয় (মাল কেনার দাম; মুনাফায় COGS হিসেবে আগেই ধরা)।

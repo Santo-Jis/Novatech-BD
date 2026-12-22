@@ -47,12 +47,8 @@ describe('generateRecurringExpenses', () => {
         query.mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'e1' }] }); // নভেম্বর — নতুন
         expect(await generateRecurringExpenses()).toBe(1);
         expect(query).toHaveBeenCalledTimes(3);
-        // লেজারে শুধু নতুন সারির জন্য, একবার
-        expect(postCashByMethod).toHaveBeenCalledTimes(1);
-        expect(postCashByMethod.mock.calls[0][1]).toMatchObject({
-            tenantId: 't1', method: 'bank', entryDate: '2026-11-05', direction: 'out', amount: '20000',
-            category: 'expense', sourceTable: 'expenses', sourceId: 'e1',
-        });
+        // বকেয়া হিসেবে জমা — পরিশোধের আগে নগদে হাত পড়ে না
+        expect(postCashByMethod).not.toHaveBeenCalled();
         jest.useRealTimers();
     });
 

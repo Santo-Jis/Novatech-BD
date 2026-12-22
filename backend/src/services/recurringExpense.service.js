@@ -1,6 +1,5 @@
 const logger = require('../config/logger');
 const { query, withTransaction } = require('../config/db');
-const { postCashByMethod } = require('./cashLedger.service');
 
 // ============================================================
 // নির্দিষ্ট মাসিক খরচ → expenses টেবিলে নিজে জমা
@@ -56,7 +55,7 @@ const generateRecurringExpenses = async ({ tenantId = null } = {}) => {
         // মালিক যে মাসগুলো বাদ দিয়েছেন ('YYYY-MM') সেগুলোর খরচ বানানো হয় না
         const skips = Array.isArray(t.skip_months) ? t.skip_months : [];
         for (const date of dueDates(t, today).filter(d => !skips.includes(d.slice(0, 7)))) {
-            // প্রতিটা মাসের খরচ + লেজার এন্ট্রি একসাথে; আগে থাকলে (rowCount 0) লেজারেও কিছু হয় না
+            // খরচ "বকেয়া" হিসেবে জমা হয়; নগদ থেকে কাটে পরিশোধ চাপলে (payCompanyExpense)
             // ⚠️ মাসে একবারই: টেমপ্লেটের day_of_month/start_date এডিট করলে নতুন তারিখ
             // (recurring_expense_id, date) unique index-এ আটকায় না — আগে একই মাসের খরচ
             // দুবার ঢুকে যেত (যেমন ১ নভেম্বর + ২৮ নভেম্বর)। তাই ওই টেমপ্লেটের ওই মাসে
@@ -65,9 +64,9 @@ const generateRecurringExpenses = async ({ tenantId = null } = {}) => {
                 const ins = await client.query(
                     `INSERT INTO expenses
                         (user_id, expense_type, amount, date, note, created_by, tenant_id, source,
-                         category_id, payment_method, paid_to, recurring_expense_id)
+                         category_id, payment_method, paid_to, recurring_expense_id, is_paid)
                      SELECT $1::uuid, $2::varchar, $3::numeric, $4::date, $5::text, $1::uuid,
-                            $6::uuid, 'recurring', $7::uuid, $8::varchar, $9::varchar, $10::uuid
+                            $6::uuid, 'recurring', $7::uuid, $8::varchar, $9::varchar, $10::uuid, false
                      WHERE NOT EXISTS (
                          SELECT 1 FROM expenses ex
                           WHERE ex.recurring_expense_id = $10::uuid
@@ -78,14 +77,6 @@ const generateRecurringExpenses = async ({ tenantId = null } = {}) => {
                     [t.created_by, t.expense_type, t.amount, date, t.note, t.tenant_id,
                      t.category_id, t.payment_method, t.paid_to, t.id]
                 );
-                if (ins.rows.length > 0) {
-                    await postCashByMethod(client, {
-                        tenantId: t.tenant_id, method: t.payment_method, entryDate: date,
-                        direction: 'out', amount: t.amount, category: 'expense',
-                        sourceTable: 'expenses', sourceId: ins.rows[0].id,
-                        note: `নির্দিষ্ট মাসিক খরচ: ${t.expense_type}`, createdBy: t.created_by,
-                    });
-                }
                 return ins;
             });
             created += r.rows.length;

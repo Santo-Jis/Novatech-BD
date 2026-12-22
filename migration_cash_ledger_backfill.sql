@@ -91,6 +91,7 @@ BEGIN
      WHERE a.acct IS NOT NULL AND e.amount > 0 AND e.date >= since
        AND e.source IS DISTINCT FROM 'batch_writeoff'
        AND e.prepaid_expense_id IS NULL
+       AND e.is_paid
     ON CONFLICT (tenant_id, source_table, source_id, revision)
         WHERE reverses_id IS NULL AND source_table IS NOT NULL DO NOTHING;
 

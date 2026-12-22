@@ -1,0 +1,50 @@
+import { useState } from 'react'
+import toast from 'react-hot-toast'
+import api from '../../api/axios'
+import Button from '../ui/Button'
+import Input, { Select } from '../ui/Input'
+import Modal from '../ui/Modal'
+import { PAYMENT_METHODS, fmtMoney, fmtDate, todayBD } from './expenseConstants'
+
+export default function DuesPanel({ dues, onPaid }) {
+  const [item, setItem] = useState(null)
+  const [date, setDate] = useState('')
+  const [method, setMethod] = useState('cash')
+  const [saving, setSaving] = useState(false)
+  if (!dues.length) return null
+  const total = dues.reduce((s, d) => s + Number(d.amount), 0)
+
+  const open = d => { setItem(d); setDate(todayBD()); setMethod(d.payment_method || 'cash') }
+  const pay = async () => {
+    setSaving(true)
+    try {
+      await api.put(`/expense/company/${item.id}/pay`, { paid_date: date, payment_method: method })
+      toast.success('পরিশোধ ধরা হয়েছে।')
+      setItem(null)
+      onPaid()
+    } catch (e) {
+      toast.error(e.response?.data?.message || 'পরিশোধ সংরক্ষণ করা যায়নি।')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="rounded-2xl border border-amber-300 bg-amber-50 dark:bg-slate-800 p-4 space-y-2">
+      <p className="font-bold text-sm text-amber-800 dark:text-amber-300">বকেয়া খরচ: {fmtMoney(total)}</p>
+      {dues.map(d => (
+        <div key={d.id} className="flex items-center justify-between gap-2 text-sm dark:text-gray-200">
+          <span>{d.expense_type} · {fmtDate(d.date)} · {fmtMoney(Number(d.amount))}</span>
+          <Button onClick={() => open(d)}>পরিশোধ করেছি</Button>
+        </div>
+      ))}
+      <Modal isOpen={!!item} onClose={() => setItem(null)} title="বকেয়া পরিশোধ">
+        <div className="space-y-3">
+          <Input label="পরিশোধের তারিখ" type="date" max={todayBD()} value={date} onChange={e => setDate(e.target.value)} />
+          <Select label="মাধ্যম" value={method} onChange={e => setMethod(e.target.value)} options={PAYMENT_METHODS} />
+          <Button onClick={pay} disabled={saving}>{saving ? 'হচ্ছে…' : 'নিশ্চিত করুন'}</Button>
+        </div>
+      </Modal>
+    </div>
+  )
+}

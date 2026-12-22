@@ -10,6 +10,7 @@ import { FiPlus, FiEdit2, FiTrash2, FiPaperclip } from 'react-icons/fi'
 import ExpenseCategoriesTab from '../../components/expenses/ExpenseCategoriesTab'
 import RecurringExpensesTab from '../../components/expenses/RecurringExpensesTab'
 import PrepaidExpensesTab from '../../components/expenses/PrepaidExpensesTab'
+import DuesPanel from '../../components/expenses/DuesPanel'
 import BudgetTab from '../../components/expenses/BudgetTab'
 import { PAYMENT_METHODS, paymentLabel, fmtMoney, fmtDate, todayBD } from '../../components/expenses/expenseConstants'
 
@@ -43,6 +44,7 @@ export default function AdminCompanyExpenses() {
   const [typeFilter, setTypeFilter] = useState('')
   const [sourceFilter, setSourceFilter] = useState('')
   const [tab, setTab] = useState('expenses')
+  const [dues, setDues] = useState([])
   const [categories, setCategories] = useState([])
   const [receiptFile, setReceiptFile] = useState(null)
   const [removeReceipt, setRemoveReceipt] = useState(false)
@@ -191,6 +193,7 @@ export default function AdminCompanyExpenses() {
       {tab === 'categories' && <ExpenseCategoriesTab categories={categories} onChanged={() => { fetchCategories(); fetchData(pagination.page) }} />}
 
       {tab === 'expenses' && <>
+        <DuesPanel dues={dues} onPaid={() => fetchData(pagination.page)} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="rounded-2xl border border-gray-100 dark:border-slate-700 bg-white dark:bg-slate-800 p-4">

@@ -17,6 +17,7 @@ const {
     createCompanyExpense,
     updateCompanyExpense,
     deleteCompanyExpense,
+    payCompanyExpense,
     listCategories, createCategory, updateCategory, deleteCategory,
     listRecurring, createRecurring, updateRecurring, deleteRecurring, skipRecurringMonth,
     listPrepaid, createPrepaid, deletePrepaid, getBudgets, setBudget
@@ -100,6 +101,7 @@ router.put('/company/budgets',           ...fin, setBudget);
 
 router.get('/company',        ...fin, listCompanyExpenses);
 router.post('/company',       ...fin, receiptUpload, createCompanyExpense);
+router.put('/company/:id/pay', ...fin, payCompanyExpense);
 router.put('/company/:id',    ...fin, receiptUpload, updateCompanyExpense);
 router.delete('/company/:id', ...fin, deleteCompanyExpense);
 

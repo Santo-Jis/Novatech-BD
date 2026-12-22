@@ -181,6 +181,16 @@ export default function AdminDashboard() {
   const visit    = useEndpoint('/reports/visit-plan', null, nonce)
   const cashBal  = useEndpoint('/admin/cash-balance', null, nonce)
   const wallet   = useEndpoint('/admin/wallet', { page: 1, limit: 1 }, nonce)
+  const persons  = useEndpoint('/accounting/persons', null, nonce)
+  const loans    = useEndpoint('/accounting/loans', null, nonce)
+  const [billDues, setBillDues] = useState(null)   // বকেয়া মাসিক খরচ; null = জানা নেই
+  useEffect(() => {
+    let alive = true
+    api.get('/expense/company', { params: { limit: 1 } })
+      .then(r => { if (alive) setBillDues(r.data?.dues ?? null) })
+      .catch(() => { if (alive) setBillDues(null) })
+    return () => { alive = false }
+  }, [nonce])
 
   const refreshing = [stats, prevStat, seatsRes, promoRes, recv, pay, inv, plan, target, cust, srPerf, srInt, visit, cashBal, wallet].some(x => x.loading)
   const refresh = () => { if (!refreshing) setNonce(n => n + 1) }
@@ -466,6 +476,16 @@ export default function AdminDashboard() {
           <Tile label="সাপ্লায়ারকে দেনা" value={pay.data && !pay.data.restricted ? fmtMoney(pt?.total) : '—'} tone="bad"
             sub={pt ? `${fmtNum(pt.supplier_count)} জন সাপ্লায়ার` : undefined}
             onClick={pt?.total > 0 ? () => setDetail('payables') : undefined} />
+          <Tile label={`${range === 'today' ? 'আজ' : range === 'week' ? 'সপ্তাহের' : range === 'month' ? 'মাসের' : 'নির্বাচিত সময়ের'} খরচ`}
+            value={kpi?.expenses ? fmtMoney(curExpense) : '—'} sub="খরচের তালিকায় যোগ হওয়া"
+            onClick={() => navigate('/admin/company-expenses')} />
+          <Tile label="বকেয়া খরচ (দিতে হবে)" value={billDues ? fmtMoney(billDues.reduce((a, d) => a + num(d.amount), 0)) : '—'}
+            sub={billDues ? `${fmtNum(billDues.length)}টি অপরিশোধিত` : undefined}
+            onClick={() => navigate('/admin/company-expenses')} />
+          <Tile label="ব্যক্তিগত পাওনা (আমি পাবো)" value={persons.data ? fmtMoney(num(persons.data.summary?.total)) : '—'} tone="warn"
+            sub="এখন পর্যন্ত মোট" onClick={() => navigate('/accounting/persons')} />
+          <Tile label="ব্যক্তিগত দেনা (দিতে হবে)" value={loans.data ? fmtMoney(num(loans.data.summary?.total)) : '—'} tone="bad"
+            sub="এখন পর্যন্ত মোট" onClick={() => navigate('/accounting/loans')} />
         </div>
         <p className="text-[11px] text-gray-400">সময়কাল ট্যাব শুধু এই সেকশন ও র‍্যাঙ্কিং বদলায়; নিচের বাকি সেকশন “এখনকার অবস্থা”।</p>
       </Section>
