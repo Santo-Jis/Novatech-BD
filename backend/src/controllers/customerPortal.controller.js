@@ -2079,8 +2079,8 @@ const googleAuth = async (req, res) => {
 
         await query(
             `INSERT INTO customer_portal_devices
-                (customer_id, device_hash, google_email, device_label)
-             VALUES ($1, $2, $3, $4)
+                (customer_id, device_hash, google_email, device_label, tenant_id)
+             VALUES ($1, $2, $3, $4, (SELECT tenant_id FROM customers WHERE id = $1))
              ON CONFLICT (customer_id, device_hash) DO UPDATE SET
                 last_used_at = NOW(),
                 is_active    = true,
@@ -3593,8 +3593,8 @@ const directGoogleAuth = async (req, res) => {
 
             // ── Device whitelist-এ add / update ─────────────────
             await query(
-                `INSERT INTO customer_portal_devices (customer_id, device_hash, google_email, device_label)
-                 VALUES ($1, $2, $3, $4)
+                `INSERT INTO customer_portal_devices (customer_id, device_hash, google_email, device_label, tenant_id)
+                 VALUES ($1, $2, $3, $4, (SELECT tenant_id FROM customers WHERE id = $1))
                  ON CONFLICT (customer_id, device_hash) DO UPDATE SET
                     last_used_at = NOW(), is_active = true, device_label = EXCLUDED.device_label`,
                 [customer.id, hashedDevice, email.toLowerCase(), deviceLabel]

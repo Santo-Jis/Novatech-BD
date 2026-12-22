@@ -73,6 +73,24 @@ const MAX_TRIAL_EMPLOYEES = 1 /* admin */ + Object.values(TRIAL_SEAT_LIMITS).red
 // আসল enforcement হয় services/tenantLimits.service.js-এর assertCustomerLimitAvailable-এ)
 const MAX_TRIAL_CUSTOMERS = 2000;
 
+// ট্রায়ালের "এক নম্বরে একবার" যাচাইয়ের জন্য ফোন নম্বরের একটাই রূপ:
+// 01712…, +88017 12-…, 008801712… সবই 01712… হয়।
+// users.phone বদলানো হয় না (লগইনে ইউজার যেভাবে লিখেছিল সেভাবেই মেলে)।
+const normalizeTrialPhone = (phone) => {
+  let d = String(phone ?? '').replace(/\D/g, '').replace(/^00/, '');
+  if (/^8801\d{9}$/.test(d)) d = d.slice(2);
+  else if (/^1\d{9}$/.test(d)) d = `0${d}`;
+  return d;
+};
+
+// trial_signups.phone-এর পুরনো row-গুলোর ওপরও একই নিয়ম (SQL সংস্করণ)
+const TRIAL_PHONE_SQL = `
+  regexp_replace(
+    regexp_replace(
+      regexp_replace(regexp_replace(phone, '[^0-9]', '', 'g'), '^00', ''),
+      '^880(1[0-9]{9})$', '0\\1'),
+    '^(1[0-9]{9})$', '0\\1')`;
+
 // ইনকামিং seats object normalize + validate করো
 // ইনপুট: { manager: 1, worker: 4, shop_keeper: 2, stock_keeper: 2 } (admin বাদে, কারণ admin সবসময় ১ — যে সাইনআপ করছে সে নিজেই)
 // আউটপুট: প্রতিটা role-এর জন্য একটা safe non-negative integer, নিজের role-এর TRIAL_SEAT_LIMITS cap সহ
@@ -143,6 +161,11 @@ const registerCompany = async (req, res) => {
     });
   }
 
+  const trialPhone = normalizeTrialPhone(admin_phone);
+  if (trialPhone.length < 6) {
+    return res.status(400).json({ success: false, message: 'সঠিক ফোন নম্বর দিন' });
+  }
+
   try {
     // Slug আগে নেওয়া হয়েছে কিনা চেক
     const existingSlug = await query(`SELECT id FROM tenants WHERE slug = $1`, [slug]);
@@ -154,13 +177,14 @@ const registerCompany = async (req, res) => {
     // একবারই ফ্রি ট্রায়াল নিতে পারবে, তিনি ইতিমধ্যে অন্য কোনো কোম্পানিতে
     // owner/employee থাকুন বা না থাকুন তাতে কিছু যায় আসে না (users টেবিল
     // এখন tenant-scoped unique — সেই check এখানে ইচ্ছাকৃতভাবে করা হচ্ছে না)।
-    const existingTrialPhone = await query(`SELECT id FROM trial_signups WHERE phone = $1`, [admin_phone]);
+    const existingTrialPhone = await query(
+      `SELECT id FROM trial_signups WHERE ${TRIAL_PHONE_SQL} = $1`, [trialPhone]);
     if (existingTrialPhone.rows.length > 0) {
       return res.status(409).json({ success: false, message: 'এই Phone Number দিয়ে ইতিমধ্যে একটি ফ্রি ট্রায়াল ব্যবহার করা হয়েছে' });
     }
 
     if (admin_email) {
-      const existingTrialEmail = await query(`SELECT id FROM trial_signups WHERE email = $1`, [admin_email]);
+      const existingTrialEmail = await query(`SELECT id FROM trial_signups WHERE LOWER(email) = LOWER($1)`, [admin_email]);
       if (existingTrialEmail.rows.length > 0) {
         return res.status(409).json({ success: false, message: 'এই Email দিয়ে ইতিমধ্যে একটি ফ্রি ট্রায়াল ব্যবহার করা হয়েছে' });
       }
@@ -218,7 +242,7 @@ const registerCompany = async (req, res) => {
       await client.query(
         `INSERT INTO trial_signups (phone, email, tenant_id)
          VALUES ($1, $2, $3)`,
-        [admin_phone, admin_email || null, newTenant.id]
+        [trialPhone, admin_email || null, newTenant.id]
       );
 
       // ৩. Seat allocation সেভ করো — trial সাইনআপে গ্রাহক নিজে যে role-মিক্স
@@ -288,4 +312,4 @@ const checkSlugAvailability = async (req, res) => {
   return res.json({ available: result.rows.length === 0 });
 };
 
-module.exports = { registerCompany, checkSlugAvailability, SEAT_RATES, TRIAL_SEAT_LIMITS, MAX_TRIAL_CUSTOMERS };
+module.exports = { registerCompany, checkSlugAvailability, SEAT_RATES, TRIAL_SEAT_LIMITS, MAX_TRIAL_CUSTOMERS, normalizeTrialPhone };
