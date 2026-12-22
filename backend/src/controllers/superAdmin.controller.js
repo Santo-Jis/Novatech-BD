@@ -10,7 +10,8 @@
  *   (name → name_bn/name_en, is_active → status='active' + join_date)
  */
 
-const { query } = require('../config/db');
+const { query, withTransaction } = require('../config/db');
+const { grantPlanCredit } = require('../services/planCredit.service');
 const { seedTenantSettings } = require('../services/tenantSettingsSeed');
 const bcrypt    = require('bcryptjs');
 const { clearTenantCache } = require('../middlewares/tenantResolver');
@@ -281,11 +282,20 @@ const updateTenantPlan = async (req, res) => {
          max_employees = $2,
          max_customers = $3,
          ai_tokens_monthly = $4,
-         subscription_ends_at = NOW() + INTERVAL '30 days',
+         subscription_ends_at = (CASE WHEN status = 'active' AND plan::text = $6::text
+                                 THEN GREATEST(COALESCE(subscription_ends_at, NOW()), NOW())
+                                 ELSE NOW() END) + INTERVAL '30 days',
          updated_at = NOW()
        WHERE id = $5`,
-      [plan, finalMaxEmployees, finalMaxCustomers, finalAiTokens, tenantId]
+      [plan, finalMaxEmployees, finalMaxCustomers, finalAiTokens, tenantId, plan]
     );
+
+    // প্ল্যানের ফ্রি ক্রেডিট (একবারই) — ব্যর্থ হলেও প্ল্যান বদল আটকাবে না
+    try {
+      await withTransaction((client) => grantPlanCredit(client, tenantId, plan));
+    } catch (creditErr) {
+      console.error('⚠️ Plan free credit দেওয়া যায়নি:', creditErr.message);
+    }
 
     await query(
       `INSERT INTO tenant_subscription_logs (tenant_id, action, old_plan, new_plan)

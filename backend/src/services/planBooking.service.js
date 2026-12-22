@@ -3,6 +3,7 @@ const { PLAN_TIER_DEFAULTS } = require('../constants/planRates');
 const { seedTenantSettings } = require('./tenantSettingsSeed');
 const crypto  = require('crypto');
 const { query, withTransaction } = require('../config/db');
+const { grantPlanCredit } = require('./planCredit.service');
 
 // ============================================================
 // SEAT-COUNT vs বর্তমান HEADCOUNT ভ্যালিডেশন — নতুন, ৯ আগস্ট ২০২৬
@@ -248,7 +249,9 @@ const approveBooking = async (id, { reviewerLabel = 'super-admin-key', adminNote
       const updated = await client.query(
         `UPDATE tenants SET
            plan = $1, status = 'active',
-           subscription_ends_at = NOW() + ($2 || ' days')::interval,
+           subscription_ends_at = (CASE WHEN status = 'active' AND plan::text = $12::text
+                                   THEN GREATEST(COALESCE(subscription_ends_at, NOW()), NOW())
+                                   ELSE NOW() END) + ($2 || ' days')::interval,
            first_activated_at = COALESCE(first_activated_at, NOW()),
            company_address  = COALESCE($3, company_address),
            company_phone    = COALESCE($4, company_phone),
@@ -261,7 +264,7 @@ const approveBooking = async (id, { reviewerLabel = 'super-admin-key', adminNote
          RETURNING *`,
         [booking.requested_plan, String(subscriptionDays), booking.company_address, booking.company_phone,
          booking.company_email, booking.billing_name, booking.billing_email, booking.tenant_id,
-         limits.max_employees, limits.max_customers, limits.ai_tokens_monthly]
+         limits.max_employees, limits.max_customers, limits.ai_tokens_monthly, booking.requested_plan]
       );
       tenant = updated.rows[0];
 
@@ -275,6 +278,7 @@ const approveBooking = async (id, { reviewerLabel = 'super-admin-key', adminNote
       );
 
       await upsertSeats(client, tenant.id, booking.requested_plan, seatCounts);
+      await grantPlanCredit(client, tenant.id, booking.requested_plan);
 
       await client.query(
         `INSERT INTO tenant_subscription_logs (tenant_id, action, old_plan, new_plan, notes)
@@ -314,6 +318,7 @@ const approveBooking = async (id, { reviewerLabel = 'super-admin-key', adminNote
       await seedTenantSettings((sql, p) => client.query(sql, p), tenant.id);
 
       await upsertSeats(client, tenant.id, booking.requested_plan, seatCounts);
+      await grantPlanCredit(client, tenant.id, booking.requested_plan);
 
       await client.query(
         `INSERT INTO tenant_subscription_logs (tenant_id, action, new_plan, notes)

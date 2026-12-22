@@ -288,7 +288,7 @@ export default function Pricing() {
 
                   <ul className="zx-plan-meta">
                     <li><FiUsers /> {plan.maxCustomersLabel}</li>
-                    <li><FiMail /> {formatTaka(plan.freeCreditTk)} ফ্রি Email/SMS ক্রেডিট/মাস</li>
+                    <li><FiMail /> {formatTaka(plan.freeCreditTk)} ফ্রি Email/SMS ক্রেডিট (একবার)</li>
                     <li><FiCpu /> {plan.freeAiCreditM}M টোকেন ফ্রি AI ক্রেডিট/মাস</li>
                   </ul>
 
@@ -317,9 +317,9 @@ export default function Pricing() {
                 <thead>
                   <tr>
                     <th>প্ল্যান</th>
-                    <th>ফ্রি ক্রেডিট (মাসিক)</th>
+                    <th>ফ্রি ক্রেডিট (একবার)</th>
                     <th>ফ্রি শেষে — Email / SMS</th>
-                    <th>ফ্রি AI ক্রেডিট</th>
+                    <th>ফ্রি AI ক্রেডিট (মাসিক)</th>
                     <th>ফ্রি শেষে — AI</th>
                   </tr>
                 </thead>
@@ -339,7 +339,7 @@ export default function Pricing() {
                 </tbody>
               </table>
               <p className="zx-usage-note">
-                ফ্রি কোটা প্রতি মাসে রিসেট হয় এবং জমা থাকে না। কোটা শেষ হলে ওয়ালেট ব্যালেন্স থেকে উপরের রেটে
+                Email/SMS-এর ফ্রি ক্রেডিট প্ল্যান কেনার সময় একবারই দেওয়া হয়। AI-এর ফ্রি কোটা প্রতি মাসে রিসেট হয় এবং জমা থাকে না। ফ্রি শেষ হলে ওয়ালেট ব্যালেন্স থেকে উপরের রেটে
                 অটো-কেটে নেওয়া হয়; ব্যালেন্স না থাকলে শুধু সেই নির্দিষ্ট সার্ভিস সাময়িক বন্ধ থাকে, বাকি সিস্টেম চালু থাকে।
               </p>
             </div>
