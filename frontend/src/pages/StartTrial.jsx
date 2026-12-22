@@ -176,6 +176,8 @@ function StepIndicator({ current }) {
 export default function StartTrial() {
   const navigate = useNavigate()
   const [submitting, setSubmitting] = useState(false)
+  const [otp, setOtp] = useState('')
+  const [otpSending, setOtpSending] = useState(false)
   const [result, setResult] = useState(null) // { slug, trialEnds } after success
   const [step, setStep] = useState(1)
   const [showPassword, setShowPassword] = useState(false)
@@ -286,6 +288,18 @@ export default function StartTrial() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
+  const sendOtp = async () => {
+    setOtpSending(true)
+    try {
+      const res = await axios.post(`${API_BASE}/api/register/send-otp`, { admin_phone: watch('admin_phone') })
+      toast.success(res.data.message)
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'কোড পাঠানো যায়নি।')
+    } finally {
+      setOtpSending(false)
+    }
+  }
+
   const onSubmit = async (data) => {
     if (slugStatus === 'taken' || slugStatus === 'invalid') {
       toast.error('Company ID ঠিক করে আবার চেষ্টা করো।')
@@ -303,6 +317,7 @@ export default function StartTrial() {
         slug: data.slug,
         admin_name: data.admin_name,
         admin_phone: data.admin_phone,
+        otp,
         admin_email: data.admin_email || undefined,
         password: data.password,
         seats,
@@ -463,7 +478,7 @@ export default function StartTrial() {
                           </div>
 
                           <div className="zx-field">
-                            <label className="zx-label">ফোন নম্বর <span className="zx-req">*</span> (লগইনের জন্য ব্যবহৃত হবে)</label>
+                            <label className="zx-label">WhatsApp নম্বর <span className="zx-req">*</span> (কোড যাবে, লগইনেও লাগবে)</label>
                             <div className="zx-input-wrap">
                               <span className="zx-input-icon"><FiPhone /></span>
                               <input {...register('admin_phone', { required: true, pattern: /^[0-9+\-\s]{6,15}$/ })} type="tel" className="zx-input" placeholder="01XXXXXXXXX" />
@@ -715,6 +730,17 @@ export default function StartTrial() {
                               {' '}-এর সাথে সম্মত
                             </span>
                           </label>
+
+                          <div className="zx-field">
+                            <label className="zx-label">WhatsApp কোড <span className="zx-req">*</span></label>
+                            <div className="zx-input-wrap">
+                              <input value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                inputMode="numeric" autoComplete="one-time-code" className="zx-input" placeholder="৬ সংখ্যার কোড" />
+                            </div>
+                            <button type="button" onClick={sendOtp} disabled={otpSending} className="zx-auth-btn zx-auth-btn-ghost">
+                              {otpSending ? 'পাঠানো হচ্ছে...' : 'WhatsApp-এ কোড পাঠান'}
+                            </button>
+                          </div>
 
                           <div className="zx-auth-btn-row">
                             <button type="button" onClick={goBack} className="zx-auth-btn zx-auth-btn-ghost">
