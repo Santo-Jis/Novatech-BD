@@ -10,15 +10,16 @@ export default function DuesPanel({ dues, onPaid }) {
   const [item, setItem] = useState(null)
   const [date, setDate] = useState('')
   const [method, setMethod] = useState('cash')
+  const [amount, setAmount] = useState('')
   const [saving, setSaving] = useState(false)
   if (!dues.length) return null
   const total = dues.reduce((s, d) => s + Number(d.amount), 0)
 
-  const open = d => { setItem(d); setDate(todayBD()); setMethod(d.payment_method || 'cash') }
+  const open = d => { setItem(d); setDate(todayBD()); setMethod(d.payment_method || 'cash'); setAmount(String(Number(d.amount))) }
   const pay = async () => {
     setSaving(true)
     try {
-      await api.put(`/expense/company/${item.id}/pay`, { paid_date: date, payment_method: method })
+      await api.put(`/expense/company/${item.id}/pay`, { paid_date: date, payment_method: method, amount })
       toast.success('পরিশোধ ধরা হয়েছে।')
       setItem(null)
       onPaid()
@@ -34,15 +35,16 @@ export default function DuesPanel({ dues, onPaid }) {
       <p className="font-bold text-sm text-amber-800 dark:text-amber-300">বকেয়া খরচ: {fmtMoney(total)}</p>
       {dues.map(d => (
         <div key={d.id} className="flex items-center justify-between gap-2 text-sm dark:text-gray-200">
-          <span>{d.expense_type} · {fmtDate(d.date)} · {fmtMoney(Number(d.amount))}</span>
+          <span>{d.expense_type} · {fmtDate(d.date)} · {Number(d.total) > Number(d.amount) ? `বাকি ${fmtMoney(Number(d.amount))} / ${fmtMoney(Number(d.total))}` : fmtMoney(Number(d.amount))}</span>
           <Button onClick={() => open(d)}>পরিশোধ করেছি</Button>
         </div>
       ))}
       <Modal isOpen={!!item} onClose={() => setItem(null)} title="বকেয়া পরিশোধ">
         <div className="space-y-3">
+          <Input label="কত টাকা দিলেন" type="number" min="0" step="0.01" value={amount} onChange={e => setAmount(e.target.value)} />
           <Input label="পরিশোধের তারিখ" type="date" max={todayBD()} value={date} onChange={e => setDate(e.target.value)} />
           <Select label="মাধ্যম" value={method} onChange={e => setMethod(e.target.value)} options={PAYMENT_METHODS} />
-          <Button onClick={pay} disabled={saving}>{saving ? 'হচ্ছে…' : 'নিশ্চিত করুন'}</Button>
+          <Button onClick={pay} disabled={saving || !(Number(amount) > 0) || Number(amount) > Number(item?.amount)}>{saving ? 'হচ্ছে…' : 'নিশ্চিত করুন'}</Button>
         </div>
       </Modal>
     </div>

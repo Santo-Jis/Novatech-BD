@@ -24,7 +24,7 @@ legacy AS (
        AND COALESCE(payment_date, (created_at AT TIME ZONE 'Asia/Dhaka')::date) >= p.since GROUP BY tenant_id
     UNION ALL
     SELECT tenant_id, 'expense', -SUM(amount)
-      FROM expenses, p WHERE COALESCE(payment_method, 'cash') = 'cash' AND is_paid AND COALESCE(paid_date, date) >= p.since GROUP BY tenant_id
+      FROM expense_cash, p WHERE COALESCE(payment_method, 'cash') = 'cash' AND date >= p.since GROUP BY tenant_id
     UNION ALL
     SELECT tenant_id, 'supplier_payment', -SUM(amount)
       FROM supplier_payments, p
@@ -86,6 +86,7 @@ cand AS (
                 WHEN e.prepaid_expense_id IS NOT NULL               THEN 'ইচ্ছাকৃত বাদ: prepaid কিস্তি'
                 WHEN cash_ledger_account_of(COALESCE(e.payment_method, 'cash')) IS NULL THEN 'অচেনা পদ্ধতি' END
       FROM expenses e, p WHERE e.is_paid AND COALESCE(e.paid_date, e.date) >= p.since
+       AND NOT EXISTS (SELECT 1 FROM expense_payments x WHERE x.expense_id = e.id)
     UNION ALL
     SELECT 'supplier_payments', s.tenant_id, s.id::text, s.payment_method, s.amount,
            (s.created_at AT TIME ZONE 'Asia/Dhaka')::date,

@@ -385,7 +385,7 @@ const TYPES = {
                   c AS (SELECT (created_at AT TIME ZONE 'Asia/Dhaka')::date AS dt, SUM(amount) AS v FROM collections
                          WHERE tenant_id = $1 AND status NOT IN ('pending','submitted','rejected')
                            AND (created_at AT TIME ZONE 'Asia/Dhaka')::date BETWEEN $2 AND $3 GROUP BY 1),
-                  e AS (SELECT COALESCE(paid_date, date) AS dt, SUM(amount) AS v FROM expenses WHERE tenant_id = $1 AND is_paid AND COALESCE(paid_date, date) BETWEEN $2 AND $3 GROUP BY 1),
+                  e AS (SELECT date AS dt, SUM(amount) AS v FROM expense_cash WHERE tenant_id = $1 AND date BETWEEN $2 AND $3 GROUP BY 1),
                   s AS (SELECT paid_at::date AS dt, SUM(net_payable) AS v FROM salary_payments WHERE tenant_id = $1 AND status = 'paid' AND paid_at::date BETWEEN $2 AND $3 GROUP BY 1),
                   sp AS (SELECT (created_at AT TIME ZONE 'Asia/Dhaka')::date AS dt, SUM(amount) AS v FROM supplier_payments
                           WHERE tenant_id = $1 AND voided_at IS NULL AND (created_at AT TIME ZONE 'Asia/Dhaka')::date BETWEEN $2 AND $3 GROUP BY 1),

@@ -256,11 +256,13 @@ const counterSpecFor = async (client, tenantId, entry) => {
     if (rule !== 'EXPENSE') return { code: rule };
     if (entry.source_table === 'prepaid_expenses') return { code: '1400' };
     let label = null;
-    if (entry.source_table === 'expenses' && entry.source_id) {
+    if (['expenses', 'expense_payments'].includes(entry.source_table) && entry.source_id) {
+        const match = entry.source_table === 'expenses' ? 'e.id::text = $1'
+            : 'e.id = (SELECT p.expense_id FROM expense_payments p WHERE p.id::text = $1)';
         const r = await client.query(
             `SELECT COALESCE(ec.name, e.expense_type) AS label
                FROM expenses e LEFT JOIN expense_categories ec ON ec.id = e.category_id
-              WHERE e.id::text = $1 AND e.tenant_id = $2`, [String(entry.source_id), tenantId]);
+              WHERE ${match} AND e.tenant_id = $2`, [String(entry.source_id), tenantId]);
         label = r.rows[0]?.label || null;
     }
     return { code: expenseAccountCode(label) };

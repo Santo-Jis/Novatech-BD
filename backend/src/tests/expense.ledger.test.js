@@ -78,6 +78,9 @@ describe('updateCompanyExpense', () => {
         amount: '500.00', date: '2026-12-02', payment_method: 'cash', ...o }] });
     const body = (o = {}) => ({ amount: '500', date: '2026-12-02', expense_type: 'চা', payment_method: 'cash', ...o });
 
+    // আংশিক পরিশোধের যোগফল (ডিফল্ট: কিছু দেওয়া হয়নি)
+    beforeEach(() => { db.query.mockResolvedValue({ rows: [] }); });
+
     test('অঙ্ক বদলালে পুরনো এন্ট্রি উল্টে নতুনটা লেখে', async () => {
         db.query.mockResolvedValueOnce(cur());
         client.query.mockResolvedValueOnce({ rows: [{ id: 'e1' }] });
@@ -124,6 +127,7 @@ describe('updateCompanyExpense', () => {
 
 describe('deleteCompanyExpense', () => {
     test('মুছলে উল্টো এন্ট্রি পড়ে', async () => {
+        client.query.mockResolvedValueOnce({ rows: [] });   // পরিশোধের সারি নেই
         client.query.mockResolvedValueOnce({ rows: [{ id: 'e1', source: 'manual' }] });
         const res = mkRes();
         await company.deleteCompanyExpense(baseReq({ params: { id: 'e1' } }), res);
@@ -132,12 +136,14 @@ describe('deleteCompanyExpense', () => {
     });
 
     test('অগ্রিমের কিস্তি মুছলে লেজারে কিছু হয় না', async () => {
+        client.query.mockResolvedValueOnce({ rows: [] });   // পরিশোধের সারি নেই
         client.query.mockResolvedValueOnce({ rows: [{ id: 'e1', source: 'prepaid' }] });
         await company.deleteCompanyExpense(baseReq({ params: { id: 'e1' } }), mkRes());
         expect(reverseCash).not.toHaveBeenCalled();
     });
 
     test('খরচ না পেলে ৪০৪, লেজারে কিছু নয়', async () => {
+        client.query.mockResolvedValueOnce({ rows: [] });   // পরিশোধের সারি নেই
         client.query.mockResolvedValueOnce({ rows: [] });
         const res = mkRes();
         await company.deleteCompanyExpense(baseReq({ params: { id: 'zz' } }), res);
@@ -206,6 +212,35 @@ describe('SR খরচ রিপোর্ট অনুমোদন', () => {
         db.query.mockResolvedValueOnce({ rows: [{ ...report, status: 'pending' }] });
         client.query.mockResolvedValueOnce({ rows: [report] });
         await expenseCtl.reviewExpense(baseReq({ params: { id: 'r1' }, body: { status: 'rejected' } }), mkRes());
+        expect(postCashByMethod).not.toHaveBeenCalled();
+    });
+});
+
+describe('payCompanyExpense (আংশিক পরিশোধ)', () => {
+    const run = async (amount, paidBefore) => {
+        client.query
+            .mockResolvedValueOnce({ rows: [{ id: 'e1', expense_type: 'কিস্তি', amount: '7500.00' }] })
+            .mockResolvedValueOnce({ rows: [{ paid: paidBefore }] })
+            .mockResolvedValueOnce({ rows: [{ id: 'p1' }] })
+            .mockResolvedValue({ rows: [] });
+        const res = mkRes();
+        await company.payCompanyExpense(baseReq({ params: { id: 'e1' }, body: { amount } }), res);
+        return res;
+    };
+    const closed = () => client.query.mock.calls.some(c => c[0].includes('UPDATE expenses SET is_paid = true'));
+
+    test('আংশিক দিলে শুধু ততটাই কাটে, বিল খোলা থাকে', async () => {
+        await run('3000', '0');
+        expect(postCashByMethod.mock.calls[0][1]).toMatchObject({ amount: 3000, sourceTable: 'expense_payments', sourceId: 'p1' });
+        expect(closed()).toBe(false);
+    });
+    test('বাকিটা দিলে বিল বন্ধ হয়', async () => {
+        await run('4500', '3000');
+        expect(closed()).toBe(true);
+    });
+    test('বাকির বেশি দিলে ৪০০, লেজারে কিছু নয়', async () => {
+        const res = await run('5000', '3000');
+        expect(res.status).toHaveBeenCalledWith(400);
         expect(postCashByMethod).not.toHaveBeenCalled();
     });
 });

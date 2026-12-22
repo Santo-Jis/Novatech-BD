@@ -797,9 +797,9 @@ const getLegacyCashBalance = async (req, res) => {
                     AND COALESCE(payment_date, (created_at AT TIME ZONE 'Asia/Dhaka')::date) >= $2::date`, P),
             query(
                 `SELECT COALESCE(SUM(amount), 0) AS total
-                   FROM expenses
+                   FROM expense_cash
                   WHERE tenant_id = $1 AND COALESCE(payment_method, 'cash') = 'cash'
-                    AND is_paid AND COALESCE(paid_date, date) >= $2::date`, P),
+                    AND date >= $2::date`, P),
             query(
                 `SELECT COALESCE(SUM(amount), 0) AS total
                    FROM supplier_payments
@@ -830,9 +830,9 @@ const getLegacyCashBalance = async (req, res) => {
                   + (SELECT COALESCE(SUM(amount), 0) FROM credit_payments
                       WHERE tenant_id = $1 AND COALESCE(payment_method, 'cash') = 'cash'
                         AND payment_date = ${DHAKA_TODAY}) AS cash_in_today,
-                    (SELECT COALESCE(SUM(amount), 0) FROM expenses
+                    (SELECT COALESCE(SUM(amount), 0) FROM expense_cash
                       WHERE tenant_id = $1 AND COALESCE(payment_method, 'cash') = 'cash'
-                        AND is_paid AND COALESCE(paid_date, date) = ${DHAKA_TODAY}) AS expense_today`,
+                        AND date = ${DHAKA_TODAY}) AS expense_today`,
                 [tenantId]
             ),
         ]);

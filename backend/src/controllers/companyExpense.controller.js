@@ -157,8 +157,9 @@ const listCompanyExpenses = async (req, res) => {
                      FROM expenses e WHERE ${filters}
                     GROUP BY e.source`, params),
             // বকেয়া সব মাসের — তারিখ ফিল্টারের বাইরে
-            query(`SELECT id, expense_type, amount, date, paid_to, payment_method FROM expenses
-                    WHERE tenant_id = $1 AND NOT is_paid ORDER BY date`, [req.tenantId]),
+            query(`SELECT e.id, e.expense_type, e.amount AS total, e.date, e.paid_to, e.payment_method,
+                          e.amount - COALESCE((SELECT SUM(p.amount) FROM expense_payments p WHERE p.expense_id = e.id), 0) AS amount
+                     FROM expenses e WHERE e.tenant_id = $1 AND NOT e.is_paid ORDER BY e.date`, [req.tenantId]),
         ]);
 
         const total = parseInt(totals.rows[0].total);
@@ -260,8 +261,15 @@ const updateCompanyExpense = async (req, res) => {
         }
 
         const old = cur.rows[0];
+        const paidRes = await query(
+            `SELECT COALESCE(SUM(amount), 0) AS paid, MAX(paid_date) AS last FROM expense_payments WHERE expense_id = $1 AND tenant_id = $2`,
+            [req.params.id, req.tenantId]);
+        const partPaid = parseFloat(paidRes.rows[0]?.paid || 0);
+        if (partPaid > 0 && Math.round(v.amount * 100) < Math.round(partPaid * 100)) {
+            return res.status(400).json({ success: false, message: `আগেই ${partPaid} টাকা পরিশোধ হয়েছে, এর কম করা যাবে না।` });
+        }
         // অগ্রিম খরচের কিস্তি (source = prepaid) আসল টাকা বেরোনোর সময়েই লেজারে গেছে, তাই কিস্তি বদলালে নগদ বদলায় না
-        const cashChanged = old.source !== 'prepaid' && old.is_paid !== false && (
+        const cashChanged = old.source !== 'prepaid' && old.is_paid !== false && partPaid === 0 && (
             Math.round(parseFloat(old.amount) * 100) !== Math.round(v.amount * 100) ||
             toYmd(old.date) !== date ||
             (old.payment_method || 'cash') !== (v.payment_method || 'cash'));
@@ -276,6 +284,11 @@ const updateCompanyExpense = async (req, res) => {
                 [cat.expense_type, cat.category_id, v.amount, date, v.note,
                  v.payment_method, v.paid_to, receipt_url, req.params.id, req.tenantId, EDITABLE_SOURCES]
             );
+            if (partPaid > 0 && upd.rows.length > 0) {
+                const full = Math.round(v.amount * 100) === Math.round(partPaid * 100);
+                await client.query(`UPDATE expenses SET is_paid = $1, paid_date = $2 WHERE id = $3 AND tenant_id = $4`,
+                    [full, full ? paidRes.rows[0].last : null, req.params.id, req.tenantId]);
+            }
             if (cashChanged && upd.rows.length > 0) {
                 // পুরনো এন্ট্রি উল্টে (আজকের তারিখে) নতুন সঠিক এন্ট্রি লেখা — লেজারের সারি বদলায় না
                 await reverseCash(client, {
@@ -302,34 +315,47 @@ const updateCompanyExpense = async (req, res) => {
 const payCompanyExpense = async (req, res) => {
     try {
         const paidDate = req.body.paid_date || todayBD();
-        const method = req.body.payment_method || 'cash';
         if (!isDate(paidDate) || paidDate > todayBD()) {
             return res.status(400).json({ success: false, message: 'পরিশোধের তারিখ সঠিক নয়।' });
         }
-        const v = validateCommon({ amount: 1, payment_method: method });
+        // পরিমাণ না দিলে পুরো বাকিটা
+        const given = req.body.amount === undefined || req.body.amount === '' ? null : req.body.amount;
+        const v = validateCommon({ amount: given ?? 1, payment_method: req.body.payment_method || 'cash' });
         if (v.error) return res.status(400).json({ success: false, message: v.error });
 
-        const row = await withTransaction(async (client) => {
-            // NOT is_paid শর্ত: দুবার চাপলেও একবারই কাটে
-            const upd = await client.query(
-                `UPDATE expenses SET is_paid = true, paid_date = $1, payment_method = $2
-                  WHERE id = $3 AND tenant_id = $4 AND NOT is_paid
-                  RETURNING id, expense_type, amount`,
-                [paidDate, v.payment_method, req.params.id, req.tenantId]
+        const out = await withTransaction(async (client) => {
+            // FOR UPDATE: একসাথে দুবার চাপলেও বাকির বেশি কাটে না
+            const cur = await client.query(
+                `SELECT id, expense_type, amount FROM expenses
+                  WHERE id = $1 AND tenant_id = $2 AND NOT is_paid FOR UPDATE`,
+                [req.params.id, req.tenantId]
             );
-            const e = upd.rows[0];
-            if (e) {
-                await postCashByMethod(client, {
-                    tenantId: req.tenantId, method: v.payment_method, entryDate: paidDate,
-                    direction: 'out', amount: e.amount, category: 'expense',
-                    sourceTable: 'expenses', sourceId: e.id,
-                    note: `বকেয়া পরিশোধ: ${e.expense_type}`, createdBy: req.user.id,
-                });
+            const e = cur.rows[0];
+            if (!e) return { status: 404, message: 'বকেয়া পাওয়া যায়নি, হয়তো আগেই পরিশোধ হয়েছে।' };
+            const sum = await client.query(
+                `SELECT COALESCE(SUM(amount), 0) AS paid FROM expense_payments WHERE expense_id = $1`, [e.id]);
+            const left = Math.round((parseFloat(e.amount) - parseFloat(sum.rows[0].paid)) * 100);
+            const pay  = given === null ? left : Math.round(v.amount * 100);
+            if (pay <= 0 || pay > left) return { status: 400, message: `বাকি আছে ${left / 100} টাকা, এর বেশি দেওয়া যাবে না।` };
+
+            const ins = await client.query(
+                `INSERT INTO expense_payments (tenant_id, expense_id, amount, paid_date, payment_method, created_by)
+                 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+                [req.tenantId, e.id, pay / 100, paidDate, v.payment_method, req.user.id]);
+            await postCashByMethod(client, {
+                tenantId: req.tenantId, method: v.payment_method, entryDate: paidDate,
+                direction: 'out', amount: pay / 100, category: 'expense',
+                sourceTable: 'expense_payments', sourceId: ins.rows[0].id,
+                note: `বকেয়া পরিশোধ: ${e.expense_type}`, createdBy: req.user.id,
+            });
+            if (pay === left) {
+                await client.query(
+                    `UPDATE expenses SET is_paid = true, paid_date = $1, payment_method = $2 WHERE id = $3 AND tenant_id = $4`,
+                    [paidDate, v.payment_method, e.id, req.tenantId]);
             }
-            return e;
+            return { status: 200, message: 'পরিশোধ ধরা হয়েছে।' };
         });
-        if (!row) return res.status(404).json({ success: false, message: 'বকেয়া পাওয়া যায়নি, হয়তো আগেই পরিশোধ হয়েছে।' });
-        return res.json({ success: true, message: 'পরিশোধ ধরা হয়েছে।', data: row });
+        return res.status(out.status).json({ success: out.status === 200, message: out.message });
     } catch (error) {
         logger.error('❌ payCompanyExpense Error:', error.message);
         return res.status(500).json({ success: false, message: 'পরিশোধ সংরক্ষণ করা যায়নি।' });
@@ -339,6 +365,9 @@ const payCompanyExpense = async (req, res) => {
 const deleteCompanyExpense = async (req, res) => {
     try {
         const result = await withTransaction(async (client) => {
+            // মুছলে cascade-এ সারি যায়, তাই আগে আইডি নিয়ে রাখা
+            const pays = await client.query(
+                `SELECT id FROM expense_payments WHERE expense_id = $1 AND tenant_id = $2`, [req.params.id, req.tenantId]);
             const del = await client.query(
                 `DELETE FROM expenses
                   WHERE id = $1 AND tenant_id = $2 AND source = ANY($3)
@@ -350,6 +379,14 @@ const deleteCompanyExpense = async (req, res) => {
                     tenantId: req.tenantId, sourceTable: 'expenses', sourceId: req.params.id,
                     reason: 'খরচ মুছে ফেলা', createdBy: req.user.id,
                 });
+            }
+            if (del.rows.length > 0) {
+                for (const p of pays.rows) {
+                    await reverseCash(client, {
+                        tenantId: req.tenantId, sourceTable: 'expense_payments', sourceId: p.id,
+                        reason: 'খরচ মুছে ফেলা', createdBy: req.user.id,
+                    });
+                }
             }
             return del;
         });
