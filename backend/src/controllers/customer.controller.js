@@ -359,7 +359,7 @@ const createCustomer = async (req, res) => {
         }
 
         // Customer Code জেনারেট
-        const customerCode = await generateCustomerCode(new Date());
+        const customerCode = await generateCustomerCode(new Date(), req.tenantId);
 
         // ✅ FIX: Location — parameterized ST_MakePoint ব্যবহার করো
         const parsedLat = parseFloat(latitude);
@@ -373,7 +373,8 @@ const createCustomer = async (req, res) => {
         let defaultCreditLimit = 0;
         try {
             const settingRes = await query(
-                `SELECT value FROM system_settings WHERE key = 'default_credit_limit' LIMIT 1`
+                `SELECT value FROM system_settings WHERE key = 'default_credit_limit' AND tenant_id = $1 LIMIT 1`,
+                [req.tenantId]
             );
             if (settingRes.rows.length > 0) {
                 defaultCreditLimit = parseFloat(settingRes.rows[0].value) || 0;

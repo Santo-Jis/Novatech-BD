@@ -7,13 +7,14 @@ const { sendLoginCredentials } = require('./sms.service');
 
 // ============================================================
 // Employee Code জেনারেশন
-// DB Function ব্যবহার করে: NTB-W-26-48293-15
+// DB Function ব্যবহার করে: <কোম্পানি প্রিফিক্স>-W-26-48293-15
 // ============================================================
 
-const generateEmployeeCode = async (role, joinDate) => {
+const generateEmployeeCode = async (role, joinDate, tenantId) => {
+    if (!tenantId) throw new Error('generateEmployeeCode: tenantId আবশ্যক');
     const result = await query(
-        'SELECT generate_employee_code($1::user_role, $2::date) AS code',
-        [role, joinDate]
+        'SELECT generate_employee_code($1::user_role, $2::date, $3::uuid) AS code',
+        [role, joinDate, tenantId]
     );
     return result.rows[0].code;
 };
@@ -22,10 +23,11 @@ const generateEmployeeCode = async (role, joinDate) => {
 // Customer Code জেনারেশন
 // ============================================================
 
-const generateCustomerCode = async (date) => {
+const generateCustomerCode = async (date, tenantId) => {
+    if (!tenantId) throw new Error('generateCustomerCode: tenantId আবশ্যক');
     const result = await query(
-        'SELECT generate_customer_code($1::date) AS code',
-        [date]
+        'SELECT generate_customer_code($1::date, $2::uuid) AS code',
+        [date, tenantId]
     );
     return result.rows[0].code;
 };

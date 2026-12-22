@@ -15,6 +15,12 @@ const logger = require('../config/logger');
 const crypto = require('crypto');
 const { query } = require('../config/db');
 const { sendPushToMany } = require('../services/fcm.service');
+const { DEFAULT_TENANT_ID } = require('../middlewares/auth');
+
+// API_SECRET একটাই, তাই এই গেটওয়ে ঠিক একটা কোম্পানির সাথে বাঁধা।
+// JISAI_TENANT_ID না দিলে ডিফল্ট কোম্পানি (আগের বট অপরিবর্তিত চলবে)।
+// অন্য কোনো কোম্পানির ডেটা এই key দিয়ে পড়া বা লেখা যায় না।
+const jisTenantId = () => process.env.JISAI_TENANT_ID || DEFAULT_TENANT_ID;
 
 // ── API Secret Middleware ────────────────────────────────────
 // ✅ FIX: === দিয়ে string compare করলে timing attack সম্ভব।
@@ -40,9 +46,9 @@ module.exports = (app) => {
     app.get('/api/products-public', requireApiSecret, async (req, res) => {
         try {
             const { search, is_active = true } = req.query;
-            let conditions = [`p.is_active = $1`];
-            let params     = [is_active];
-            let idx        = 1;
+            let conditions = [`p.is_active = $1`, `p.tenant_id = $2`];
+            let params     = [is_active, jisTenantId()];
+            let idx        = 2;
 
             if (search) {
                 idx++;
@@ -85,8 +91,8 @@ module.exports = (app) => {
                     description, image_url,
                     GREATEST(0, stock - COALESCE(reserved_stock, 0)) AS available_stock
                  FROM products
-                 WHERE id = $1::uuid AND is_active = true`,
-                [req.params.id]
+                 WHERE id = $1::uuid AND is_active = true AND tenant_id = $2`,
+                [req.params.id, jisTenantId()]
             );
             if (!rows[0]) return res.status(404).json({ success: false });
             return res.json({ success: true, data: rows[0] });
@@ -111,9 +117,9 @@ module.exports = (app) => {
                 `SELECT id, shop_name, owner_name, customer_code
                  FROM customers
                  WHERE REGEXP_REPLACE(phone, '[^0-9]', '', 'g') IN ($1, $2)
-                   AND is_active = true
+                   AND is_active = true AND tenant_id = $3
                  LIMIT 1`,
-                [digits, normalized]
+                [digits, normalized, jisTenantId()]
             );
 
             if (!rows[0]) {
@@ -143,8 +149,8 @@ module.exports = (app) => {
 
             // Customer আছে কিনা যাচাই
             const custCheck = await query(
-                'SELECT id, shop_name FROM customers WHERE id = $1 AND is_active = true',
-                [customer_id]
+                'SELECT id, shop_name FROM customers WHERE id = $1 AND is_active = true AND tenant_id = $2',
+                [customer_id, jisTenantId()]
             );
             if (!custCheck.rows[0]) {
                 return res.status(404).json({ success: false, message: 'Customer পাওয়া যায়নি।' });
@@ -155,8 +161,8 @@ module.exports = (app) => {
             const prodRes = await query(
                 `SELECT id, name, price
                  FROM products
-                 WHERE id = ANY($1::uuid[]) AND is_active = true`,
-                [productIds]
+                 WHERE id = ANY($1::uuid[]) AND is_active = true AND tenant_id = $2`,
+                [productIds, jisTenantId()]
             );
             const productMap = {};
             prodRes.rows.forEach(p => { productMap[p.id] = p; });
@@ -181,17 +187,18 @@ module.exports = (app) => {
 
             // Order request সেভ করো
             const result = await query(
-                `INSERT INTO customer_order_requests (customer_id, items, note, status)
-                 VALUES ($1, $2::jsonb, $3, 'pending')
+                `INSERT INTO customer_order_requests (customer_id, items, note, status, tenant_id)
+                 VALUES ($1, $2::jsonb, $3, 'pending', $4)
                  RETURNING id, created_at`,
-                [customer_id, JSON.stringify(enrichedItems), note || 'WhatsApp থেকে অর্ডার']
+                [customer_id, JSON.stringify(enrichedItems), note || 'WhatsApp থেকে অর্ডার', jisTenantId()]
             );
             const newReq = result.rows[0];
 
             // Admin/Manager কে push notification পাঠাও
             try {
                 const adminIds = await query(
-                    `SELECT id FROM users WHERE role IN ('admin','manager') AND status = 'active'`
+                    `SELECT id FROM users WHERE role IN ('admin','manager') AND status = 'active' AND tenant_id = $1`,
+                    [jisTenantId()]
                 );
                 if (adminIds.rows.length > 0) {
                     await sendPushToMany(adminIds.rows.map(r => r.id), {
@@ -232,9 +239,9 @@ module.exports = (app) => {
 
             const custRes = await query(
                 `SELECT id FROM customers
-                 WHERE REGEXP_REPLACE(phone, '[^0-9]', '', 'g') IN ($1, $2) AND is_active = true
+                 WHERE REGEXP_REPLACE(phone, '[^0-9]', '', 'g') IN ($1, $2) AND is_active = true AND tenant_id = $3
                  LIMIT 1`,
-                [digits, normalized]
+                [digits, normalized, jisTenantId()]
             );
             if (!custRes.rows[0]) {
                 return res.status(404).json({ success: false, message: 'Customer পাওয়া যায়নি।' });
@@ -244,8 +251,8 @@ module.exports = (app) => {
             // অর্ডার যাচাই — এই customer-এরই কিনা
             const orderRes = await query(
                 `SELECT id, status FROM customer_order_requests
-                 WHERE id = $1 AND customer_id = $2`,
-                [order_id, customer_id]
+                 WHERE id = $1 AND customer_id = $2 AND tenant_id = $3`,
+                [order_id, customer_id, jisTenantId()]
             );
             if (!orderRes.rows[0]) {
                 return res.status(404).json({ success: false, message: 'অর্ডার পাওয়া যায়নি।' });
@@ -260,8 +267,8 @@ module.exports = (app) => {
             await query(
                 `UPDATE customer_order_requests
                  SET status = 'cancelled', admin_note = 'WhatsApp থেকে বাতিল', updated_at = NOW()
-                 WHERE id = $1`,
-                [order_id]
+                 WHERE id = $1 AND tenant_id = $2`,
+                [order_id, jisTenantId()]
             );
 
             return res.json({ success: true, message: 'অর্ডার বাতিল হয়েছে।' });
@@ -279,8 +286,8 @@ module.exports = (app) => {
                 `SELECT id, status, tracking_number,
                         TO_CHAR(created_at AT TIME ZONE 'Asia/Dhaka', 'DD Mon YYYY') AS order_date
                  FROM customer_order_requests
-                 WHERE id = $1`,
-                [req.params.order_id]
+                 WHERE id = $1 AND tenant_id = $2`,
+                [req.params.order_id, jisTenantId()]
             );
             if (!rows[0]) return res.status(404).json({ success: false, message: 'পাওয়া যায়নি' });
             return res.json({ success: true, ...rows[0] });

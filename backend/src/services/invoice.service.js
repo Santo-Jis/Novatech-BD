@@ -78,9 +78,10 @@ const sendVerifyLinkOnly = async (customer, sale) => {
 // Invoice Number জেনারেশন
 // ============================================================
 
-const generateInvoiceNumber = async () => {
+const generateInvoiceNumber = async (tenantId) => {
+    if (!tenantId) throw new Error('generateInvoiceNumber: tenantId আবশ্যক');
     const { query } = require('../config/db');
-    const result    = await query('SELECT generate_invoice_number() AS invoice_number');
+    const result    = await query('SELECT generate_invoice_number($1::uuid) AS invoice_number', [tenantId]);
     return result.rows[0].invoice_number;
 };
 

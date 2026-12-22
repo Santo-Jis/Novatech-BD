@@ -619,17 +619,18 @@ const createSale = async (req, res) => {
         }
 
         // Invoice নম্বর
-        const invoiceNumber = await generateInvoiceNumber();
+        const invoiceNumber = await generateInvoiceNumber(req.tenantId);
 
         // OTP তৈরি
         // NOTE: OTP settings query দুটো credit চেকের আগে করা হচ্ছে
         // যাতে mock sequence সঠিক থাকে এবং early return-এ mock bleed না হয়।
-        const settings  = await query("SELECT value FROM system_settings WHERE key = 'otp_required'");
+        const settings  = await query("SELECT value FROM system_settings WHERE key = 'otp_required' AND tenant_id = $1", [req.tenantId]);
         const otpRequired = settings.rows[0]?.value === 'true';
         const otp        = otpRequired ? generateOTP(6) : null;
 
         const expiryMinutesResult = await query(
-            "SELECT value FROM system_settings WHERE key = 'otp_expiry_minutes'"
+            "SELECT value FROM system_settings WHERE key = 'otp_expiry_minutes' AND tenant_id = $1",
+            [req.tenantId]
         );
         const expiryMinutes = parseInt(expiryMinutesResult.rows[0]?.value || '10');
         const otpExpiresAt  = otp

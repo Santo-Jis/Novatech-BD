@@ -19,12 +19,14 @@ const reportBatteryLow = async (req, res) => {
 
         // সেটিং থেকে threshold নাও
         const settingRes = await query(
-            `SELECT value FROM system_settings WHERE key = 'battery_alert_threshold'`
+            `SELECT value FROM system_settings WHERE key = 'battery_alert_threshold' AND tenant_id = $1`,
+            [req.tenantId]
         );
         const threshold = parseInt(settingRes.rows[0]?.value || '20');
 
         const enabledRes = await query(
-            `SELECT value FROM system_settings WHERE key = 'battery_alert_enabled'`
+            `SELECT value FROM system_settings WHERE key = 'battery_alert_enabled' AND tenant_id = $1`,
+            [req.tenantId]
         );
         const enabled = enabledRes.rows[0]?.value !== 'false';
 
@@ -64,7 +66,8 @@ const reportBatteryLow = async (req, res) => {
 
         // Admin-দেরও notify করো
         const adminsRes = await query(
-            `SELECT id FROM users WHERE role = 'admin' AND status = 'active'`
+            `SELECT id FROM users WHERE role = 'admin' AND status = 'active' AND tenant_id = $1`,
+            [req.tenantId]
         );
         for (const admin of adminsRes.rows) {
             await sendPushNotification(admin.id, { title, body, type: 'battery_alert' });

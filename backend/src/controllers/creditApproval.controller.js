@@ -4,7 +4,7 @@ const { query, withTransaction } = require('../config/db');
 // ============================================================
 // CREDIT SETTINGS
 // Admin থেকে threshold ও approval toggle সেট করা হয়
-// Table: credit_settings (singleton row, id=1)
+// Table: credit_settings (কোম্পানি প্রতি একটা row — UNIQUE tenant_id)
 //   alert_threshold_pct   INT     default 80   (80% হলে SR-কে alert)
 //   require_approval      BOOLEAN default false (limit-এ পৌঁছলে approval লাগবে)
 //   updated_by            UUID
@@ -17,7 +17,8 @@ const getSettings = async (req, res) => {
         const result = await query(
             `SELECT alert_threshold_pct, require_approval
              FROM credit_settings
-             WHERE id = 1`
+             WHERE tenant_id = $1`,
+            [req.tenantId]
         );
 
         // Row না থাকলে default দাও
@@ -53,8 +54,8 @@ const updateSettings = async (req, res) => {
 
         // UPSERT — row না থাকলে insert, থাকলে update
         await query(
-            `INSERT INTO credit_settings (id, alert_threshold_pct, require_approval, updated_by, updated_at, tenant_id) VALUES (1, $1, $2, $3, NOW(), $4)
-             ON CONFLICT (id) DO UPDATE
+            `INSERT INTO credit_settings (alert_threshold_pct, require_approval, updated_by, updated_at, tenant_id) VALUES ($1, $2, $3, NOW(), $4)
+             ON CONFLICT (tenant_id) DO UPDATE
                SET alert_threshold_pct = EXCLUDED.alert_threshold_pct,
                    require_approval    = EXCLUDED.require_approval,
                    updated_by          = EXCLUDED.updated_by,

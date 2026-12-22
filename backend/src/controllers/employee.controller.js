@@ -545,7 +545,8 @@ const approveEmployee = async (req, res) => {
         // Employee Code জেনারেট
         const employeeCode = await generateEmployeeCode(
             employee.role,
-            employee.join_date
+            employee.join_date,
+            req.tenantId
         );
 
         // Status আপডেট + নতুন password_hash ✅ save করো
@@ -1186,7 +1187,7 @@ const reactivateEmployee = async (req, res) => {
 
         // নতুন employee code তৈরি
         const { generateEmployeeCode } = require('../services/employee.service');
-        const newCode = await generateEmployeeCode(employee.role, new Date());
+        const newCode = await generateEmployeeCode(employee.role, new Date(), req.tenantId);
 
         // reactivate — এটাও একটা সিট আবার দখল করে, তাই এখানেও seat-limit
         // চেক করা হচ্ছে (নাহলে archive/reactivate দিয়ে সীমা এড়ানো যেত)

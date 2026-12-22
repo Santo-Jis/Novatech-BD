@@ -148,7 +148,7 @@ const createOrderRequest = async (req, res) => {
                 if (isNew) {
                     const personRes = await cq(`SELECT * FROM persons WHERE id = $1`, [personId]);
                     const p = personRes.rows[0] || {};
-                    const code = await generateCustomerCode(new Date());
+                    const code = await generateCustomerCode(new Date(), tenantId);
                     const created = await cq(
                         `INSERT INTO customers
                             (customer_code, shop_name, owner_name, whatsapp, sms_phone, email,

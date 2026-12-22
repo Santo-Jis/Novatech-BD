@@ -51,7 +51,7 @@ async function ensureCustomerForPerson(personId, tenantId, createdByUserId = nul
     if (person.rows.length === 0) throw new Error('Person পাওয়া যায়নি।');
     const p = person.rows[0];
 
-    const customerCode = await generateCustomerCode(new Date());
+    const customerCode = await generateCustomerCode(new Date(), tenantId);
     const created = await query(
         `INSERT INTO customers
             (customer_code, shop_name, owner_name, whatsapp, sms_phone, email,
