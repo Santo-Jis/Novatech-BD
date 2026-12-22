@@ -112,7 +112,7 @@ const logAudit = async (action, targetId, details, ip) => {
 // ─── নতুন বুকিং রিকোয়েস্ট জমা করো (দুই এন্ট্রি পয়েন্টই এখানে আসে) ───
 const createBooking = async (payload) => {
   const {
-    tenant_id = null, requested_plan, seat_counts = {}, billing_cycle = 'monthly',
+    tenant_id = null, requested_plan, seat_counts: requestedSeats = {}, billing_cycle = 'monthly',
     estimated_total_paisa = null, company_name = null, company_name_bn = null, slug = null,
     contact_name, contact_phone, contact_email = null,
     company_address = null, company_phone = null, company_email = null,
@@ -122,6 +122,9 @@ const createBooking = async (payload) => {
     city = null, timezone = null, website = null, referral_source = null,
     payment_method = null, trx_id,
   } = payload;
+
+  // যে রোল এখনো চালু হয়নি তার সিট বিক্রি হবে না
+  const { shop_keeper, stock_keeper, ...seat_counts } = requestedSeats || {};
 
   if (!requested_plan || !['standard', 'pro', 'max', 'erp'].includes(requested_plan)) {
     throw Object.assign(new Error('সঠিক প্ল্যান বেছে নিন (standard/pro/max/erp)।'), { status: 400 });

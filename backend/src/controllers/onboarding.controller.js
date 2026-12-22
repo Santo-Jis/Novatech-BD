@@ -63,8 +63,8 @@ const SEAT_RATES = {
 const TRIAL_SEAT_LIMITS = {
   manager:      1,
   worker:       4,   // SR
-  shop_keeper:  2,
-  stock_keeper: 2,
+  shop_keeper:  0, // চালু হলে ২
+  stock_keeper: 0, // চালু হলে ২
 };
 
 // ট্রায়াল তৈরি হওয়া মোট admin/employee সিটের যোগফল (tenants.max_employees-এ যাবে)

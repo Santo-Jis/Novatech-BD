@@ -60,8 +60,6 @@ const STEP_LABELS = { plan: 'প্ল্যান', company: 'কোম্প�
 const SEAT_ROLES = [
   { pricingKey: 'sr', dbRole: 'worker', label: 'SR (সেলস রিপ্রেজেন্টেটিভ)' },
   { pricingKey: 'manager', dbRole: 'manager', label: 'ম্যানেজার' },
-  { pricingKey: 'stock', dbRole: 'stock_keeper', label: 'স্টক কিপার' },
-  { pricingKey: 'shop', dbRole: 'shop_keeper', label: 'শপ কিপার' },
 ]
 const BILLING_CYCLES = [
   { key: 'monthly', label: 'মাসিক', discountPct: 0 },
@@ -113,7 +111,7 @@ export default function BookPlan() {
   const [cycle, setCycle] = useState(
     BILLING_CYCLES.some((c) => c.key === searchParams.get('cycle')) ? searchParams.get('cycle') : 'monthly'
   )
-  const [seats, setSeats] = useState({ sr: 2, manager: 1, stock: 1, shop: 1 })
+  const [seats, setSeats] = useState({ sr: 2, manager: 1 })
   const [slugStatus, setSlugStatus] = useState(null)
   const [division, setDivision] = useState('')
   const [submitting, setSubmitting] = useState(false)

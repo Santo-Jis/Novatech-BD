@@ -46,11 +46,11 @@ const PLAN_COPY = {
   },
   erp: {
     tagline: 'Your whole business, one platform — no limits',
-    features: ['Everything in Max', 'Full AI insights suite', 'Owner seat included free'],
+    features: ['Everything in Max', 'Recruitment & hiring module', 'Owner seat included free'],
   },
 }
 
-const minPaidPrice = (plan) => Math.min(...plan.roles.filter((r) => r.price > 0).map((r) => r.price))
+const minPaidPrice = (plan) => Math.min(...plan.roles.filter((r) => r.price > 0 && !r.comingSoon).map((r) => r.price))
 const tk = (n) => `৳${Number(n).toLocaleString('en-US')}`
 
 const FEATURES = [

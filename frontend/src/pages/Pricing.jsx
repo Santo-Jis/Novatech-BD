@@ -279,7 +279,7 @@ export default function Pricing() {
                         <div key={r.key} className="zx-role-row">
                           <span className="zx-role-row-label">{r.label}</span>
                           <span className={`zx-role-row-price${r.price === 0 ? ' zx-free' : ''}`}>
-                            {r.price === 0 ? 'ফ্রি' : `${formatTaka(price)}/ইউজার`}
+                            {r.comingSoon ? 'শীঘ্রই আসছে' : r.price === 0 ? 'ফ্রি' : `${formatTaka(price)}/ইউজার`}
                           </span>
                         </div>
                       )

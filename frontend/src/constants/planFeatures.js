@@ -9,9 +9,9 @@
 //   Pro      — মাল্টি-লেভেল টিম তদারকির জন্য যা লাগে (রুট, লাইভ
 //              লোকেশন ম্যাপ, প্রমোশন/টার্গেট)।
 //   Max      — গভীর অ্যানালিটিক্স/AI ও হিস্টোরিকাল ডেটা (GPS ট্রেইল,
-//              সেটেলমেন্ট, P&L, AI ইনসাইট)।
-//   ERP      — মাল্টি-টেন্যান্ট/কমপ্লায়েন্স-গ্রেড কন্ট্রোল (2FA,
-//              হোয়াইট-লেবেল অনবোর্ডিং, সুপার-অ্যাডমিন)।
+//              P&L, AI ইনসাইট)।
+//   ERP      — রিক্রুটমেন্ট, মাল্টি-কোম্পানি কানেকশন, ফুল অডিট লগ।
+// যে ফিচার কোডে নেই সেটা এই তালিকায় লিখবেন না।
 // ============================================================
 
 export const FEATURE_CATEGORIES = [
@@ -101,7 +101,7 @@ export const FEATURE_CATEGORIES = [
       ['মাসিক আর্কাইভ', true, true, true, true],
       ['ক্রেডিট অ্যাপ্রুভাল ওয়ার্কফ্লো + সেটিংস', false, true, true, true],
       ['ডিউ লিডারবোর্ড', false, true, true, true],
-      ['সেটেলমেন্ট (সাবমিট/অ্যাপ্রুভ/ডিসপিউট/শর্টেজ)', false, false, true, true],
+      ['সেটেলমেন্ট (সাবমিট/অ্যাপ্রুভ/ডিসপিউট/শর্টেজ)', true, true, true, true],
       ['P&L স্টেটমেন্ট', false, false, true, true],
     ],
   },
@@ -113,7 +113,6 @@ export const FEATURE_CATEGORIES = [
       ['ইমিউটেবল ট্রানজেকশন লগ', true, true, true, true],
       ['রিচার্জ/রিফান্ড/অ্যাডজাস্টমেন্ট', true, true, true, true],
       ['সিট-লিমিট এনফোর্সমেন্ট + রেট-লক', true, true, true, true],
-      ['কাস্টম SMS গেটওয়ে (নিজস্ব নাম্বার/API)', false, false, false, true],
     ],
   },
   {
@@ -147,8 +146,6 @@ export const FEATURE_CATEGORIES = [
       ['জেনারেল AI চ্যাট', false, 'সীমিত', true, true],
       ['AI ইনসাইট (অ্যাডমিন/ম্যানেজার)', false, false, true, true],
       ['কাস্টমার-ফেসিং AI চ্যাট', false, false, true, true],
-      ['AI মডেল কনফিগ/সুইচ', false, false, false, true],
-      ['কাস্টম AI জব শিডিউলিং/ট্রিগার', false, false, false, true],
     ],
   },
   {
@@ -159,7 +156,6 @@ export const FEATURE_CATEGORIES = [
       ['কমিশন/ক্রেডিট/এক্সপেন্স/রিটার্ন রিপোর্ট', true, true, true, true],
       ['টপ প্রোডাক্টস, টপ শপস', true, true, true, true],
       ['এমপ্লয়ি PDF রিপোর্ট', true, true, true, true],
-      ['কাস্টম/এক্সপোর্ট রিপোর্ট বিল্ডার', false, false, false, true],
     ],
   },
   {
@@ -170,7 +166,6 @@ export const FEATURE_CATEGORIES = [
       ['ব্রডকাস্ট ইমেইল', true, true, true, true],
       ['SMS (ডিফল্ট গেটওয়ে)', true, true, true, true],
       ['WhatsApp ইনভয়েস ডেলিভারি', true, true, true, true],
-      ['SMS গেটওয়ে চয়েস (মাল্টি-প্রোভাইডার)', false, false, true, true],
     ],
   },
   {
@@ -211,7 +206,6 @@ export const FEATURE_CATEGORIES = [
       ['সেলফি ক্যামেরা ক্যাপচার (চেক-ইন)', true, true, true, true],
       ['ফিঙ্গারপ্রিন্ট/প্রেস-হোল্ড চেক-ইন', true, true, true, true],
       ['অডিট লগ (ফুল সিস্টেম)', false, false, 'সীমিত', true],
-      ['2FA (TOTP) + রিকভারি কোড', false, false, false, true],
     ],
   },
   {
@@ -222,8 +216,6 @@ export const FEATURE_CATEGORIES = [
       ['টিম ম্যানেজমেন্ট + SR রিঅ্যাসাইন', true, true, true, true],
       ['পোর্টাল ডিভাইস ম্যানেজমেন্ট', false, true, true, true],
       ['বাল্ক পোর্টাল-রিটার্ন রিভিউ', false, false, true, true],
-      ['কোম্পানি অনবোর্ডিং + সাবডোমেইন/স্লাগ', false, false, false, true],
-      ['সুপার অ্যাডমিন/টেন্যান্ট কন্ট্রোল প্যানেল', false, false, false, true],
     ],
   },
 ]

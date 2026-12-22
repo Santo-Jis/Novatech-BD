@@ -71,8 +71,8 @@ export const TRIAL_SEAT_LIMITS = {
   admin:        1,
   manager:      1,
   worker:       4, // SR
-  shop_keeper:  2,
-  stock_keeper: 2,
+  shop_keeper:  0, // চালু হলে ২
+  stock_keeper: 0, // চালু হলে ২
 };
 
 // ট্রায়ালে সর্বোচ্চ কতজন কাস্টমার যোগ করা যাবে (backend/services/
