@@ -50,7 +50,7 @@ const appendLedgerEntry = async ({
                  sales_amount, commission_rate, slab_id, source_type, source_id,
                  idempotency_key, old_commission_id, created_by, notes)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-             ON CONFLICT (idempotency_key) DO NOTHING
+             ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
              RETURNING id`,
             [tenantId, userId, entryType, commissionType, date, amount,
              salesAmount, commissionRate, slabId, sourceType, sourceId,

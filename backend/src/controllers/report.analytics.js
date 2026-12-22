@@ -198,7 +198,7 @@ const getMonthlyArchive = async (req, res) => {
         const [salesSum, attendanceSum, commissionSum, topWorkers] = await Promise.all([
             query(
                 `SELECT
-                    COUNT(st.id) AS invoice_count,
+                    COUNT(*) AS invoice_count,
                     COALESCE(SUM(total_amount), 0)      AS gross_sales,
                     COALESCE(SUM(net_amount), 0)        AS net_sales,
                     COALESCE(SUM(cash_received), 0)     AS cash_collected,
@@ -209,7 +209,7 @@ const getMonthlyArchive = async (req, res) => {
                     COALESCE(SUM((SELECT SUM((i->>'qty')::numeric * COALESCE((i->>'vat_amount')::numeric, 0))
                                   FROM jsonb_array_elements(
                                       CASE WHEN jsonb_typeof(items) = 'array' THEN items ELSE '[]'::jsonb END) i)), 0) AS total_vat
-                 FROM sales_transactions
+                 FROM sales_transactions st
                  WHERE EXTRACT(YEAR FROM date) = $1
                    AND EXTRACT(MONTH FROM date) = $2
                    AND tenant_id = $3`,

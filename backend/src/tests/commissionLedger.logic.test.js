@@ -55,7 +55,7 @@ describe('appendLedgerEntry — মূল insert', () => {
 
         const [sql, params] = query.mock.calls[0];
         expect(sql).toEqual(expect.stringContaining('INSERT INTO commission_ledger'));
-        expect(sql).toEqual(expect.stringContaining('ON CONFLICT (idempotency_key) DO NOTHING'));
+        expect(sql).toEqual(expect.stringContaining('ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING'));
         expect(params[0]).toBe('tenant-1'); // tenant_id প্রথম param
         expect(params[1]).toBe('worker-1'); // user_id দ্বিতীয়
     });
