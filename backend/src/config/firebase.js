@@ -97,6 +97,15 @@ const addGpsTrail = async (userId, location) => {
     });
 };
 
+// অফলাইনে জমা পয়েন্টগুলো তাদের আসল সময়ে (ts) trail-এ বসাও — একই ts আবার এলে overwrite, duplicate হয় না
+const addGpsTrailBatch = async (userId, base, points) => {
+    const updates = {};
+    for (const p of points) {
+        updates[p.ts] = { ...base, latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy, timestamp: p.ts };
+    }
+    await getDB().ref('gpsTrail/' + userId).update(updates);
+};
+
 // AI chat log লিখো
 const writeAiChatLog = async (userId, message, reply) => {
     await getDB().ref(`aiChatLogs/${userId}/${Date.now()}`).set({
@@ -115,5 +124,6 @@ module.exports = {
     sendNotification,
     writeAuditLog,
     addGpsTrail,
+    addGpsTrailBatch,
     writeAiChatLog
 };

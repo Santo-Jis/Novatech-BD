@@ -3,7 +3,7 @@ const router  = express.Router();
 const { auth } = require('../middlewares/auth');
 const { allowRoles } = require('../middlewares/roleCheck');
 const requireCheckin = require('../middlewares/requireCheckin');
-const { updateLocation, updatePresence, getTeamLocations, getMapsKey, getGpsTrail } = require('../controllers/location.controller');
+const { updateLocation, updateLocationBatch, updatePresence, getTeamLocations, getMapsKey, getGpsTrail } = require('../controllers/location.controller');
 
 // ============================================================
 // LOCATION ROUTES
@@ -13,6 +13,9 @@ const { updateLocation, updatePresence, getTeamLocations, getMapsKey, getGpsTrai
 // Worker নিজের লোকেশন পাঠাবে
 // ✅ requireCheckin: চেক-ইন না করলে tracking হবে না — ব্যক্তিগত গোপনীয়তা রক্ষা
 router.post('/update',   auth, allowRoles('worker'), requireCheckin, updateLocation);
+
+// অফলাইনে জমা পয়েন্ট ব্যাচে (আসল সময়সহ)
+router.post('/batch',    auth, allowRoles('worker'), requireCheckin, updateLocationBatch);
 
 // Worker অনলাইন/অফলাইন স্ট্যাটাস
 // ✅ requireCheckin: online=true হলে check-in লাগবে

@@ -1,5 +1,5 @@
 const logger = require('../config/logger');
-const { setLiveLocation, setPresence, addGpsTrail, getDB } = require('../config/firebase');
+const { setLiveLocation, setPresence, addGpsTrail, addGpsTrailBatch, getDB } = require('../config/firebase');
 const { query } = require('../config/db');
 
 // ============================================================
@@ -282,4 +282,58 @@ const getGpsTrail = async (req, res) => {
     }
 };
 
-module.exports = { updateLocation, updatePresence, getTeamLocations, getMapsKey, getGpsTrail };
+// ============================================================
+// অফলাইনে জমা GPS পয়েন্ট ব্যাচে গ্রহণ (Worker → Firebase trail)
+// POST /api/location/batch   body: { points: [{ latitude, longitude, accuracy, ts }] }
+// ts = ফোনে পয়েন্ট তোলার সময় (ms)। trail-এ আসল সময়েই বসে।
+// লাইভ অবস্থান শুধু সবচেয়ে নতুন পয়েন্ট দিয়ে, এবং সেটা ২ মিনিটের মধ্যের হলে আপডেট হয়।
+// ============================================================
+const updateLocationBatch = async (req, res) => {
+    try {
+        const raw = req.body && req.body.points;
+        if (!Array.isArray(raw) || raw.length === 0) {
+            return res.status(400).json({ success: false, message: 'points দিন।' });
+        }
+        if (raw.length > 500) {
+            return res.status(400).json({ success: false, message: 'একবারে সর্বোচ্চ ৫০০ পয়েন্ট।' });
+        }
+
+        const now    = Date.now();
+        const MIN_TS = now - 48 * 3600 * 1000;   // ৪৮ ঘণ্টার বেশি পুরনো নয়
+        const MAX_TS = now + 5 * 60 * 1000;      // ভবিষ্যতের নয় (৫ মিনিট ছাড়)
+        const points = [];
+        for (const p of raw) {
+            if (!p || p.latitude == null || p.longitude == null || p.ts == null) continue;
+            const lat = Number(p.latitude);
+            const lng = Number(p.longitude);
+            const ts  = Math.trunc(Number(p.ts));
+            if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
+            if (!Number.isFinite(ts) || ts < MIN_TS || ts > MAX_TS) continue;
+            const acc = Number(p.accuracy);
+            points.push({ latitude: lat, longitude: lng, accuracy: Number.isFinite(acc) ? acc : null, ts });
+        }
+        if (points.length === 0) {
+            return res.status(400).json({ success: false, message: 'বৈধ GPS পয়েন্ট নেই।' });
+        }
+
+        const base = {
+            name_bn:       req.user.name_bn || req.user.name_en,
+            employee_code: req.user.employee_code,
+            role:          req.user.role,
+        };
+
+        await addGpsTrailBatch(req.user.id, base, points);
+
+        const newest = points.reduce((a, b) => (b.ts > a.ts ? b : a));
+        if (now - newest.ts < 2 * 60 * 1000) {
+            await setLiveLocation(req.user.id, { ...base, latitude: newest.latitude, longitude: newest.longitude, accuracy: newest.accuracy });
+        }
+
+        res.json({ success: true, saved: points.length });
+    } catch (error) {
+        logger.error('Location batch error:', error);
+        res.status(500).json({ success: false, message: 'লোকেশন ব্যাচ সংরক্ষণে সমস্যা হয়েছে।' });
+    }
+};
+
+module.exports = { updateLocation, updateLocationBatch, updatePresence, getTeamLocations, getMapsKey, getGpsTrail };

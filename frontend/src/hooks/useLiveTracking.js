@@ -4,6 +4,9 @@ import { ref, onDisconnect, set, remove } from 'firebase/database'
 import api from '../api/axios'
 import { useAuthStore } from '../store/auth.store'
 import toast from 'react-hot-toast'
+import { Capacitor } from '@capacitor/core'
+import { recordPoint, initGpsFlush, startNativeTracking, stopNativeTracking } from '../services/gpsTracker'
+import { useCheckinStore } from '../store/checkin.store'
 
 const INTERVAL_MS = 30_000  // ৩০ সেকেন্ড
 
@@ -68,14 +71,24 @@ export function useLiveTracking() {
                 }
 
                 const { latitude, longitude, accuracy } = pos.coords
-                try {
-                    await api.post('/location/update', { latitude, longitude, accuracy })
-                } catch { /* silent */ }
+                // অফলাইনে ফোনে জমা থাকে, নেট এলে সময়সহ সার্ভারে যায় (gpsTracker)
+                recordPoint({ latitude, longitude, accuracy })
             },
             (err) => handleGpsError(err, userId),
             { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
         )
     }
+
+    // ── নেটিভ অ্যাপ: ব্যাকগ্রাউন্ড GPS সার্ভিস (স্ক্রিন বন্ধ/অ্যাপ ব্যাকগ্রাউন্ডেও চলে) ──
+    // শুধু চেক-ইনের পর চালু থাকে; চেক-ইন না থাকলে বন্ধ (নোটিফিকেশনও থাকে না)।
+    const checkedIn = useCheckinStore(s => s.checkedIn)
+    useEffect(() => {
+        if (!Capacitor.isNativePlatform()) return
+        if (!isWorker || !token || !user?.id || checkedIn !== true) return
+        initGpsFlush()
+        startNativeTracking((err) => handleGpsError({ code: err?.code === 'NOT_AUTHORIZED' ? 1 : 2 }, user.id))
+        return () => { stopNativeTracking() }
+    }, [isWorker, token, user?.id, checkedIn])
 
     useEffect(() => {
         if (!isWorker || !token || !user?.id) return
@@ -92,8 +105,12 @@ export function useLiveTracking() {
         set(presenceRef, { online: true, lastSeen: Date.now() }).catch(() => {})
         api.post('/location/presence', { online: true }).catch(() => {})
 
-        sendLocation(userId)
-        intervalRef.current = setInterval(() => sendLocation(userId), INTERVAL_MS)
+        // নেটিভ অ্যাপে ট্র্যাকিং আলাদা effect-এ (ব্যাকগ্রাউন্ড সার্ভিস); এখানে শুধু ওয়েবের জন্য
+        initGpsFlush()
+        if (!Capacitor.isNativePlatform()) {
+            sendLocation(userId)
+            intervalRef.current = setInterval(() => sendLocation(userId), INTERVAL_MS)
+        }
 
         const handleUnload = () => {
             const data = JSON.stringify({ online: false })
