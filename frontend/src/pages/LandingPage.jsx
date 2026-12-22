@@ -297,6 +297,11 @@ export default function LandingPage() {
   }
 
   const goTrial = () => navigate('/start-trial')
+  // পেইড প্ল্যান → বুকিং পেজ, বেছে নেওয়া প্ল্যান ও মেয়াদসহ
+  const goBookPlan = (key) => {
+    const cycle = { m: 'monthly', y1: '1yr', y2: '2yr' }[billingPeriod]
+    navigate(`/book-plan?plan=${key}&cycle=${cycle}`)
+  }
 
   // ── Close the sign-in dropdown on outside click ──────────────
   useEffect(() => {
@@ -839,9 +844,9 @@ export default function LandingPage() {
                     <button
                       type="button"
                       className={`zx-btn zx-btn-block${plan.highlight ? ' zx-btn-primary' : ' zx-btn-ghost'}`}
-                      onClick={goTrial}
+                      onClick={() => goBookPlan(key)}
                     >
-                      Start free trial
+                      Choose {plan.name}
                     </button>
                   </Reveal>
                 )

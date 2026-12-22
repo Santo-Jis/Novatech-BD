@@ -2,6 +2,7 @@ const jwt       = require('jsonwebtoken');
 const logger = require('../config/logger');
 const { query } = require('../config/db');
 const { blockUserTokens, unblockUser } = require('../config/redis');
+const { getSubscriptionState } = require('./subscription.service');
 const { getTenantById } = require('../middlewares/tenantResolver'); // ✅ SaaS Phase 1: tenant suspend/cancel enforce
 
 // ============================================================
@@ -102,6 +103,9 @@ const verifyRefreshToken = async (refreshToken) => {
         const tenant = await getTenantById(user.tenant_id);
         if (tenant && (tenant.status === 'suspended' || tenant.status === 'cancelled')) {
             throw new Error('আপনার প্রতিষ্ঠানের অ্যাকাউন্ট বন্ধ। সাপোর্টের সাথে যোগাযোগ করুন।');
+        }
+        if (getSubscriptionState(tenant) === 'expired' && user.role !== 'admin') {
+            throw new Error('আপনার প্রতিষ্ঠানের অ্যাকাউন্ট বন্ধ। সাবস্ক্রিপশনের মেয়াদ শেষ।');
         }
     } catch (tenantErr) {
         // উপরের throw-টাও এই catch-এ ধরা পড়বে — সেটা আবার ছুঁড়ে দিতে হবে,

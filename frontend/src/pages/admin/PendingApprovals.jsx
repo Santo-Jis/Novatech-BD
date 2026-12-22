@@ -57,9 +57,12 @@ export default function PendingApprovals() {
   const approveEmployee = async (id) => {
     try {
       const res = await api.put('/employees/' + id + '/approve', {
-        temp_password: tempPasswords[id] || 'NTB@2026'
+        temp_password: tempPasswords[id] || ''
       })
       toast.success(res.data.message)
+      const { employee_code, temp_password } = res.data.data || {}
+      // SMS/ইমেইল না পৌঁছালেও অ্যাডমিন যেন কর্মীকে জানাতে পারেন
+      if (temp_password) window.alert(`কর্মচারী কোড: ${employee_code}\nঅস্থায়ী পাসওয়ার্ড: ${temp_password}`)
       fetchData()
     } catch (err) {
       toast.error(err.response?.data?.message || 'Error')
@@ -302,7 +305,7 @@ export default function PendingApprovals() {
                     <input
                       type="text"
                       className="text-xs border border-gray-200 rounded-lg px-2 py-1 w-32"
-                      placeholder="NTB@2026"
+                      placeholder="খালি = অটো"
                       value={tempPasswords[emp.id] || ''}
                       onChange={e => setTempPasswords(prev => ({ ...prev, [emp.id]: e.target.value }))}
                     />

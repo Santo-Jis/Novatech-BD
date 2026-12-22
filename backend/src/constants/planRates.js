@@ -51,4 +51,12 @@ const getFallbackRate = (plan, seatRole) => {
   return PLAN_ROLE_RATES[plan]?.[pricingKey] ?? null;
 };
 
-module.exports = { SEAT_ROLE_TO_PRICING_KEY, PLAN_ROLE_RATES, getFallbackRate };
+// প্ল্যান অনুযায়ী সীমা (null = সীমাহীন) — super admin ও বুকিং অনুমোদন দুটোই ব্যবহার করে
+const PLAN_TIER_DEFAULTS = {
+  standard: { max_employees: null, max_customers: 2000,  ai_tokens_monthly: 500000   },
+  pro:      { max_employees: null, max_customers: 5000,  ai_tokens_monthly: 1000000  },
+  max:      { max_employees: null, max_customers: 10000, ai_tokens_monthly: 1500000  },
+  erp:      { max_employees: null, max_customers: null,  ai_tokens_monthly: 2000000  },
+};
+
+module.exports = { SEAT_ROLE_TO_PRICING_KEY, PLAN_ROLE_RATES, PLAN_TIER_DEFAULTS, getFallbackRate };

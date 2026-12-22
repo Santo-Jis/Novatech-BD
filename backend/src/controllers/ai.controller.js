@@ -2,6 +2,7 @@ const { query }   = require('../config/db');
 const { encrypt, decrypt, maskApiKey } = require('../config/encryption');
 const { runAIInsightsJob } = require('../jobs/ai.job');
 const { callAI, detectProvider, PROVIDERS } = require('../services/ai.service');
+const { QUOTA_WARNING } = require('../services/aiQuota.service');
 const { resolveAIAccess, getTenantAISettings, AIAccessBlockedError } = require('../services/tenantAI.service');
 const axios = require('axios');
 const logger = require('../config/logger');
@@ -325,7 +326,8 @@ const aiChat = async (req, res) => {
                 provider:   PROVIDERS[result.provider]?.name || result.provider,
                 provider_key: result.provider,
                 key_source: result.keySource,     // 'own' | 'platform'
-                charge_paisa: result.chargePaisa, // 0 হলে নিজের key ব্যবহার হয়েছে
+                charge_paisa: result.chargePaisa, // 0 = নিজের key বা ফ্রি কোটা
+                warning:      result.quotaExhausted ? QUOTA_WARNING : null,
             }
         });
 

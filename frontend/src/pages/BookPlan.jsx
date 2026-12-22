@@ -110,7 +110,9 @@ export default function BookPlan() {
   const currentStepKey = stepKeys[stepIndex]
 
   const [plan, setPlan] = useState(PLAN_ORDER.includes(searchParams.get('plan')) ? searchParams.get('plan') : 'pro')
-  const [cycle, setCycle] = useState('monthly')
+  const [cycle, setCycle] = useState(
+    BILLING_CYCLES.some((c) => c.key === searchParams.get('cycle')) ? searchParams.get('cycle') : 'monthly'
+  )
   const [seats, setSeats] = useState({ sr: 2, manager: 1, stock: 1, shop: 1 })
   const [slugStatus, setSlugStatus] = useState(null)
   const [division, setDivision] = useState('')

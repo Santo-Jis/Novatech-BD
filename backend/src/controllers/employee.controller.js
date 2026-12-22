@@ -516,7 +516,12 @@ const getPendingEmployees = async (req, res) => {
 const approveEmployee = async (req, res) => {
     try {
         const { id }         = req.params;
-        const temp_password = generateTempPassword(); // auto-generate
+        // অ্যাডমিন পাসওয়ার্ড লিখে দিলে সেটাই বসবে, না দিলে অটো তৈরি হবে
+        const typed = String(req.body?.temp_password || '').trim();
+        if (typed && typed.length < 6) {
+            return res.status(400).json({ success: false, message: 'পাসওয়ার্ড কমপক্ষে ৬ ক্যারেক্টার দিন।' });
+        }
+        const temp_password = typed || generateTempPassword();
         const passwordHash  = await bcrypt.hash(temp_password, 10); // ✅ DB তে save করার জন্য hash
 
         // Employee তথ্য নাও
@@ -596,7 +601,7 @@ const approveEmployee = async (req, res) => {
             message: `কর্মচারী অনুমোদন সফল। কোড: ${employeeCode}` + (typeof _approveEmailResult !== 'undefined' && _approveEmailResult && !_approveEmailResult.success
                 ? (_approveEmailResult.blocked ? ' (ইমেইল পাঠানো যায়নি — ব্যালেন্স কম)' : ' (ইমেইল পাঠানো যায়নি)')
                 : ''),
-            data: { employee_code: employeeCode }
+            data: { employee_code: employeeCode, temp_password }
         });
 
     } catch (error) {

@@ -139,6 +139,7 @@ export default function AdminLayout() {
   // হয়েছে — আসল নিরাপত্তা backend-এই (non-admin role এমনিতেই ব্লক)।
   const [trialExpired, setTrialExpired] = useState(false)
   const [trialEndsAt, setTrialEndsAt] = useState(null)
+  const [billing, setBilling] = useState({}) // পেইড মেয়াদ ও AI কোটার অবস্থা
 
   useEffect(() => {
     if (user?.role !== 'admin') return
@@ -147,6 +148,7 @@ export default function AdminLayout() {
         const { status, trial_ends_at } = res.data.data
         setTrialExpired(status === 'trial_expired')
         setTrialEndsAt(trial_ends_at)
+        setBilling(res.data.data)
       })
       .catch(() => {}) // চুপচাপ — নেটওয়ার্ক সমস্যায় পুরো প্যানেল ব্লক করা ঠিক না
   }, [user?.role])
@@ -166,16 +168,24 @@ export default function AdminLayout() {
 
   // ট্রায়াল শেষ — পুরো প্যানেলের বদলে শুধু আপগ্রেড স্ক্রিন (sidebar/nav-সহ
   // কিছুই দেখানো হয় না, "ভিতরে ঢুকতে হলে পেইডে যেতে হবে")
-  if (trialExpired) {
+  const subExpired = billing.subscription_state === 'expired'
+  const graceEnds = billing.subscription_ends_at
+    ? new Date(new Date(billing.subscription_ends_at).getTime() + (billing.grace_days || 0) * 86400000)
+    : null
+
+  // রিনিউ পেজ (/book-plan) এই layout-এর বাইরে, তাই ওটা খোলা থাকে
+  if (trialExpired || subExpired) {
     return (
       <div className="min-h-screen w-full bg-gray-50 dark:bg-slate-900 flex items-center justify-center p-4">
         <div className="max-w-md w-full bg-white dark:bg-slate-800 rounded-2xl shadow-lg p-8 text-center">
           <div className="w-16 h-16 rounded-full bg-amber-100 dark:bg-amber-900/30 flex items-center justify-center mx-auto mb-4">
             <FiClock size={28} className="text-amber-600 dark:text-amber-400" />
           </div>
-          <h1 className="text-lg font-bold text-gray-800 dark:text-white mb-2">আপনার ফ্রি ট্রায়াল শেষ হয়ে গেছে</h1>
+          <h1 className="text-lg font-bold text-gray-800 dark:text-white mb-2">{subExpired ? 'আপনার সাবস্ক্রিপশনের মেয়াদ শেষ' : 'আপনার ফ্রি ট্রায়াল শেষ হয়ে গেছে'}</h1>
           <p className="text-sm text-gray-600 dark:text-gray-300 mb-1">
-            {trialEndsAt && `৩ মাসের ট্রায়াল ${new Date(trialEndsAt).toLocaleDateString('bn-BD')} তারিখে শেষ হয়েছে।`}
+            {subExpired
+              ? `${new Date(billing.subscription_ends_at).toLocaleDateString('bn-BD')} তারিখে মেয়াদ শেষ হয়েছে, বাড়তি ${billing.grace_days.toLocaleString('bn-BD')} দিনও পার হয়েছে।`
+              : trialEndsAt && `৩ মাসের ট্রায়াল ${new Date(trialEndsAt).toLocaleDateString('bn-BD')} তারিখে শেষ হয়েছে।`}
           </p>
           <p className="text-sm text-gray-600 dark:text-gray-300 mb-6">
             কাজ চালিয়ে যেতে একটা প্ল্যান বেছে নিন। আপনার সব ডেটা সুরক্ষিত আছে, আপগ্রেড করলেই আবার পুরোপুরি অ্যাক্সেস পাবেন।
@@ -276,6 +286,16 @@ export default function AdminLayout() {
 
       {/* Main Content */}
       <main className="p-4">
+        {billing.subscription_state === 'grace' && graceEnds && (
+          <button onClick={() => navigate('/book-plan')} className="w-full mb-3 rounded-xl bg-amber-100 text-amber-800 text-sm p-3 text-left">
+            ⚠️ সাবস্ক্রিপশনের মেয়াদ শেষ। {graceEnds.toLocaleDateString('bn-BD')} এর পর অ্যাপ বন্ধ হয়ে যাবে। রিনিউ করতে এখানে চাপুন।
+          </button>
+        )}
+        {billing.ai_quota_exhausted && (
+          <div className="w-full mb-3 rounded-xl bg-amber-100 text-amber-800 text-sm p-3">
+            ⚠️ এই মাসের ফ্রি AI কোটা শেষ। AI ব্যবহারের টাকা এখন ওয়ালেট থেকে কাটা হবে।
+          </div>
+        )}
         <ErrorBoundary>
           <Outlet />
         </ErrorBoundary>

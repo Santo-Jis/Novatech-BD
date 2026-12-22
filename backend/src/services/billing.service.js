@@ -1,4 +1,6 @@
 const PDFDocument = require('pdfkit');
+const { GRACE_DAYS, getSubscriptionState } = require('./subscription.service');
+const { getAIQuota } = require('./aiQuota.service');
 const { query } = require('../config/db');
 
 // ============================================================
@@ -230,10 +232,18 @@ const generateInvoicePdfBuffer = (invoice) => {
 // ============================================================
 const getTenantStatus = async (tenantId) => {
   const result = await query(
-    `SELECT status, trial_ends_at FROM tenants WHERE id = $1`,
+    `SELECT status, trial_ends_at, subscription_ends_at FROM tenants WHERE id = $1`,
     [tenantId]
   );
-  return result.rows[0] || null;
+  const tenant = result.rows[0];
+  if (!tenant) return null;
+  const quota = await getAIQuota(tenantId);
+  return {
+    ...tenant,
+    subscription_state: getSubscriptionState(tenant),
+    grace_days: GRACE_DAYS,
+    ai_quota_exhausted: quota.limit > 0 && quota.exhausted,
+  };
 };
 
 module.exports = { getBillingSummary, listInvoices, getInvoiceById, generateInvoicePdfBuffer, getTenantStatus };

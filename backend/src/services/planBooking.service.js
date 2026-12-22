@@ -1,4 +1,5 @@
 const bcrypt  = require('bcryptjs');
+const { PLAN_TIER_DEFAULTS } = require('../constants/planRates');
 const { seedTenantSettings } = require('./tenantSettingsSeed');
 const crypto  = require('crypto');
 const { query, withTransaction } = require('../config/db');
@@ -226,6 +227,7 @@ const approveBooking = async (id, { reviewerLabel = 'super-admin-key', adminNote
 
   const subscriptionDays = BILLING_CYCLE_DAYS[booking.billing_cycle] || 30;
   const seatCounts = booking.seat_counts || {};
+  const limits = PLAN_TIER_DEFAULTS[booking.requested_plan];
 
   const outcome = await withTransaction(async (client) => {
     let tenant;
@@ -250,11 +252,13 @@ const approveBooking = async (id, { reviewerLabel = 'super-admin-key', adminNote
            company_email    = COALESCE($5, company_email),
            billing_name     = COALESCE($6, billing_name),
            billing_email    = COALESCE($7, billing_email),
+           max_employees = $9, max_customers = $10, ai_tokens_monthly = $11,
            updated_at = NOW()
          WHERE id = $8
          RETURNING *`,
         [booking.requested_plan, String(subscriptionDays), booking.company_address, booking.company_phone,
-         booking.company_email, booking.billing_name, booking.billing_email, booking.tenant_id]
+         booking.company_email, booking.billing_name, booking.billing_email, booking.tenant_id,
+         limits.max_employees, limits.max_customers, limits.ai_tokens_monthly]
       );
       tenant = updated.rows[0];
 
@@ -285,14 +289,15 @@ const approveBooking = async (id, { reviewerLabel = 'super-admin-key', adminNote
             status, subscription_ends_at, first_activated_at, company_address, company_phone, company_email,
             billing_name, billing_email, industry, company_size, country, division, city,
             timezone, website, referral_source)
-         VALUES ($1,$2,$3,$4, NULL, NULL, NULL, 'active', NOW() + ($5 || ' days')::interval, NOW(),
+         VALUES ($1,$2,$3,$4, $19, $20, $21, 'active', NOW() + ($5 || ' days')::interval, NOW(),
                  $6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
          RETURNING *`,
         [booking.slug, booking.company_name, booking.company_name_bn, booking.requested_plan,
          String(subscriptionDays), booking.company_address, booking.company_phone, booking.company_email,
          booking.billing_name, booking.billing_email, booking.industry, booking.company_size,
          booking.country, booking.division, booking.city, booking.timezone, booking.website,
-         booking.referral_source]
+         booking.referral_source,
+         limits.max_employees, limits.max_customers, limits.ai_tokens_monthly]
       );
       tenant = tenantRes.rows[0];
       isNewTenant = true;

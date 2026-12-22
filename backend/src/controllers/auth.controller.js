@@ -12,6 +12,7 @@ const {
 } = require('../services/auth.service');
 const { saveFCMToken: saveFCMTokenToDB, clearFCMToken } = require('../services/fcm.service');
 const { generateOTP } = require('../config/encryption');
+const { getSubscriptionState } = require('../services/subscription.service');
 const { getTenantById } = require('../middlewares/tenantResolver'); // ✅ SaaS Phase 1: tenant suspend/cancel enforce
 
 // ──────────────────────────────────────────────────────────────
@@ -107,6 +108,13 @@ const login = async (req, res) => {
                 tenant.status === 'trial_expired' ||
                 (tenant.status === 'trial' && tenant.trial_ends_at && new Date(tenant.trial_ends_at) < new Date())
             );
+            if (getSubscriptionState(tenant) === 'expired' && user.role !== 'admin') {
+                return res.status(403).json({
+                    success: false,
+                    message: 'সাবস্ক্রিপশনের মেয়াদ শেষ হয়ে গেছে। আপনার প্রতিষ্ঠানের Admin-কে রিনিউ করতে বলুন।',
+                    code: 'SUBSCRIPTION_EXPIRED'
+                });
+            }
             if (isTrialExpired && user.role !== 'admin') {
                 return res.status(403).json({
                     success: false,

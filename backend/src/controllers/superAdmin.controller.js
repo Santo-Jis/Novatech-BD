@@ -32,12 +32,7 @@ const { maskApiKey, decrypt } = require('../config/encryption');
 // ⚠️ প্রথমবার এই নতুন নাম দিয়ে কল করার আগে migration_tenants_plan_tiers.sql
 // Supabase-এ রান করে নিতে হবে — নাহলে tenants.plan-এর DB-লেভেল CHECK
 // constraint-এ ফেইল করবে (পুরনো constraint শুধু basic/pro/enterprise মানে)।
-const PLAN_TIER_DEFAULTS = {
-  standard: { max_employees: null, max_customers: 2000,  ai_tokens_monthly: 500000   },
-  pro:      { max_employees: null, max_customers: 5000,  ai_tokens_monthly: 1000000  },
-  max:      { max_employees: null, max_customers: 10000, ai_tokens_monthly: 1500000  },
-  erp:      { max_employees: null, max_customers: null,  ai_tokens_monthly: 2000000  },
-};
+const { PLAN_TIER_DEFAULTS } = require('../constants/planRates');
 
 // ✅ Phase 2 (Security Hardening, 19 July 2026): Audit logging।
 // "Novatech BD - Support Role & Panel" প্রজেক্টের বানানো

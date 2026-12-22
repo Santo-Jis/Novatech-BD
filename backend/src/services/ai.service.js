@@ -488,7 +488,7 @@ const streamAI = async (rawMessages, systemPrompt, tools, options = {}, onTextCh
             const { calculateChargePaisa } = require('./aiPricing.service');
             const walletService = require('./wallet.service');
 
-            if (access.keySource === 'platform') {
+            if (access.keySource === 'platform' && !access.freeQuota) {
                 const priced = await calculateChargePaisa({
                     provider, model: actualModel,
                     promptTokens:     streamResult.usage.promptTokens,
@@ -544,6 +544,7 @@ const streamAI = async (rawMessages, systemPrompt, tools, options = {}, onTextCh
         usedFallback,
         keySource: access.keySource,
         chargePaisa,
+        quotaExhausted: access.keySource === 'platform' && access.freeQuota === false,
     };
 };
 
@@ -635,7 +636,7 @@ const callAI = async (prompt, taskType = 'daily', systemPrompt = null, chatHisto
             const { calculateChargePaisa } = require('./aiPricing.service');
             const walletService = require('./wallet.service');
 
-            if (access.keySource === 'platform') {
+            if (access.keySource === 'platform' && !access.freeQuota) {
                 const priced = await calculateChargePaisa({
                     provider, model: actualModel,
                     promptTokens:     result.usage.promptTokens,
@@ -700,6 +701,7 @@ const callAI = async (prompt, taskType = 'daily', systemPrompt = null, chatHisto
         usedFallback,
         keySource: access.keySource,
         chargePaisa,
+        quotaExhausted: access.keySource === 'platform' && access.freeQuota === false,
     };
 };
 

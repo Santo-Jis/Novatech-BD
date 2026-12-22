@@ -9,6 +9,9 @@
 jest.mock('../config/db', () => ({ query: jest.fn(), withTransaction: jest.fn() }));
 jest.mock('../config/logger', () => ({ info: jest.fn(), error: jest.fn(), warn: jest.fn() }));
 jest.mock('../controllers/ledger.controller', () => ({ addLedgerEntry: jest.fn() }));
+jest.mock('../services/teamAccess.service', () => ({
+    denyWorkerOutsideTeam: jest.fn().mockResolvedValue(false),
+}));
 jest.mock('../services/price.utils', () => ({
     calcFromProduct: (p, qty) => ({ finalPrice: Number(p.price), subtotal: Number(p.price) * Number(qty) }),
 }));

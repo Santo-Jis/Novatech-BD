@@ -2,6 +2,7 @@ const jwt               = require('jsonwebtoken');
 const logger = require('../config/logger');
 const { query }         = require('../config/db');
 const { isUserBlocked } = require('../config/redis');
+const { getSubscriptionState } = require('../services/subscription.service');
 const { getTenantById } = require('./tenantResolver'); // ✅ SaaS Phase 1: tenant suspend/cancel enforce
 
 // ============================================================
@@ -161,6 +162,14 @@ const auth = async (req, res, next) => {
                     success: false,
                     message: 'ফ্রি ট্রায়াল শেষ হয়ে গেছে। আপনার প্রতিষ্ঠানের Admin-কে প্ল্যান আপগ্রেড করতে বলুন।',
                     code: 'TRIAL_EXPIRED'
+                });
+            }
+            // পেইড মেয়াদ + ছাড়ের দিন শেষ — শুধু admin ঢুকতে পারবে (রিনিউ করতে)
+            if (getSubscriptionState(tenant) === 'expired' && req.user.role !== 'admin') {
+                return res.status(403).json({
+                    success: false,
+                    message: 'সাবস্ক্রিপশনের মেয়াদ শেষ হয়ে গেছে। আপনার প্রতিষ্ঠানের Admin-কে রিনিউ করতে বলুন।',
+                    code: 'SUBSCRIPTION_EXPIRED'
                 });
             }
         } catch (tenantErr) {

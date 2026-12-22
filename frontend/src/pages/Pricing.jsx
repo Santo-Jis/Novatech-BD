@@ -295,7 +295,7 @@ export default function Pricing() {
                   <button
                     type="button"
                     className={`zx-btn zx-btn-block zx-plan-cta${plan.highlight ? ' zx-btn-primary' : ' zx-btn-ghost'}`}
-                    onClick={() => navigate(`/book-plan?plan=${key}`)}
+                    onClick={() => navigate(`/book-plan?plan=${key}&cycle=${cycle}`)}
                   >
                     {plan.name} দিয়ে শুরু করুন <FiArrowRight />
                   </button>

@@ -9,6 +9,7 @@
 const { query } = require('../config/db');
 const { decrypt } = require('../config/encryption');
 const walletService = require('./wallet.service');
+const { getAIQuota } = require('./aiQuota.service');
 
 class AIAccessBlockedError extends Error {
     constructor(message, code = 'AI_ACCESS_BLOCKED') {
@@ -85,9 +86,13 @@ const resolveAIAccess = async (tenantId) => {
         throw new AIAccessBlockedError('Platform AI key কনফিগার করা নেই। Super Admin-এর সাথে যোগাযোগ করুন।', 'NO_PLATFORM_KEY');
     }
 
-    const wallet = await walletService.getWallet(tenantId);
-    if (Number(wallet.balance_paisa) <= 0) {
-        throw new AIAccessBlockedError('AI ব্যবহারের জন্য ওয়ালেট ব্যালেন্স নেই। রিচার্জ করুন অথবা নিজের API Key যোগ করুন।', 'INSUFFICIENT_BALANCE');
+    // ফ্রি কোটা বাকি থাকলে ওয়ালেট লাগে না
+    const quota = await getAIQuota(tenantId);
+    if (quota.exhausted) {
+        const wallet = await walletService.getWallet(tenantId);
+        if (Number(wallet.balance_paisa) <= 0) {
+            throw new AIAccessBlockedError('এই মাসের ফ্রি AI কোটা শেষ এবং ওয়ালেটে ব্যালেন্স নেই। রিচার্জ করুন অথবা নিজের API Key যোগ করুন।', 'INSUFFICIENT_BALANCE');
+        }
     }
 
     return {
@@ -96,6 +101,7 @@ const resolveAIAccess = async (tenantId) => {
         provider: platform.provider,
         modelOverride: null,
         tenantSettings,
+        freeQuota: !quota.exhausted,
     };
 };
 

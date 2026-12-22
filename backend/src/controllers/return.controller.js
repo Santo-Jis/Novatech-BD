@@ -1,5 +1,6 @@
 const logger = require('../config/logger');
 const { query, withTransaction } = require('../config/db');
+const { denyWorkerOutsideTeam } = require('../services/teamAccess.service');
 const { calcFromProduct } = require('../services/price.utils');
 const { addLedgerEntry } = require('./ledger.controller');
 const { appliesTo, evaluateRequest, loadFacts } = require('../services/warranty.service');
@@ -29,18 +30,9 @@ const submitReturn = async (req, res) => {
             });
         }
 
-        // কাস্টমার SR-এর কিনা যাচাই
-        const custCheck = await query(
-            `SELECT id FROM customers WHERE id = $1 AND created_by = $2
-             AND tenant_id = $3`,
-            [customer_id, srId, req.tenantId]
-        );
-        if (custCheck.rows.length === 0) {
-            return res.status(403).json({
-                success: false,
-                message: 'এই কাস্টমার আপনার তালিকায় নেই।'
-            });
-        }
+        // SR নিজের ম্যানেজারের টিমের যেকোনো কাস্টমারের রিটার্ন নিতে পারবে —
+        // বিক্রি ও বাকি আদায়ের একই নিয়ম (আগে শুধু নিজের যোগ করা দোকানে পারত)।
+        if (await denyWorkerOutsideTeam(req, res, customer_id)) return;
 
         // sale_id দেওয়া থাকলে যাচাই করো —
         // অন্য SR-এর sale-এর বিরুদ্ধে return করা ঠেকাতে।

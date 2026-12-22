@@ -41,6 +41,7 @@ export default function AIChat() {
       const history = messages.slice(-6)
       const res = await api.post('/ai/chat', { message: msg, history })
       setMessages(prev => [...prev, { role: 'assistant', content: res.data.data.reply }])
+      if (res.data.data.warning) toast(res.data.data.warning, { icon: '⚠️', duration: 8000 })
     } catch (err) {
       const errMsg = err.response?.data?.message || 'AI চ্যাটে সমস্যা হয়েছে।'
       toast.error(errMsg)
