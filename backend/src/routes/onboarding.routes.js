@@ -13,8 +13,14 @@
 
 const express = require('express');
 const router  = express.Router();
-const { registerCompany, checkSlugAvailability } = require('../controllers/onboarding.controller');
+const rateLimit = require('express-rate-limit');
+const { sendRegisterOtp, registerCompany, checkSlugAvailability } = require('../controllers/onboarding.controller');
 
+// এক IP থেকে ঘণ্টায় সর্বোচ্চ ১০টা কোড
+const otpLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 10,
+  message: { success: false, message: 'অনেকবার চেষ্টা হয়েছে। পরে আবার করুন।' } });
+
+router.post('/register/send-otp', otpLimiter, sendRegisterOtp);
 router.post('/register', registerCompany);
 router.get('/register/check-slug/:slug', checkSlugAvailability);
 

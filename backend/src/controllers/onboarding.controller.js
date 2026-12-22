@@ -23,6 +23,7 @@
 const bcrypt   = require('bcryptjs');
 const { seedTenantSettings } = require('../services/tenantSettingsSeed');
 const { query, withTransaction } = require('../config/db');
+const signupOtp = require('../services/signupOtp.service');
 
 // Slug valid কিনা চেক করো (company identifier, future branding/reporting-এ কাজে লাগবে)
 const isValidSlug = (slug) => /^[a-z0-9-]{3,30}$/.test(slug);
@@ -190,6 +191,12 @@ const registerCompany = async (req, res) => {
       }
     }
 
+    // WhatsApp OTP — সব যাচাই পাস করার পরে, তৈরি করার ঠিক আগে
+    if (signupOtp.isRequired()) {
+      const check = await signupOtp.verifySignupOtp(trialPhone, req.body.otp);
+      if (!check.ok) return res.status(check.status).json({ success: false, message: check.message });
+    }
+
     // ⚠️ নিচের ৩টা INSERT একটা transaction-এ wrap করা — কোনো একটা fail করলে
     //    সব rollback হবে, তাই কখনো "orphaned" tenant (admin user ছাড়া)
     //    তৈরি হবে না, আর সেই slug আটকে থাকবে না।
@@ -281,6 +288,9 @@ const registerCompany = async (req, res) => {
       return newTenant;
     });
 
+    // কোম্পানি তৈরি হয়ে গেছে — কোড মুছতে না পারলেও সাইনআপ সফল
+    await signupOtp.clearSignupOtp(trialPhone).catch(() => {});
+
     return res.status(201).json({
       success: true,
       message: `৩ মাসের free trial শুরু হয়েছে! এখন App-এর login screen থেকে Company ID (${tenant.slug}), phone ও password দিয়ে লগইন করো।`,
@@ -300,6 +310,26 @@ const registerCompany = async (req, res) => {
   }
 };
 
+// ─── সাইনআপের WhatsApp কোড পাঠাও ───────────────────────────
+const sendRegisterOtp = async (req, res) => {
+  try {
+    const phone = normalizeTrialPhone(req.body?.admin_phone);
+    if (!signupOtp.isBdMobile(phone)) {
+      return res.status(400).json({ success: false, message: 'সঠিক বাংলাদেশি WhatsApp নম্বর দিন (01XXXXXXXXX)' });
+    }
+    const used = await query(`SELECT id FROM trial_signups WHERE ${TRIAL_PHONE_SQL} = $1`, [phone]);
+    if (used.rows.length > 0) {
+      return res.status(409).json({ success: false, message: 'এই নম্বর দিয়ে ইতিমধ্যে ফ্রি ট্রায়াল ব্যবহার করা হয়েছে' });
+    }
+    const sent = await signupOtp.sendSignupOtp(phone);
+    if (!sent.ok) return res.status(sent.status).json({ success: false, message: sent.message });
+    return res.json({ success: true, message: 'WhatsApp-এ কোড পাঠানো হয়েছে।' });
+  } catch (err) {
+    console.error('[onboarding.sendRegisterOtp]', err);
+    return res.status(500).json({ success: false, message: 'Server error — পরে আবার চেষ্টা করো।' });
+  }
+};
+
 // ─── Slug available কিনা check ──────────────────────────────
 const checkSlugAvailability = async (req, res) => {
   const { slug } = req.params;
@@ -312,4 +342,4 @@ const checkSlugAvailability = async (req, res) => {
   return res.json({ available: result.rows.length === 0 });
 };
 
-module.exports = { registerCompany, checkSlugAvailability, SEAT_RATES, TRIAL_SEAT_LIMITS, MAX_TRIAL_CUSTOMERS, normalizeTrialPhone };
+module.exports = { sendRegisterOtp, registerCompany, checkSlugAvailability, SEAT_RATES, TRIAL_SEAT_LIMITS, MAX_TRIAL_CUSTOMERS, normalizeTrialPhone };

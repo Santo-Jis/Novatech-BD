@@ -5,6 +5,7 @@ const path = require('path');
 const { query } = require('../config/db');
 const { registerCompany, normalizeTrialPhone } = require('../controllers/onboarding.controller');
 
+process.env.SIGNUP_OTP_REQUIRED = 'false';
 const res = () => { const r = {}; r.status = jest.fn(() => r); r.json = jest.fn(() => r); return r; };
 
 describe('ট্রায়ালের ফোন নম্বর', () => {
