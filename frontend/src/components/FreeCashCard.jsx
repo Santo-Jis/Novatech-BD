@@ -7,8 +7,12 @@ import { fmtMoney, fmtDate, todayBD } from './expenses/expenseConstants'
 // মুক্ত ক্যাশ = ক্যাশ − (বকেয়া খরচ + ৭ দিনের নিয়মিত খরচ + সাপ্লায়ারের মেয়াদোত্তীর্ণ ও ৭ দিনের দেনা)
 export default function FreeCashCard({ cash, billDues, payables, nonce }) {
   const [templates, setTemplates] = useState(null)
+  const [salary, setSalary] = useState(null)
   useEffect(() => {
     let alive = true
+    api.get('/expense/salary-outlook')
+      .then(r => { if (alive) setSalary(r.data?.data ?? null) })
+      .catch(() => { if (alive) setSalary(null) })
     api.get('/expense/company/recurring')
       .then(r => { if (alive) setTemplates(r.data?.data ?? null) })
       .catch(() => { if (alive) setTemplates(null) })
@@ -17,7 +21,7 @@ export default function FreeCashCard({ cash, billDues, payables, nonce }) {
 
   // কোনো একটা অংশ না এলে সংখ্যা দেখানো হয় না, নইলে মুক্ত ক্যাশ বেশি দেখাত
   const t = payables && !payables.restricted ? payables.totals : null
-  if (cash === null || !billDues || !templates || !t) return null
+  if (cash === null || !billDues || !templates || !t || !salary) return null
 
   const today = todayBD()
   const items = [
@@ -25,7 +29,11 @@ export default function FreeCashCard({ cash, billDues, payables, nonce }) {
     ...upcomingBills(templates, today).map(d => ({ name: d.expense_type, when: fmtDate(d.date), amount: d.amount, to: '/admin/company-expenses' })),
     { name: 'সাপ্লায়ার', when: 'মেয়াদ পেরিয়েছে', amount: Number(t.overdue || 0), to: '/accounting/payables' },
     { name: 'সাপ্লায়ার', when: '৭ দিনের মধ্যে', amount: Number(t.due_soon || 0), to: '/accounting/payables' },
+    ...salary.filter(s => s.due_date <= addDays(today, 7)).map(s => ({
+      name: `বেতন ${s.month}/${s.year}`, when: s.due_date < today ? 'মেয়াদ পেরিয়েছে' : fmtDate(s.due_date), amount: s.amount, to: '/admin/salary-pay',
+    })),
   ].filter(i => i.amount > 0)
+  const later = salary.filter(s => s.due_date > addDays(today, 7) && s.amount > 0)
 
   const total = items.reduce((s, i) => s + i.amount, 0)
   const free = cash - total
@@ -42,7 +50,12 @@ export default function FreeCashCard({ cash, billDues, payables, nonce }) {
           <span>{i.name} · {i.when}</span><span className="font-semibold">{fmtMoney(i.amount)}</span>
         </Link>
       ))}
-      <p className="text-[11px] text-gray-400">মোট দিতে হবে {fmtMoney(total)}। বেতন, ব্যক্তিগত দেনা ও শর্ত অজানা সাপ্লায়ারের দেনা এতে ধরা হয়নি।</p>
+      {later.map(s => (
+        <p key={s.month} className="text-xs text-amber-700 dark:text-amber-400">
+          সামনে: বেতন {s.month}/{s.year}, আনুমানিক {fmtMoney(s.amount)}, {fmtDate(s.due_date)} (উপরের হিসাবে ধরা হয়নি)
+        </p>
+      ))}
+      <p className="text-[11px] text-gray-400">মোট দিতে হবে {fmtMoney(total)}। ব্যক্তিগত দেনা ও শর্ত অজানা সাপ্লায়ারের দেনা এতে ধরা হয়নি।</p>
     </section>
   )
 }

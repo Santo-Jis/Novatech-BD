@@ -1,4 +1,6 @@
 const express = require('express');
+const logger = require('../config/logger');
+const { getSalaryOutlook } = require('../services/salaryOutlook.service');
 const router  = express.Router();
 const { auth }       = require('../middlewares/auth');
 const { allowRoles } = require('../middlewares/roleCheck');
@@ -101,6 +103,14 @@ router.put('/company/budgets',           ...fin, setBudget);
 
 router.get('/company',        ...fin, listCompanyExpenses);
 router.post('/company',       ...fin, receiptUpload, createCompanyExpense);
+router.get('/salary-outlook', ...fin, async (req, res) => {
+    try {
+        res.json({ success: true, data: await getSalaryOutlook(req.tenantId) });
+    } catch (error) {
+        logger.error('❌ salaryOutlook Error:', error.message);
+        res.status(500).json({ success: false, message: 'বেতনের হিসাব আনা যায়নি।' });
+    }
+});
 router.put('/company/:id/pay', ...fin, payCompanyExpense);
 router.put('/company/:id',    ...fin, receiptUpload, updateCompanyExpense);
 router.delete('/company/:id', ...fin, deleteCompanyExpense);
