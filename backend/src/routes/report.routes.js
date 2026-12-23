@@ -14,6 +14,14 @@ router.get('/employee/:id/pdf', auth, allowRoles('admin','manager'), getEmployee
 router.get('/pl', auth, allowRoles('admin','manager','supervisor','asm','rsm','accountant'), checkTeamAccess, getPLStatement);
 router.get('/finance-health', auth, allowRoles('admin','manager','supervisor','asm','rsm','accountant'), checkTeamAccess, getFinanceHealth);
 router.get('/inventory-health', auth, allowRoles('admin','manager','supervisor','asm','rsm','accountant'), checkTeamAccess, getInventoryHealth);
+router.get('/collection-priority', auth, allowRoles('admin','accountant'), async (req, res) => {
+    try {
+        res.json({ success: true, data: await require('../services/collectionPriority.service').getCollectionPriority(req.tenantId) });
+    } catch (error) {
+        require('../config/logger').error('❌ Collection Priority Error:', error.message);
+        res.status(500).json({ success: false, message: 'আদায়ের তালিকা আনা যায়নি।' });
+    }
+});
 router.get('/receivables-health', auth, allowRoles('admin','manager','supervisor','asm','rsm','accountant'), checkTeamAccess, getReceivablesHealth);
 router.get('/sr-performance',    auth, allowRoles('admin','manager','supervisor','asm','rsm','accountant'), checkTeamAccess, getSrPerformanceHealth);
 router.get('/action-list',       auth, allowRoles('admin','manager','supervisor','asm','rsm','accountant'), checkTeamAccess, getActionList);
