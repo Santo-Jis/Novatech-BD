@@ -3,6 +3,43 @@ const { setLiveLocation, setPresence, addGpsTrail, addGpsTrailBatch, getDB } = r
 const { query } = require('../config/db');
 
 // ============================================================
+// 📍 GPS পিং-এর খরচ কমানোর হেল্পার
+// ============================================================
+const toRad = (deg) => deg * Math.PI / 180;
+const haversineMeters = (p1, p2) => {
+    const R    = 6371000; // পৃথিবীর radius মিটারে
+    const dLat = toRad(p2.latitude  - p1.latitude);
+    const dLon = toRad(p2.longitude - p1.longitude);
+    const a    = Math.sin(dLat / 2) ** 2 +
+                 Math.cos(toRad(p1.latitude)) * Math.cos(toRad(p2.latitude)) *
+                 Math.sin(dLon / 2) ** 2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+};
+
+// ✅ PERF: SR দাঁড়িয়ে থাকলে (দোকানে, লাঞ্চে) প্রতি ৩০ সেকেন্ডে একই জায়গার নতুন trail নোড লেখা হতো —
+// একই বিন্দুর স্তূপ, শুধু Firebase স্টোরেজ/ডাউনলোড বাড়ায়। এখন শেষ trail বিন্দু থেকে < ১৫ মিটার সরলে
+// (GPS jitter সাধারণত ৫–১০ মি) trail লেখা বাদ, তবে প্রতি ৫ মিনিটে অন্তত একটা বিন্দু (হৃৎস্পন্দন) রাখা হয়
+// যাতে "এইখানে এতক্ষণ ছিল" দেখা যায়। ⚠️ liveLocations (লাইভ ম্যাপ) সবসময় আপডেট হয় — তাতে হাত পড়েনি।
+const TRAIL_MIN_MOVE_METERS = 15;
+const TRAIL_HEARTBEAT_MS    = 5 * 60 * 1000;
+const lastTrailPoint = new Map();   // userId → { latitude, longitude, ts } (process-local; একাধিক instance-এ বেশি লিখবে, কম নয়)
+const LAST_POINT_MAX = 5000;
+
+const shouldWriteTrail = (userId, loc, now = Date.now()) => {
+    const last = lastTrailPoint.get(userId);
+    if (last && (now - last.ts) < TRAIL_HEARTBEAT_MS &&
+        haversineMeters(last, loc) < TRAIL_MIN_MOVE_METERS) {
+        return false;
+    }
+    if (lastTrailPoint.size >= LAST_POINT_MAX) {   // মেমরি সীমা: পুরনো অর্ধেক ফেলো (Map insertion-order)
+        let n = Math.floor(LAST_POINT_MAX / 2);
+        for (const k of lastTrailPoint.keys()) { lastTrailPoint.delete(k); if (--n <= 0) break; }
+    }
+    lastTrailPoint.set(userId, { latitude: loc.latitude, longitude: loc.longitude, ts: now });
+    return true;
+};
+
+// ============================================================
 // লাইভ লোকেশন আপডেট (Worker → Firebase)
 // POST /api/location/update
 // ✅ FIX: addGpsTrail() এখন call হচ্ছে — movement history সংরক্ষিত হবে
@@ -30,8 +67,10 @@ const updateLocation = async (req, res) => {
         // লাইভ লোকেশন আপডেট (সবসময় overwrite)
         await setLiveLocation(userId, locationData);
 
-        // ✅ GPS trail সংরক্ষণ (movement history)
-        await addGpsTrail(userId, locationData);
+        // ✅ GPS trail সংরক্ষণ (movement history) — দাঁড়িয়ে থাকলে অকারণ বিন্দু নয় (উপরে ব্যাখ্যা)
+        if (shouldWriteTrail(userId, locationData)) {
+            await addGpsTrail(userId, locationData);
+        }
 
         res.json({ success: true, message: 'লোকেশন আপডেট হয়েছে।' });
     } catch (error) {
@@ -232,37 +271,36 @@ const getGpsTrail = async (req, res) => {
         }
 
         // ── Firebase থেকে সেই দিনের trail আনো ──
-        const db       = getDB();
-        const snapshot = await db.ref(`gpsTrail/${workerId}`).once('value');
-        const allTrail = snapshot.val() || {};
-
-        // date অনুযায়ী filter (timestamp থেকে date বের করো)
+        // ✅ PERF: আগে `gpsTrail/{workerId}` পুরোটা (১ বছরের সব বিন্দু) নামিয়ে মেমরিতে এক দিন ছাঁটা হতো —
+        // একদিনের রেখা দেখতেই ৩৬৫ দিনের ডেটা ডাউনলোড (Firebase ডাউনলোডে বিল হয়)। এখন কী (= ১৩-অঙ্কের
+        // timestamp) দিয়ে রেঞ্জ কুয়েরি: শুধু ওই দিনের নোড নামে। সমান-দৈর্ঘ্যের সংখ্যা-স্ট্রিং বলে
+        // lexicographic ক্রম = সংখ্যার ক্রম (এই ক্রম ২২৮৬ সাল পর্যন্ত ঠিক)।
         const dayStart = new Date(date + 'T00:00:00+06:00').getTime();
         const dayEnd   = new Date(date + 'T23:59:59+06:00').getTime();
+        if (Number.isNaN(dayStart) || Number.isNaN(dayEnd)) {
+            return res.status(400).json({ success: false, message: 'তারিখের ফরম্যাট ঠিক নয় (YYYY-MM-DD)।' });
+        }
 
-        const points = Object.entries(allTrail)
+        const db       = getDB();
+        const snapshot = await db.ref(`gpsTrail/${workerId}`)
+            .orderByKey()
+            .startAt(String(dayStart))
+            .endAt(String(dayEnd))
+            .once('value');
+        const dayTrail = snapshot.val() || {};
+
+        const points = Object.entries(dayTrail)
             .filter(([ts]) => {
                 const t = parseInt(ts);
-                return t >= dayStart && t <= dayEnd;
+                return t >= dayStart && t <= dayEnd;     // নিরাপত্তা-জাল: রেঞ্জ-কুয়েরির পরেও যাচাই
             })
             .map(([ts, loc]) => ({ ...loc, timestamp: parseInt(ts) }))
             .sort((a, b) => a.timestamp - b.timestamp);  // সময় অনুযায়ী sort
 
-        // ── Haversine formula দিয়ে মোট দূরত্ব calculate করো ──
-        const toRad = (deg) => deg * Math.PI / 180;
-        const haversine = (p1, p2) => {
-            const R    = 6371000; // পৃথিবীর radius মিটারে
-            const dLat = toRad(p2.latitude  - p1.latitude);
-            const dLon = toRad(p2.longitude - p1.longitude);
-            const a    = Math.sin(dLat/2) ** 2 +
-                         Math.cos(toRad(p1.latitude)) * Math.cos(toRad(p2.latitude)) *
-                         Math.sin(dLon/2) ** 2;
-            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
-        };
-
+        // ── Haversine formula দিয়ে মোট দূরত্ব calculate করো (ভাগাভাগি করা haversineMeters) ──
         let totalMeters = 0;
         for (let i = 1; i < points.length; i++) {
-            totalMeters += haversine(points[i-1], points[i]);
+            totalMeters += haversineMeters(points[i-1], points[i]);
         }
 
         const totalKm = (totalMeters / 1000).toFixed(2);
@@ -336,4 +374,5 @@ const updateLocationBatch = async (req, res) => {
     }
 };
 
-module.exports = { updateLocation, updateLocationBatch, updatePresence, getTeamLocations, getMapsKey, getGpsTrail };
+module.exports = { updateLocation, updateLocationBatch, updatePresence, getTeamLocations, getMapsKey, getGpsTrail,
+    __test: { shouldWriteTrail, lastTrailPoint, haversineMeters, TRAIL_MIN_MOVE_METERS, TRAIL_HEARTBEAT_MS } };

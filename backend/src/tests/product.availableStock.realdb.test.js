@@ -8,7 +8,22 @@ const maybe = URL ? describe : describe.skip;
 
 jest.mock('../config/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 let mockPool;
-jest.mock('../config/db', () => ({ query: (...a) => mockPool.query(...a), withTransaction: jest.fn() }));
+jest.mock('../config/db', () => ({
+  query: (...a) => mockPool.query(...a),
+  get pool() { return mockPool; },
+  // আসল ট্রানজ্যাকশন — reservedStock.job এটা ব্যবহার করে (ফাঁকা mock হলে জব নিঃশব্দে কিছুই করে না)
+  withTransaction: async (fn) => {
+    const client = await mockPool.connect();
+    try { await client.query('BEGIN'); const r = await fn(client); await client.query('COMMIT'); return r; }
+    catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+  },
+}));
+// upstream-এর product.controller এখন কমিশন-রেট/replace-stats/brand সার্ভিস আমদানি করে; commission.service
+// শৃঙ্খলে tenantScopedDb লোড হয় এবং DB_SSL_CA ছাড়া মডিউল-লোডেই ছুঁড়ে ফেলে (প্রোডাকশনে এনভ থাকে)।
+// এই টেস্ট শুধু available_stock/পেজিনেশন দেখে, তাই ওই সার্ভিসগুলো নিরীহ মক।
+jest.mock('../services/commission.service', () => ({ getWorkerCommissionRateInfo: jest.fn(async () => ({})) }));
+jest.mock('../services/replaceStats.service', () => ({ getReplaceStats: jest.fn(), getReplaceRisk: jest.fn() }));
+jest.mock('../services/brand.service', () => ({ resolveBrand: jest.fn(async () => null), cleanBrandName: (b) => String(b || '').trim() }));
 const mockStore = new Map();
 jest.mock('../config/redis', () => ({
   getRedisClient: async () => ({
@@ -21,7 +36,7 @@ jest.mock('../config/redis', () => ({
 const SCHEMA = `
 DROP TABLE IF EXISTS orders, products, product_categories CASCADE;
 DROP TYPE IF EXISTS order_status;
-CREATE TYPE order_status AS ENUM ('pending','approved','processing','delivered','cancelled');
+CREATE TYPE order_status AS ENUM ('pending','approved','rejected','cancelled','processing');
 CREATE TABLE product_categories (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text, name_bn text);
 CREATE TABLE products (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, name text NOT NULL, sku text,
@@ -29,9 +44,10 @@ CREATE TABLE products (
   reserved_stock int NOT NULL DEFAULT 0, return_stock int DEFAULT 0, defective_stock int DEFAULT 0,
   unit text, is_active boolean NOT NULL DEFAULT true, updated_at timestamptz DEFAULT now(),
   category_id uuid REFERENCES product_categories(id), description text, image_url text,
-  brand text, discount numeric DEFAULT 0, discount_type text, reorder_point int DEFAULT 0, tax numeric DEFAULT 0, vat numeric DEFAULT 0);
+  brand text, brand_id uuid, discount numeric DEFAULT 0, discount_type text, reorder_point int DEFAULT 0, tax numeric DEFAULT 0, vat numeric DEFAULT 0,
+  warranty_months int, expected_replace_pct numeric, supplier_refund_pct numeric);
 CREATE TABLE orders (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL,
-  status order_status NOT NULL, items jsonb NOT NULL DEFAULT '[]');
+  status order_status NOT NULL, items jsonb NOT NULL DEFAULT '[]', updated_at timestamptz DEFAULT now());
 `;
 
 const mkRes = () => { const r = {}; r.status = jest.fn(() => r); r.json = jest.fn(() => r); return r; };
@@ -51,22 +67,23 @@ maybe('getProducts available_stock — আসল PostgreSQL', () => {
     T = (await mockPool.query('SELECT gen_random_uuid() AS id')).rows[0].id;
   });
 
-  // reserved_stock-কে reservedStock.job-এর মতো (একই status-তালিকা) পুনর্গণনা
-  const reconcile = () => mockPool.query(`
-    UPDATE products p SET reserved_stock = COALESCE((
-      SELECT SUM((item->>'quantity')::int) FROM orders o, jsonb_array_elements(o.items) item
-      WHERE (item->>'product_id')::uuid = p.id AND o.status IN ('pending','approved','processing')), 0)`);
+  // আসল জবই চালাই — সূত্রের একমাত্র সংজ্ঞা config/reservedStockSql.js
+  const job = () => require('../jobs/reservedStock.job');
+  const reconcile = async () => { job().__resetForTests(); await job().syncReservedStock({ force: true }); };
 
+  // আইটেমের আসল আকার (createOrder): requested_qty / approved_qty — `quantity` নয়
   const seed = async () => {
     const mk = async (name, stock, active = true) => (await mockPool.query(
       'INSERT INTO products (tenant_id,name,stock,is_active) VALUES ($1,$2,$3,$4) RETURNING id', [T, name, stock, active])).rows[0].id;
     const a = await mk('A', 100), b = await mk('B', 50), c = await mk('C', 10), d = await mk('D-inactive', 40, false);
+    const it = (pid, q) => ({ product_id: pid, requested_qty: q, approved_qty: q, price: 10 });
     const order = (status, items) => mockPool.query('INSERT INTO orders (tenant_id,status,items) VALUES ($1,$2,$3)', [T, status, JSON.stringify(items)]);
-    await order('pending',   [{ product_id: a, quantity: 5 }, { product_id: b, quantity: 2 }]);
-    await order('approved',  [{ product_id: a, quantity: 10 }]);
-    await order('processing',[{ product_id: c, quantity: 4 }, { product_id: d, quantity: 6 }]);
-    await order('delivered', [{ product_id: a, quantity: 99 }]);   // গণনায় আসবে না
-    await order('cancelled', [{ product_id: b, quantity: 99 }]);   // গণনায় আসবে না
+    await order('pending',   [it(a, 5), it(b, 2)]);   // গোনা হবে
+    await order('pending',   [it(a, 10)]);            // গোনা হবে
+    await order('pending',   [it(c, 4), it(d, 6)]);   // গোনা হবে (d নিষ্ক্রিয়)
+    await order('approved',  [it(a, 99)]);            // ❌ approve-এ stock আগেই কমেছে — গোনা হয় না
+    await order('rejected',  [it(b, 99)]);            // ❌
+    await order('cancelled', [it(c, 99)]);            // ❌
     return { a, b, c, d };
   };
   const list = async (query = {}) => {
@@ -87,7 +104,7 @@ maybe('getProducts available_stock — আসল PostgreSQL', () => {
     const liveInactive = avail(await list({ is_active: 'false' }));
     expect(freshActive).toEqual(liveActive);
     expect(freshInactive).toEqual(liveInactive);
-    expect(liveActive).toMatchObject({ A: 85, B: 48, C: 6 });
+    expect(liveActive).toMatchObject({ A: 85, B: 48, C: 6 });   // শুধু pending: A 5+10, B 2, C 4
     expect(liveInactive).toMatchObject({ 'D-inactive': 34 });
   });
 

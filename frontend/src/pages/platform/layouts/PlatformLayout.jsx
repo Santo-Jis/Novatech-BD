@@ -4,6 +4,7 @@ import toast from 'react-hot-toast'
 import { FiHome, FiBriefcase, FiSearch, FiLifeBuoy, FiMenu, FiX, FiLogOut, FiShield, FiClock, FiUsers, FiLock } from 'react-icons/fi'
 import { usePlatformAuthStore } from '../store/platformAuth.store'
 import platformApi from '../api/platformApi'
+import usePolling from '../../../hooks/usePolling'
 import GlobalSearch from '../components/GlobalSearch'
 import ErrorBoundary from '../../../components/ErrorBoundary'
 
@@ -40,8 +41,8 @@ export default function PlatformLayout() {
   // ── Notification polling ──────────────────────────────────
   // ⚠️ এটা true push/websocket না — প্রতি ২৫ সেকেন্ডে backend poll
   // করে নতুন escalation/unassigned ticket চেক করে (near-real-time)।
-  useEffect(() => {
-    const poll = async () => {
+  // ✅ P1-3: usePolling — hidden ট্যাবে থামে, jitter+backoff; আগের `[]`-deps-এ location বাসি থাকত, এখন সবসময় সতেজ
+  const poll = async () => {
       const since = localStorage.getItem(NOTIF_STORAGE_KEY) || new Date(Date.now() - 60000).toISOString()
       try {
         const res = await platformApi.get('/support/notifications-check', { params: { since } })
@@ -67,15 +68,14 @@ export default function PlatformLayout() {
           setUnreadCount((c) => c + newCount)
         }
         localStorage.setItem(NOTIF_STORAGE_KEY, checked_at)
-      } catch {
-        // নীরবে ব্যর্থ — নোটিফিকেশন miss হওয়া critical না, toast দিয়ে বিরক্ত করার দরকার নেই
+      } catch (e) {
+        // নীরবে ব্যর্থ — নোটিফিকেশন miss হওয়া critical না, toast দিয়ে বিরক্ত করার দরকার নেই।
+        // rethrow: usePolling-কে জানাতে, যাতে সার্ভার ডাউনে ব্যবধান বাড়ায় (backoff)।
+        throw e
       }
     }
 
-    poll()
-    const interval = setInterval(poll, POLL_INTERVAL_MS)
-    return () => clearInterval(interval)
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  usePolling(poll, POLL_INTERVAL_MS)
 
   // Tickets পেজে গেলে badge ক্লিয়ার
   useEffect(() => {

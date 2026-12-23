@@ -17,6 +17,41 @@ const { consumeBatchesFEFO } = require('../services/batchFefo.utils'); // ← �
 const { firebaseNotify } = require('../services/firebase.notify');
 
 // ============================================================
+// 🔒 status-বদল "একবারই" ঘটতে দেওয়ার গার্ড
+//
+// সমস্যা: approve/reject/cancel আগে pending আছে কিনা লেনদেনের *বাইরে* দেখত, আর শেষের
+// UPDATE-এ `status='pending'` শর্ত ছিল না। দুজন একসাথে (বা ডাবল-ক্লিকে) চাপলে দুটো
+// অনুরোধই চেক পেরোত →
+//   • approve ×২ : stock ও ledger দুবার বাদ যেত (আসল স্টক নষ্ট)
+//   • reject/cancel ×২ : reserved_stock দুবার কমত (drift)
+// সমাধান: লেনদেনের ভেতরে অর্ডার row `FOR UPDATE` লক করে status আবার যাচাই। দ্বিতীয়জন লকে
+// অপেক্ষা করে, প্রথমজন commit করলে status আর pending নেই → null → OrderNotPendingError।
+// ============================================================
+class OrderNotPendingError extends Error {
+    constructor() { super('ORDER_NOT_PENDING'); this.code = 'ORDER_NOT_PENDING'; }
+}
+
+const lockPendingOrder = async (client, orderId, tenantId) => {
+    const r = await client.query(
+        `SELECT id, worker_id, items, warehouse_id
+         FROM orders
+         WHERE id = $1 AND tenant_id = $2 AND status = 'pending'
+         FOR UPDATE`,
+        [orderId, tenantId]
+    );
+    if (r.rows.length === 0) throw new OrderNotPendingError();
+    return r.rows[0];
+};
+
+const parseItems = (items) =>
+    typeof items === 'string' ? JSON.parse(items) : (Array.isArray(items) ? items : []);
+
+const NOT_PENDING_RESPONSE = {
+    success: false,
+    message: 'অর্ডারটি আর পেন্ডিং নেই — অন্য কেউ ইতিমধ্যে এটি প্রক্রিয়া করেছে।',
+};
+
+// ============================================================
 // CREATE ORDER
 // POST /api/orders
 // SR সকালে পণ্য নেওয়ার আবেদন
@@ -450,6 +485,9 @@ const approveOrder = async (req, res) => {
         logger.info(`✅ Approve Order ${id}: totalAmount=${totalAmount}, items=${safeItems.length}`);
 
         await withTransaction(async (client) => {
+            // 🔒 একই অর্ডার দুবার approve হয়ে stock দুবার কমা ঠেকাতে: লক + pending পুনর্যাচাই
+            await lockPendingOrder(client, id, req.tenantId);
+
             // stock কমাও এবং reserved_stock মুক্ত করো
             for (const item of safeItems) {
                 const original = originalItems.find(o => o.product_id === item.product_id);
@@ -556,6 +594,9 @@ const approveOrder = async (req, res) => {
         });
 
     } catch (error) {
+        if (error instanceof OrderNotPendingError) {
+            return res.status(409).json(NOT_PENDING_RESPONSE);
+        }
         logger.error('❌ Approve Order Error', { err: error });
         return res.status(500).json({ success: false, message: 'অনুমোদনে সমস্যা হয়েছে।' });
     }
@@ -572,8 +613,8 @@ const rejectOrder = async (req, res) => {
         const { reason } = req.body;
 
         const order = await query(
-            "SELECT * FROM orders WHERE id = $1 AND status = 'pending'",
-            [id]
+            "SELECT * FROM orders WHERE id = $1 AND status = 'pending' AND tenant_id = $2",
+            [id, req.tenantId]
         );
 
         if (order.rows.length === 0) {
@@ -597,25 +638,30 @@ const rejectOrder = async (req, res) => {
             }
         }
 
-        // রিজার্ভ মুক্ত করো
-        for (const item of order.rows[0].items) {
-            await query(
-                `UPDATE products
-                 SET reserved_stock = GREATEST(0, reserved_stock - $1), updated_at = NOW()
-                 WHERE id = $2
-             AND tenant_id = $3`,
-                [item.requested_qty, item.product_id, req.tenantId]
+        // ✅ আগে: প্রতি আইটেমে আলাদা UPDATE (লেনদেন ছাড়া), তারপর status — মাঝপথে ব্যর্থ হলে
+        // রিজার্ভ কমে যেত অথচ অর্ডার pending থাকত, আর দুই reject একসাথে এলে রিজার্ভ দুবার কমত।
+        // এখন একটাই লেনদেন: অর্ডার লক → রিজার্ভ মুক্ত → status 'rejected' (সব নয়তো কিছুই নয়)।
+        await withTransaction(async (client) => {
+            const locked = await lockPendingOrder(client, id, req.tenantId);
+            for (const item of parseItems(locked.items)) {
+                await client.query(
+                    `UPDATE products
+                     SET reserved_stock = GREATEST(0, COALESCE(reserved_stock, 0) - $1), updated_at = NOW()
+                     WHERE id = $2
+                       AND tenant_id = $3`,
+                    [item.requested_qty || item.approved_qty || 0, item.product_id, req.tenantId]
+                );
+            }
+            await client.query(
+                `UPDATE orders
+                 SET status = 'rejected', reject_reason = $1,
+                     manager_id = $2, updated_at = NOW()
+                 WHERE id = $3
+                   AND tenant_id = $4
+                   AND status = 'pending'`,
+                [reason || null, req.user.id, id, req.tenantId]
             );
-        }
-
-        await query(
-            `UPDATE orders
-             SET status = 'rejected', reject_reason = $1,
-                 manager_id = $2, updated_at = NOW()
-             WHERE id = $3
-             AND tenant_id = $4`,
-            [reason || null, req.user.id, id, req.tenantId]
-        );
+        });
 
         // SR কে নোটিফিকেশন
         await firebaseNotify(
@@ -638,6 +684,9 @@ const rejectOrder = async (req, res) => {
         return res.status(200).json({ success: true, message: 'অর্ডার বাতিল করা হয়েছে।' });
 
     } catch (error) {
+        if (error instanceof OrderNotPendingError) {
+            return res.status(409).json(NOT_PENDING_RESPONSE);
+        }
         logger.error('❌ Reject Order Error', { err: error });
         return res.status(500).json({ success: false, message: 'বাতিলে সমস্যা হয়েছে।' });
     }
@@ -769,10 +818,11 @@ const cancelOrder = async (req, res) => {
             });
         }
 
-        const items = order.rows[0].items;
-        const parsedItems = typeof items === 'string' ? JSON.parse(items) : (Array.isArray(items) ? items : []);
-
         await withTransaction(async (client) => {
+            // 🔒 লক + pending পুনর্যাচাই — ডাবল-ক্লিকে রিজার্ভ দুবার কমা ঠেকায়
+            const locked = await lockPendingOrder(client, id, req.tenantId);
+            const parsedItems = parseItems(locked.items);
+
             // reserved_stock মুক্ত করো
             for (const item of parsedItems) {
                 await client.query(
@@ -790,7 +840,8 @@ const cancelOrder = async (req, res) => {
                 `UPDATE orders
                  SET status = 'cancelled', updated_at = NOW()
                  WHERE id = $1
-             AND tenant_id = $2`,
+             AND tenant_id = $2
+             AND status = 'pending'`,
                 [id, req.tenantId]
             );
         });
@@ -801,6 +852,9 @@ const cancelOrder = async (req, res) => {
         });
 
     } catch (error) {
+        if (error instanceof OrderNotPendingError) {
+            return res.status(409).json(NOT_PENDING_RESPONSE);
+        }
         logger.error('❌ Cancel Order Error', { err: error });
         return res.status(500).json({ success: false, message: 'বাতিলে সমস্যা হয়েছে।' });
     }

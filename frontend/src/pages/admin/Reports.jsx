@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import api from '../../api/axios'
+import { getDownloadErrorMessage } from '../../utils/downloadError'
 import { Card } from '../../components/ui/Badge'
 import Button from '../../components/ui/Button'
 import Input, { Select } from '../../components/ui/Input'
@@ -77,7 +78,7 @@ export default function AdminReports() {
       a.download = `${tab}_report.xlsx`
       a.click()
       toast.success('Excel ডাউনলোড হচ্ছে।')
-    } catch { toast.error('সমস্যা হয়েছে।') }
+    } catch (err) { toast.error(await getDownloadErrorMessage(err, 'সমস্যা হয়েছে।')) }   // ✅ 413/429-এর সার্ভার-বার্তা (Blob থেকে) দেখাও
   }
 
   const renderFilters = () => (

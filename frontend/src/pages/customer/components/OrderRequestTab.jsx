@@ -53,6 +53,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { FiShoppingBag, FiClock, FiHeart } from 'react-icons/fi'
 import { portalFetch } from '../utils/api'
+import usePolling from '../../../hooks/usePolling'
 import OrderTrackingModal from './OrderTrackingModal'
 import ShopView from './ecommerce/ShopView'
 import ProductDetailSheet from './ecommerce/ProductDetailSheet'
@@ -366,8 +367,8 @@ export default function OrderRequestTab({ portalJWT }) {
     requests.forEach(r => { prevStatusesRef.current[r.id] = r.status })
   }, [requests])
 
-  useEffect(() => {
-    const interval = setInterval(async () => {
+  // ✅ P1-3: usePolling — ট্যাব hidden হলে থামে (ব্যাটারি/ডেটা বাঁচে), ফিরলে একবার সাথে সাথে রিফ্রেশ।
+  usePolling(async () => {
       try {
         // ✅ ফিক্স — এটাও aggregate এন্ডপয়েন্টে, নাহলে অন্য কোম্পানির
         // অর্ডার ডেলিভারড হলে "পৌঁছে গেছে" টোস্ট কখনো দেখাত না
@@ -385,10 +386,8 @@ export default function OrderRequestTab({ portalJWT }) {
           setTimeout(() => setDeliveredToast(null), 6000)
         }
         setRequests(updated)
-      } catch { /* silent — background poll, ব্যর্থ হলে চুপচাপ পরের বার চেষ্টা */ }
-    }, 30000)
-    return () => clearInterval(interval)
-  }, [portalJWT])
+      } catch (e) { throw e /* চুপচাপ; usePolling backoff করবে */ }
+  }, 30000, { immediate: false, enabled: Boolean(portalJWT) })
 
   // ── কার্ট হেল্পার ──────────────────────────────────────────
   const addToCart = (product) => {

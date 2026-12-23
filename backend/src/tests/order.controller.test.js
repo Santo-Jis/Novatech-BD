@@ -325,6 +325,7 @@ describe('approveOrder — অনুমোদনের নিয়ম', () => {
         withTransaction.mockImplementation(async (cb) => {
             const client = makeFakeClient();
             client.query.mockImplementation(async (sql, params) => {
+                if (sql.includes('FOR UPDATE')) return { rows: [{ id: '11', worker_id: 'worker-1', items: JSON.stringify(origItems), warehouse_id: null }] }; // 🔒 lockPendingOrder
                 if (sql.includes('UPDATE orders')) capturedTotal = params[2];
                 return { rows: [] };
             });
@@ -410,11 +411,28 @@ describe('cancelOrder — SR নিজের order বাতিল', () => {
 
     test('নিজের pending order cancel — সফল', async () => {
         const items = [{ product_id: 'p1', requested_qty: 3, approved_qty: 3 }];
+        // clearAllMocks() শুধু call-ইতিহাস মোছে, আগের টেস্টের বাকি `...Once` কিউ নয় — তাই এই টেস্টের জন্য পরিষ্কার শুরু
+        query.mockReset();
+        withTransaction.mockReset();
         query.mockResolvedValueOnce({ rows: [{ id: '51', worker_id: workerUser.id, items }] });
+        const calls = [];
+        withTransaction.mockImplementationOnce(async (cb) => {
+            const client = makeFakeClient();
+            client.query.mockImplementation(async (sql, params) => {
+                calls.push(sql);
+                if (sql.includes('FOR UPDATE')) return { rows: [{ id: '51', worker_id: workerUser.id, items, warehouse_id: null }] }; // 🔒 lockPendingOrder
+                return { rows: [], rowCount: 1 };
+            });
+            return cb(client);
+        });
 
         const res = mockRes();
         await cancelOrder({ params: { id: '51' }, user: workerUser }, res);
         expect(res.status).toHaveBeenCalledWith(200);
+        // ক্রম: লক → রিজার্ভ মুক্ত → status 'cancelled' (শর্তসহ)
+        expect(calls[0]).toMatch(/FOR UPDATE/);
+        expect(calls.some((c) => /reserved_stock/.test(c))).toBe(true);
+        expect(calls.some((c) => /status\s*=\s*'cancelled'[\s\S]*status\s*=\s*'pending'/.test(c))).toBe(true);
         expect(res.json).toHaveBeenCalledWith(
             expect.objectContaining({ success: true, message: expect.stringContaining('slot') })
         );

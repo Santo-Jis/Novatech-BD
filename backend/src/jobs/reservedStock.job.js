@@ -1,5 +1,6 @@
 const logger = require('../config/logger');
 const { withTransaction, pool } = require('../config/db');
+const { RESERVING_STATUS, itemQtySql, safeItemsSql } = require('../config/reservedStockSql');
 
 // ============================================================
 // RESERVED STOCK SYNC JOB
@@ -32,45 +33,50 @@ const MAX_BUSY_SKIPS         = 4;              // pool busy থাকলে প�
 const BACKOFF_BASE_MS        = 5 * 60 * 1000;
 const BACKOFF_MAX_MS         = 60 * 60 * 1000;
 
-const UUID_RE = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
-
 // active order-এর সংখ্যা + সর্বশেষ আপডেটের সময় — order আসা/বদলানো/বেরিয়ে যাওয়া সবই ধরা পড়ে
 const FINGERPRINT_SQL = `
     SELECT COUNT(*)::int AS c,
            COALESCE(MAX(updated_at), 'epoch'::timestamptz) AS m
     FROM orders
-    WHERE status IN ('pending', 'approved', 'processing')
+    WHERE status = '${RESERVING_STATUS}'
 `;
 
+// ধাপ ১: কোন পণ্যগুলো এই রানে ছোঁয়া যাবে তা লক করো (FOR UPDATE SKIP LOCKED)।
+//   • SKIP LOCKED: যে পণ্য এই মুহূর্তে কোনো অর্ডার-লেনদেনের হাতে আছে তা বাদ — জব কখনো অ্যাপের জন্য
+//     অপেক্ষা করে না, তাই deadlock-এর শিকার হয়ে ব্যবহারকারীর অর্ডার ব্যর্থ করার ঝুঁকি নেই।
+//     বাদ পড়া পণ্য পরের রানে ঠিক হবে (লেনদেন নিজেই তখন ঠিক রাখে)।
+//   • লক ধরার *পরে* আলাদা statement-এ হিসাব — তাই snapshot লকের পরে নেওয়া হয়; লকের আগে commit
+//     হওয়া কোনো অর্ডার হিসাবে আসে, আর পরে commit হওয়া লেনদেন জবের commit-এর পর নিজের বদল বসায়।
+const LOCK_SQL = `
+    SELECT id FROM products WHERE is_active = true ORDER BY id FOR UPDATE SKIP LOCKED
+`;
+
+// ধাপ ২: লক করা পণ্যগুলোর রিজার্ভ পুনর্গণনা। RETURNING-এ আগের (old) ও পরের মান — বদলানো সারিগুলো
+// সত্যিকারের drift, কারণ অ্যাপ লেনদেনের ভেতরেই রিজার্ভ ঠিক রাখে; তাই এগুলো লগ হয়।
 const SYNC_SQL = `
     WITH reserved AS (
-        SELECT
-            CASE WHEN item->>'product_id' ~ '${UUID_RE}'
-                 THEN (item->>'product_id')::uuid END AS product_id,
-            SUM(CASE WHEN item->>'quantity' ~ '^[0-9]+$'
-                     THEN (item->>'quantity')::int ELSE 0 END) AS qty
+        SELECT o.tenant_id,
+               item->>'product_id' AS product_id,
+               SUM(${itemQtySql('item')}) AS qty
         FROM orders o
-        CROSS JOIN LATERAL jsonb_array_elements(
-            CASE WHEN jsonb_typeof(o.items::jsonb) = 'array'
-                 THEN o.items::jsonb
-                 ELSE '[]'::jsonb
-            END
-        ) AS item
-        WHERE o.status IN ('pending', 'approved', 'processing')
-        GROUP BY 1
+        CROSS JOIN LATERAL jsonb_array_elements(${safeItemsSql('o')}) AS item
+        WHERE o.status = '${RESERVING_STATUS}'
+        GROUP BY 1, 2
     ),
     target AS (
         SELECT p.id, COALESCE(r.qty, 0) AS qty
         FROM products p
-        LEFT JOIN reserved r ON r.product_id = p.id
-        WHERE p.is_active = true
+        LEFT JOIN reserved r ON r.product_id = p.id::text AND r.tenant_id = p.tenant_id
+        WHERE p.id = ANY($1::uuid[])
     )
     UPDATE products p
     SET reserved_stock = t.qty,
         updated_at = NOW()
     FROM target t
+    JOIN products old ON old.id = t.id
     WHERE p.id = t.id
       AND p.reserved_stock IS DISTINCT FROM t.qty
+    RETURNING p.id, p.tenant_id, p.name, old.reserved_stock AS before, p.reserved_stock AS after
 `;
 
 let running          = false; // আগের রান শেষ না হলে নতুন রান শুরু হবে না
@@ -119,8 +125,12 @@ const syncReservedStock = async ({ force = false } = {}) => {
 
             // ধাপ ২: কিছু বদলেছে (বা ১ ঘণ্টা পার) — ভারী সিঙ্ক
             await client.query(`SET LOCAL statement_timeout = ${SYNC_TIMEOUT_MS}`);
-            const result = await client.query(SYNC_SQL);
-            return { skipped: false, updated: result.rowCount, fingerprint };
+            const locked = await client.query(LOCK_SQL);
+            const ids = locked.rows.map((r) => r.id);
+            const result = ids.length
+                ? await client.query(SYNC_SQL, [ids])
+                : { rows: [] };
+            return { skipped: false, updated: result.rows.length, drift: result.rows, fingerprint };
         });
 
         // COMMIT সফল হওয়ার পরেই অবস্থা মনে রাখি
@@ -130,7 +140,18 @@ const syncReservedStock = async ({ force = false } = {}) => {
 
         if (!outcome.skipped) {
             lastFullSyncAt = Date.now();
-            logger.info('✅ reserved_stock sync সম্পন্ন', { updated: outcome.updated });
+            if (outcome.updated > 0) {
+                // 🚨 অ্যাপ-লেনদেন রিজার্ভ ঠিক রাখে, তাই জবকে কিছু সংশোধন করতে হলে কোনো কোড-পথ
+                // রিজার্ভ আপডেট বাদ দিচ্ছে (বা কেউ হাতে DB বদলেছে)। বারবার দেখলে কারণ খুঁজুন।
+                logger.warn('⚠️ reserved_stock drift সংশোধিত — কোনো পথ রিজার্ভ আপডেট বাদ দিচ্ছে', {
+                    corrected: outcome.updated,
+                    sample: outcome.drift.slice(0, 10).map((r) => ({
+                        product_id: r.id, name: r.name, before: r.before, after: r.after,
+                    })),
+                });
+            } else {
+                logger.info('✅ reserved_stock sync সম্পন্ন — কোনো drift নেই');
+            }
         }
     } catch (error) {
         failures++;

@@ -3,6 +3,7 @@ const { query } = require('../config/db');
 const { adjustDefaultWarehouseStock } = require('../services/warehouseStock.utils'); // ← per-warehouse স্টক ধাপ ৪
 const { uploadToCloudinary } = require('../services/employee.service'); // ✅ FIX: base64 ছবি Cloudinary-তে সরানোর জন্য
 const { withVersionedCache, bumpVersion } = require('../config/cache'); // ← Phase 1: product listing cache
+const { liveAvailableSql } = require('../config/reservedStockSql'); // ← রিজার্ভের একমাত্র সংজ্ঞা (pending অর্ডারের requested_qty)
 const { getWorkerCommissionRateInfo } = require('../services/commission.service'); // SR-এর প্রডাক্টপ্রতি কমিশন রেট
 const { getReplaceStats: loadReplaceStats, getReplaceRisk: loadReplaceRisk } = require('../services/replaceStats.service');
 const { resolveBrand, cleanBrandName } = require('../services/brand.service'); // ব্র্যান্ড এক বানানে আনা (case/স্পেস-নিরপেক্ষ) // সিস্টেমের হিসাব করা আসল রিপ্লেস হার (শুধু তথ্য)
@@ -105,23 +106,13 @@ const getProducts = async (req, res) => {
         }
 
         // ✅ P2-3: available_stock আগে প্রতিটি পণ্যের জন্য *সব অর্ডারের* items JSON স্ক্যান করে
-        // হিসাব হতো (O(পণ্য × অর্ডার), প্রতি request-এ)। reserved_stock কলাম ইতিমধ্যে
-        // order.controller-এ লেনদেনের ভেতরে আপডেট হয় + reservedStock.job একই status-তালিকা
-        // ('pending','approved','processing') দিয়ে পুনর্মিলন করে — তাই সেটাই ব্যবহার করা হচ্ছে।
-        // নিষ্ক্রিয় পণ্যের reserved_stock job আপডেট করে না, তাই শুধু তাদের জন্য live হিসাব (CASE lazy)।
-        // জরুরি রোলব্যাক: PRODUCT_LIST_LIVE_AVAILABLE=true দিলে সবার জন্য আগের live হিসাব।
-        const LIVE_AVAILABLE_SQL = `(p.stock - COALESCE((
-                        SELECT SUM((item->>'quantity')::int)
-                        FROM orders o,
-                             jsonb_array_elements(
-                                 CASE WHEN jsonb_typeof(o.items::jsonb) = 'array'
-                                      THEN o.items::jsonb
-                                      ELSE '[]'::jsonb
-                                 END
-                             ) AS item
-                        WHERE (item->>'product_id')::uuid = p.id
-                          AND o.status IN ('pending', 'approved', 'processing')
-                    ), 0))`;
+        // হিসাব হতো (O(পণ্য × অর্ডার), প্রতি request-এ)। এখন সক্রিয় পণ্যে stock − reserved_stock।
+        // reserved_stock সঠিক থাকে কারণ: (১) order.controller লেনদেনের ভেতরে ঠিক রাখে (create +, approve/
+        // reject/cancel −), (২) reservedStock.job প্রতি ঘণ্টায় পুনর্মিলন করে এবং কিছু সংশোধন করলে WARN লগ করে।
+        // "রিজার্ভ"-এর সংজ্ঞা config/reservedStockSql.js-এ (pending অর্ডারের requested_qty)।
+        // নিষ্ক্রিয় পণ্যে job আপডেট করে না — তাদের জন্যই শুধু live হিসাব (CASE lazy)।
+        // জরুরি রোলব্যাক: PRODUCT_LIST_LIVE_AVAILABLE=true দিলে সবার জন্য live হিসাব।
+        const LIVE_AVAILABLE_SQL = liveAvailableSql('p');
         const availableExpr = process.env.PRODUCT_LIST_LIVE_AVAILABLE === 'true'
             ? LIVE_AVAILABLE_SQL
             : `(CASE WHEN p.is_active THEN p.stock - COALESCE(p.reserved_stock, 0) ELSE ${LIVE_AVAILABLE_SQL} END)`;
@@ -222,18 +213,7 @@ const getProducts = async (req, res) => {
 const getProduct = async (req, res) => {
     try {
         const result = await query(
-            `SELECT p.*, (p.stock - COALESCE((
-                        SELECT SUM((item->>'quantity')::int)
-                        FROM orders o,
-                             jsonb_array_elements(
-                                 CASE WHEN jsonb_typeof(o.items::jsonb) = 'array'
-                                      THEN o.items::jsonb
-                                      ELSE '[]'::jsonb
-                                 END
-                             ) AS item
-                        WHERE (item->>'product_id')::uuid = p.id
-                          AND o.status IN ('pending', 'approved', 'processing')
-                    ), 0)) AS available_stock,
+            `SELECT p.*, ${liveAvailableSql('p')} AS available_stock,
                     c.name AS category_name, c.name_bn AS category_name_bn,
                     (p.stock <= COALESCE(p.reorder_point, 0)) AS is_low_stock
              FROM products p

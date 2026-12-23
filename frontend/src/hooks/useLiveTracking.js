@@ -7,6 +7,7 @@ import toast from 'react-hot-toast'
 import { Capacitor } from '@capacitor/core'
 import { recordPoint, initGpsFlush, startNativeTracking, stopNativeTracking } from '../services/gpsTracker'
 import { useCheckinStore } from '../store/checkin.store'
+import { shouldSendLocation } from '../utils/gpsThrottle'
 
 const INTERVAL_MS = 30_000  // ৩০ সেকেন্ড
 
@@ -29,6 +30,8 @@ export function useLiveTracking() {
     const { user, token }   = useAuthStore()
     const intervalRef       = useRef(null)
     const gpsErrorRef       = useRef(null)   // চলমান error code track করতে
+    const lastSentRef       = useRef(null)   // শেষ সফলভাবে পাঠানো বিন্দু — স্থির অবস্থায় অকারণ request এড়াতে
+    const forceNextRef      = useRef(true)   // প্রথম পিং / GPS error থেকে ফেরার পর সবসময় পাঠাও
     const isWorker          = user?.role === 'worker'
 
     const handleGpsError = async (err, userId) => {
@@ -36,6 +39,7 @@ export function useLiveTracking() {
         const message = GPS_ERRORS[code] || 'GPS সমস্যা হয়েছে।'
 
         // একই error বারবার toast না দেখাতে
+        forceNextRef.current = true   // ঠিক হলে প্রথম পিংটা অবশ্যই যাবে
         if (gpsErrorRef.current !== code) {
             gpsErrorRef.current = code
             toast.error(message, { duration: 6000, id: 'gps-error' })
@@ -71,8 +75,13 @@ export function useLiveTracking() {
                 }
 
                 const { latitude, longitude, accuracy } = pos.coords
+                const point = { latitude, longitude, ts: Date.now() }
+                // ✅ PERF: দাঁড়িয়ে থাকলে (< ২০ মি) এবং ২ মিনিট না পেরোলে নতুন পয়েন্ট জমা করি না
+                if (!shouldSendLocation(lastSentRef.current, point, forceNextRef.current)) return
                 // অফলাইনে ফোনে জমা থাকে, নেট এলে সময়সহ সার্ভারে যায় (gpsTracker)
                 recordPoint({ latitude, longitude, accuracy })
+                lastSentRef.current = point
+                forceNextRef.current = false
             },
             (err) => handleGpsError(err, userId),
             { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }

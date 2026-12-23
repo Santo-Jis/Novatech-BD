@@ -87,12 +87,19 @@ const writeAuditLog = async (userId, action, details) => {
 };
 
 // GPS trail যোগ করো
-// ✅ FIX: একবার Date.now() call করে path ও object-এ একই timestamp ব্যবহার।
-//         আগে দুটো আলাদা call ছিল — path-এর key আর timestamp মিলত না।
+// ✅ একবার Date.now() call করে path ও object-এ একই timestamp ব্যবহার।
+//
+// ✅ PERF: আগে প্রতিটি trail নোডে name_bn / employee_code / role / accuracy সহ পুরো লোকেশন-অবজেক্ট
+// কপি হতো। কিন্তু trail শুধু ম্যাপে রেখা আঁকতে ও দূরত্ব মাপতে ব্যবহৃত হয় (TrailHistory.jsx
+// শুধু latitude/longitude/timestamp পড়ে), আর SR-এর নাম getGpsTrail আলাদা করে DB থেকে আনে।
+// তাই শুধু যা লাগে তা রাখি — Firebase স্টোরেজ ও ডাউনলোড (দুটোতেই বিল) প্রায় ৬০% কমে।
+// (পুরনো, বড় নোডগুলো যেমন আছে তেমনই পড়া যায় — রিডার শুধু lat/lng/timestamp ধরে।)
 const addGpsTrail = async (userId, location) => {
     const ts = Date.now();
     await getDB().ref(`gpsTrail/${userId}/${ts}`).set({
-        ...location,
+        latitude:  location.latitude,
+        longitude: location.longitude,
+        accuracy:  location.accuracy ?? null,
         timestamp: ts
     });
 };

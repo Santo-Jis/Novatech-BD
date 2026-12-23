@@ -12,6 +12,7 @@
 
 import { useState, useEffect } from 'react'
 import api from '../../api/axios'
+import { getDownloadErrorMessage } from '../../utils/downloadError'
 import Table from '../../components/ui/Table'
 import Badge, { KPICard } from '../../components/ui/Badge'
 import Input, { Textarea, Select } from '../../components/ui/Input'
@@ -240,7 +241,7 @@ export default function AdminBatches() {
       a.click()
       URL.revokeObjectURL(url)
       toast.success('Excel ডাউনলোড হচ্ছে।')
-    } catch { toast.error('এক্সপোর্ট করতে সমস্যা হয়েছে।') }
+    } catch (err) { toast.error(await getDownloadErrorMessage(err, 'এক্সপোর্ট করতে সমস্যা হয়েছে।')) }   // ✅ 413/429-এর সার্ভার-বার্তা
     finally { setExporting(false) }
   }
 
