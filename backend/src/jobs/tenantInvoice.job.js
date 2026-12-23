@@ -66,6 +66,7 @@ const computeRoleSegments = (historyRows, plan, periodStartDay, periodEndDay, to
         const nextFrom = historyRows[i + 1] ? toDayNum(historyRows[i + 1].effective_from) - 1 : periodEndDay;
         const segEndDay = Math.min(nextFrom, periodEndDay);
         if (segEndDay < segStartDay) continue; // period-এর সাথে ওভারল্যাপ নেই
+        if (!row.seat_count) continue; // সরিয়ে ফেলা সিট
 
         const days = segEndDay - segStartDay + 1;
         const rate = row.rate_locked ?? getFallbackRate(plan, row.role);
@@ -103,7 +104,7 @@ const runTenantInvoiceGeneration = async ({ reason = 'scheduled' } = {}) => {
         const totalDays      = periodEndDay - periodStartDay + 1;
 
         const tenantsResult = await query(
-            `SELECT id, plan, first_activated_at FROM tenants WHERE status IN ('active', 'suspended')`
+            `SELECT id, plan, first_activated_at, subscription_ends_at FROM tenants WHERE status IN ('active', 'suspended')`
         );
 
         for (const tenant of tenantsResult.rows) {
@@ -117,6 +118,12 @@ const runTenantInvoiceGeneration = async ({ reason = 'scheduled' } = {}) => {
             const effectivePeriodStartDay = tenant.first_activated_at
                 ? Math.max(periodStartDay, toDayNum(tenant.first_activated_at))
                 : periodStartDay;
+
+            // সাবস্ক্রিপশনের মেয়াদ শেষ হওয়ার পরের দিনগুলো বিল হবে না
+            const effectivePeriodEndDay = tenant.subscription_ends_at
+                ? Math.min(periodEndDay, toDayNum(tenant.subscription_ends_at))
+                : periodEndDay;
+            if (effectivePeriodEndDay < effectivePeriodStartDay) continue;
 
             // period_end পর্যন্ত সব history — তার আগেই effective হয়েছে এমন সব
             // এন্ট্রি লাগবে (এমনকি period শুরুর অনেক আগেরটাও, যদি সেটাই সর্বশেষ হয়)
@@ -137,7 +144,7 @@ const runTenantInvoiceGeneration = async ({ reason = 'scheduled' } = {}) => {
             let breakdown = [];
             let total = 0;
             for (const role of Object.keys(byRole)) {
-                const segments = computeRoleSegments(byRole[role], tenant.plan, effectivePeriodStartDay, periodEndDay, totalDays);
+                const segments = computeRoleSegments(byRole[role], tenant.plan, effectivePeriodStartDay, effectivePeriodEndDay, totalDays);
                 breakdown = breakdown.concat(segments);
                 total += segments.reduce((sum, s) => sum + s.subtotal, 0);
             }

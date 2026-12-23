@@ -12,6 +12,7 @@
 
 const { query, withTransaction } = require('../config/db');
 const { grantPlanCredit } = require('../services/planCredit.service');
+const { syncSeats } = require('../services/seatRates.service');
 const { seedTenantSettings } = require('../services/tenantSettingsSeed');
 const bcrypt    = require('bcryptjs');
 const { clearTenantCache } = require('../middlewares/tenantResolver');
@@ -285,10 +286,19 @@ const updateTenantPlan = async (req, res) => {
          subscription_ends_at = (CASE WHEN status = 'active' AND plan::text = $6::text
                                  THEN GREATEST(COALESCE(subscription_ends_at, NOW()), NOW())
                                  ELSE NOW() END) + INTERVAL '30 days',
+         status = CASE WHEN status IN ('trial', 'trial_expired') THEN 'active' ELSE status END,
+         first_activated_at = COALESCE(first_activated_at, NOW()),
          updated_at = NOW()
        WHERE id = $5`,
       [plan, finalMaxEmployees, finalMaxCustomers, finalAiTokens, tenantId, plan]
     );
+
+    // সিট-রেট নতুন প্ল্যানে মেলানো — না হলে ইনভয়েস পুরনো রেটে হবে
+    try {
+      await withTransaction((client) => syncSeats(client, tenantId, plan, null, { keepLowerRate: oldPlan === plan }));
+    } catch (seatErr) {
+      console.error('⚠️ সিট-রেট আপডেট হয়নি:', seatErr.message);
+    }
 
     // প্ল্যানের ফ্রি ক্রেডিট (একবারই) — ব্যর্থ হলেও প্ল্যান বদল আটকাবে না
     try {

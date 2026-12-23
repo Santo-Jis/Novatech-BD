@@ -1,5 +1,6 @@
 const bcrypt  = require('bcryptjs');
-const { PLAN_TIER_DEFAULTS } = require('../constants/planRates');
+const { PLAN_TIER_DEFAULTS, getFallbackRate } = require('../constants/planRates');
+const { syncSeats, BOOKABLE_ROLES } = require('./seatRates.service');
 const { seedTenantSettings } = require('./tenantSettingsSeed');
 const crypto  = require('crypto');
 const { query, withTransaction } = require('../config/db');
@@ -31,9 +32,10 @@ const { grantPlanCredit } = require('./planCredit.service');
 // একই সিগনেচার, তাই একই ফাংশন দুই জায়গাতেই কাজ করে।
 const assertSeatCountsNotBelowHeadcount = async (queryFn, tenantId, seatCounts) => {
   const problems = [];
-  for (const [role, requestedRaw] of Object.entries(seatCounts || {})) {
+  // SR/ম্যানেজার বাদ দিলে সেটা ০ সিট ধরা হয় — সক্রিয় কর্মী থাকলে আটকাবে
+  const all = { worker: 0, manager: 0, ...(seatCounts || {}) };
+  for (const [role, requestedRaw] of Object.entries(all)) {
     const requested = Number(requestedRaw) || 0;
-    if (requested <= 0) continue; // ০ বা খালি — এই role নতুন বুকিং-এ নেই, স্কিপ
 
     const usedRes = await queryFn(
       `SELECT COUNT(*)::int AS used FROM users
@@ -84,16 +86,20 @@ const isValidSlug = (slug) => /^[a-z0-9-]{3,30}$/.test(slug);
 // admin ইচ্ছাকৃতভাবে এখানে নেই — SEAT_EXEMPT (employee.controller.js/
 // tenantDiagnostics.service.js দেখো), tenant তৈরির সময় ঠিক ১টা admin
 // (owner) এমনিতেই তৈরি হয়, আলাদা সিট-হিসেবে গণনা/বুক করা হয় না।
-const BOOKABLE_ROLES = ['worker', 'manager', 'stock_keeper', 'shop_keeper'];
 
 // planPricing.js-এর PLANS-এর সাথে duplicate না করে backend-এ শুধু rate-lock
 // এর জন্য ন্যূনতম দরকারি সংখ্যাটাই রাখা হলো (৳/সিট/মাস, role অনুযায়ী,
 // প্ল্যান-টায়ার অনুযায়ী) — approve করার সময় tenant_seats.rate_locked-এ বসবে।
-const SEAT_RATE_PAISA = {
-  standard: { worker: 29900, manager: 59900, stock_keeper: 29900, shop_keeper: 29900 },
-  pro:      { worker: 49900, manager: 79900, stock_keeper: 44900, shop_keeper: 44900 },
-  max:      { worker: 69900, manager: 99900, stock_keeper: 59900, shop_keeper: 59900 },
-  erp:      { worker: 89900, manager: 129900, stock_keeper: 69900, shop_keeper: 69900 },
+// রেটের একমাত্র উৎস constants/planRates.js
+const CYCLE_DISCOUNT = { monthly: 0, '1yr': 15, '2yr': 25 };
+
+// মাসিক আনুমানিক বিল (ছাড়সহ) — ক্লায়েন্টের পাঠানো অঙ্কের উপর ভরসা না করে সার্ভারেই হিসাব
+const estimateMonthlyPaisa = (plan, seatCounts, cycle) => {
+  let total = getFallbackRate(plan, 'admin') || 0;
+  for (const role of BOOKABLE_ROLES) {
+    total += (getFallbackRate(plan, role) || 0) * (Number(seatCounts?.[role]) || 0);
+  }
+  return Math.round(total * (1 - CYCLE_DISCOUNT[cycle] / 100)) * 100;
 };
 
 const BILLING_CYCLE_DAYS = { monthly: 30, '1yr': 365, '2yr': 730 };
@@ -114,7 +120,7 @@ const logAudit = async (action, targetId, details, ip) => {
 const createBooking = async (payload) => {
   const {
     tenant_id = null, requested_plan, seat_counts: requestedSeats = {}, billing_cycle = 'monthly',
-    estimated_total_paisa = null, company_name = null, company_name_bn = null, slug = null,
+    company_name = null, company_name_bn = null, slug = null,
     contact_name, contact_phone, contact_email = null,
     company_address = null, company_phone = null, company_email = null,
     billing_name = null, billing_email = null,
@@ -129,6 +135,9 @@ const createBooking = async (payload) => {
 
   if (!requested_plan || !['standard', 'pro', 'max', 'erp'].includes(requested_plan)) {
     throw Object.assign(new Error('সঠিক প্ল্যান বেছে নিন (standard/pro/max/erp)।'), { status: 400 });
+  }
+  if (!(billing_cycle in CYCLE_DISCOUNT)) {
+    throw Object.assign(new Error('সঠিক বিলিং সাইকেল বেছে নিন।'), { status: 400 });
   }
   if (!contact_name || !contact_phone || !trx_id) {
     throw Object.assign(new Error('নাম, ফোন, ও TrxID আবশ্যক।'), { status: 400 });
@@ -154,7 +163,7 @@ const createBooking = async (payload) => {
         payment_method, trx_id)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
      RETURNING *`,
-    [tenant_id, requested_plan, JSON.stringify(seat_counts), billing_cycle, estimated_total_paisa,
+    [tenant_id, requested_plan, JSON.stringify(seat_counts), billing_cycle, estimateMonthlyPaisa(requested_plan, seat_counts, billing_cycle),
      company_name, company_name_bn, slug, contact_name, contact_phone, contact_email,
      company_address, company_phone, company_email, billing_name, billing_email,
      industry, company_size, country, division, city, timezone, website, referral_source,
@@ -194,31 +203,6 @@ const listBookings = async ({ status = null, page = 1, limit = 20 } = {}) => {
 const getBooking = async (id) => {
   const result = await query(`SELECT * FROM plan_booking_requests WHERE id = $1`, [id]);
   return result.rows[0] || null;
-};
-
-// tenant_seats upsert — onboarding.controller.js-এর trial-signup সিট-রিজার্ভেশনের
-// সাথে হুবহু মেলানো প্যাটার্ন (ON CONFLICT DO UPDATE), শুধু rate টা trial-এর
-// SEAT_RATES-এর বদলে বাছাই করা প্ল্যানের আসল রেট।
-const upsertSeats = async (client, tenantId, plan, seatCounts) => {
-  const rates = SEAT_RATE_PAISA[plan];
-  for (const role of BOOKABLE_ROLES) {
-    const count = Number(seatCounts?.[role] || 0);
-    if (count <= 0) continue;
-    const rateLocked = (rates[role] || 0) / 100; // ৳-এ (paisa না)
-    await client.query(
-      `INSERT INTO tenant_seats (tenant_id, role, seat_count, rate_locked)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT (tenant_id, role) DO UPDATE SET seat_count = EXCLUDED.seat_count, rate_locked = EXCLUDED.rate_locked`,
-      [tenantId, role, count, rateLocked]
-    );
-    // নতুন: seat history লগ — jobs/tenantInvoice.job.js-এর arrears/prorated
-    // বিলিং-এর জন্য (migration_tenant_seat_history.sql)। একই ট্রানজেকশনে।
-    await client.query(
-      `INSERT INTO tenant_seat_history (tenant_id, role, seat_count, rate_locked, changed_reason)
-       VALUES ($1, $2, $3, $4, 'plan_upgrade')`,
-      [tenantId, role, count, rateLocked]
-    );
-  }
 };
 
 // ─── Approve — TrxID verify করে Super Admin কনফার্ম করলে এখানে আসে ───
@@ -277,7 +261,9 @@ const approveBooking = async (id, { reviewerLabel = 'super-admin-key', adminNote
         seatCounts
       );
 
-      await upsertSeats(client, tenant.id, booking.requested_plan, seatCounts);
+      await syncSeats(client, tenant.id, booking.requested_plan, seatCounts, {
+        keepLowerRate: before.status === 'active' && before.plan === booking.requested_plan,
+      });
       await grantPlanCredit(client, tenant.id, booking.requested_plan);
 
       await client.query(
@@ -317,7 +303,7 @@ const approveBooking = async (id, { reviewerLabel = 'super-admin-key', adminNote
 
       await seedTenantSettings((sql, p) => client.query(sql, p), tenant.id);
 
-      await upsertSeats(client, tenant.id, booking.requested_plan, seatCounts);
+      await syncSeats(client, tenant.id, booking.requested_plan, seatCounts);
       await grantPlanCredit(client, tenant.id, booking.requested_plan);
 
       await client.query(

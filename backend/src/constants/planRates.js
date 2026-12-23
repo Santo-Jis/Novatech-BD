@@ -37,10 +37,10 @@ const SEAT_ROLE_TO_PRICING_KEY = {
 // শুধু role→price (৳/মাস) — planPricing.js-এর বাকি ফিল্ড (label,
 // tagline, maxCustomers...) এই ফাইলে দরকার নেই।
 const PLAN_ROLE_RATES = {
-  standard: { sr: 299, manager: 599, stock: 299, shop: 299, admin: 999 },
-  pro:      { sr: 499, manager: 799, stock: 449, shop: 449, admin: 1299 },
-  max:      { sr: 699, manager: 999, stock: 599, shop: 599, admin: 1699, asm: 899 },
-  erp:      { sr: 899, manager: 1299, stock: 699, shop: 699, admin: 1999, asm: 999, owner: 0 },
+  standard: { sr: 249, manager: 549, stock: 299, shop: 299, admin: 949 },
+  pro:      { sr: 449, manager: 749, stock: 449, shop: 449, admin: 1249 },
+  max:      { sr: 649, manager: 949, stock: 599, shop: 599, admin: 1649, asm: 899 },
+  erp:      { sr: 799, manager: 1199, stock: 699, shop: 699, admin: 1899, asm: 999, owner: 0 },
 };
 
 // rate_locked NULL হলে এইটা fallback হিসেবে দেয় (এখন admin-সহ, স্বাভাবিক

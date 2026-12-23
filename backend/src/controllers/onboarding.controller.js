@@ -34,9 +34,9 @@ const isValidSlug = (slug) => /^[a-z0-9-]{3,30}$/.test(slug);
 //    কারণ দুই জায়গায় আলাদাভাবে রাখা আছে (ভবিষ্যতে একটা shared config/API
 //    এন্ডপয়েন্ট দিয়ে একীভূত করা উচিত)।
 const SEAT_RATES = {
-  admin:        1699,
-  manager:      1299,
-  worker:       899,   // SR
+  admin:        1899,
+  manager:      1199,
+  worker:       799,   // SR
   shop_keeper:  799,   // এখনো live না (roleCheck.js-এ নেই) — সিট বুক করা যায়, ব্যবহার এখনো না
   stock_keeper: 499,   // এখনো live না
 };
