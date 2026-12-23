@@ -9,6 +9,21 @@ const CHUNK       = 200         // একবারে সার্ভারে �
 const MIN_GAP_MS  = 25000       // দুই পয়েন্টের ন্যূনতম ব্যবধান (~৩০ সেকেন্ড)
 const HEARTBEAT_MS = 120000     // স্থির থাকলেও প্রতি ২ মিনিটে লাইভ অবস্থান নবায়ন (gpsThrottle-এর সাথে মিল)
 
+// ব্যাটারি (থাকলে) — ম্যানেজার/অ্যাডমিন লাইভ ম্যাপে দেখেন
+let batteryInfo = null   // { level: 0-100, charging: bool }
+function initBattery() {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.getBattery) return
+    navigator.getBattery().then((b) => {
+      const upd = () => { batteryInfo = { level: Math.round(b.level * 100), charging: !!b.charging } }
+      upd()
+      b.addEventListener('levelchange', upd)
+      b.addEventListener('chargingchange', upd)
+    }).catch(() => {})
+  } catch (e) { /* ignore */ }
+}
+initBattery()
+
 let lastTs   = 0
 let lastFix  = null
 let flushing = false
@@ -25,7 +40,9 @@ export function recordPoint(loc) {
   if (ts - lastTs < MIN_GAP_MS) return
   lastTs = ts
   const q = load()
-  q.push({ latitude: loc.latitude, longitude: loc.longitude, accuracy: lastFix.accuracy, ts })
+  const pt = { latitude: loc.latitude, longitude: loc.longitude, accuracy: lastFix.accuracy, ts }
+  if (batteryInfo) { pt.battery = batteryInfo.level; pt.charging = batteryInfo.charging }
+  q.push(pt)
   store(q)
   flushPoints()
 }

@@ -228,6 +228,10 @@ export default function LiveTracking() {
         })
     }
 
+    const batteryLabel = (w) => (typeof w.battery === 'number'
+        ? `${w.charging ? '🔌' : (w.battery <= 20 ? '🪫' : '🔋')} ${w.battery}%${w.charging ? ' (চার্জ হচ্ছে)' : ''}`
+        : '')
+
     const buildInfoContent = (w) => `
         <div style="font-family:sans-serif;padding:4px 2px;min-width:160px">
             <p style="font-weight:700;font-size:14px;margin:0 0 4px">${w.name_bn || ''}</p>
@@ -238,6 +242,7 @@ export default function LiveTracking() {
             <p style="font-size:11px;color:#9ca3af;margin:4px 0 0">
                 ${w.updatedAt ? `🕐 ${timeAgo(w.updatedAt)}${isStale(w.updatedAt) ? ' ⚠️ পুরনো' : ''}` : ''}
             </p>
+            ${typeof w.battery === 'number' ? `<p style="font-size:11px;font-weight:700;margin:4px 0 0;color:${(w.battery <= 20 && !w.charging) ? '#ef4444' : '#6b7280'}">${batteryLabel(w)}</p>` : ''}
             ${w.isOffRoute ? `
             <p style="font-size:11px;color:#f59e0b;font-weight:700;margin:6px 0 0;padding-top:6px;border-top:1px solid #f3f4f6">
                 ⚠️ সম্ভবত route থেকে দূরে (নিকটতম কাস্টমার ~${(w.offRouteMeters / 1000).toFixed(1)} কিমি)
@@ -388,6 +393,11 @@ export default function LiveTracking() {
                             {!w.gpsError && w.isOffRoute && (
                                 <p style={{ fontSize: 10, color: '#f59e0b', margin: '6px 0 0', fontWeight: 600 }}>
                                     ⚠️ রুট থেকে ~{(w.offRouteMeters / 1000).toFixed(1)} কিমি দূরে
+                                </p>
+                            )}
+                            {typeof w.battery === 'number' && (
+                                <p style={{ fontSize: 10, margin: '6px 0 0', fontWeight: 600, color: (w.battery <= 20 && !w.charging) ? '#ef4444' : '#6b7280' }}>
+                                    {batteryLabel(w)}
                                 </p>
                             )}
                             {!w.gpsError && w.updatedAt && (

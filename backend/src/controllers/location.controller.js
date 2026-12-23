@@ -348,7 +348,10 @@ const updateLocationBatch = async (req, res) => {
             if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
             if (!Number.isFinite(ts) || ts < MIN_TS || ts > MAX_TS) continue;
             const acc = Number(p.accuracy);
-            points.push({ latitude: lat, longitude: lng, accuracy: Number.isFinite(acc) ? acc : null, ts });
+            const bat = Number(p.battery);
+            points.push({ latitude: lat, longitude: lng, accuracy: Number.isFinite(acc) ? acc : null, ts,
+                battery: (p.battery != null && Number.isFinite(bat) && bat >= 0 && bat <= 100) ? Math.round(bat) : null,
+                charging: typeof p.charging === 'boolean' ? p.charging : null });
         }
         if (points.length === 0) {
             return res.status(400).json({ success: false, message: 'বৈধ GPS পয়েন্ট নেই।' });
@@ -372,7 +375,8 @@ const updateLocationBatch = async (req, res) => {
 
         const newest = points[points.length - 1];
         if (now - newest.ts < 2 * 60 * 1000) {
-            await setLiveLocation(req.user.id, { ...base, latitude: newest.latitude, longitude: newest.longitude, accuracy: newest.accuracy });
+            await setLiveLocation(req.user.id, { ...base, latitude: newest.latitude, longitude: newest.longitude, accuracy: newest.accuracy,
+                ...(newest.battery != null ? { battery: newest.battery, charging: newest.charging === true } : {}) });
         }
 
         res.json({ success: true, saved: kept.length, received: points.length });
