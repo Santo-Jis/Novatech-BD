@@ -13,6 +13,10 @@ export default function DuesPanel({ dues, onPaid }) {
   const [amount, setAmount] = useState('')
   const [saving, setSaving] = useState(false)
   if (!dues.length) return null
+  const setDue = async (id, due_date) => {
+    try { await api.put(`/expense/company/${id}/due-date`, { due_date }); onPaid() }
+    catch { toast.error('তারিখ সংরক্ষণ করা যায়নি।') }
+  }
   const total = dues.reduce((s, d) => s + Number(d.amount), 0)
 
   const open = d => { setItem(d); setDate(todayBD()); setMethod(d.payment_method || 'cash'); setAmount(String(Number(d.amount))) }
@@ -36,6 +40,8 @@ export default function DuesPanel({ dues, onPaid }) {
       {dues.map(d => (
         <div key={d.id} className="flex items-center justify-between gap-2 text-sm dark:text-gray-200">
           <span>{d.expense_type} · {fmtDate(d.date)} · {Number(d.total) > Number(d.amount) ? `বাকি ${fmtMoney(Number(d.amount))} / ${fmtMoney(Number(d.total))}` : fmtMoney(Number(d.amount))}</span>
+          <input type="date" aria-label="শেষ তারিখ" title="শেষ তারিখ" className="bg-transparent border rounded px-1 text-xs"
+            value={String(d.due_date || d.date).slice(0, 10)} onChange={e => setDue(d.id, e.target.value)} />
           <Button onClick={() => open(d)}>পরিশোধ করেছি</Button>
         </div>
       ))}

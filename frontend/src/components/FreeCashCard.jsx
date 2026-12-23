@@ -5,7 +5,7 @@ import { upcomingBills, addDays } from './upcomingBills'
 import { fmtMoney, fmtDate, todayBD } from './expenses/expenseConstants'
 
 // মুক্ত ক্যাশ = ক্যাশ − (বকেয়া খরচ + ৭ দিনের নিয়মিত খরচ + সাপ্লায়ারের মেয়াদোত্তীর্ণ ও ৭ দিনের দেনা)
-export default function FreeCashCard({ cash, billDues, payables, nonce }) {
+export default function FreeCashCard({ cash, billDues, payables, lenders, nonce }) {
   const [templates, setTemplates] = useState(null)
   const [salary, setSalary] = useState(null)
   useEffect(() => {
@@ -21,16 +21,19 @@ export default function FreeCashCard({ cash, billDues, payables, nonce }) {
 
   // কোনো একটা অংশ না এলে সংখ্যা দেখানো হয় না, নইলে মুক্ত ক্যাশ বেশি দেখাত
   const t = payables && !payables.restricted ? payables.totals : null
-  if (cash === null || !billDues || !templates || !t || !salary) return null
+  if (cash === null || !billDues || !templates || !t || !salary || !lenders) return null
 
   const today = todayBD()
   const items = [
-    ...billDues.map(d => ({ name: d.expense_type, when: `${fmtDate(d.date)} থেকে বকেয়া`, overdue: String(d.date).slice(0, 10) < today, amount: Number(d.amount), to: '/admin/company-expenses' })),
+    ...billDues.map(d => ({ name: d.expense_type, when: `শেষ তারিখ ${fmtDate(d.due_date || d.date)}`, overdue: String(d.due_date || d.date).slice(0, 10) < today, amount: Number(d.amount), to: '/admin/company-expenses' })),
     ...upcomingBills(templates, today).map(d => ({ name: d.expense_type, when: fmtDate(d.date), amount: d.amount, to: '/admin/company-expenses' })),
     { name: 'সাপ্লায়ার', when: 'মেয়াদ পেরিয়েছে', overdue: true, amount: Number(t.overdue || 0), to: '/accounting/payables' },
     { name: 'সাপ্লায়ার', when: '৭ দিনের মধ্যে', amount: Number(t.due_soon || 0), to: '/accounting/payables' },
     ...salary.filter(s => s.due_date <= addDays(today, 7)).map(s => ({
       name: `বেতন ${s.month}/${s.year}`, overdue: s.due_date < today, when: s.due_date < today ? 'মেয়াদ পেরিয়েছে' : fmtDate(s.due_date), amount: s.amount, to: '/admin/salary-pay',
+    })),
+    ...lenders.filter(l => l.balance > 0 && l.loan_due_date && l.loan_due_date <= addDays(today, 7)).map(l => ({
+      name: `ধার: ${l.name}`, when: fmtDate(l.loan_due_date), overdue: l.loan_due_date < today, amount: Number(l.balance), to: '/accounting/loans',
     })),
   ].filter(i => i.amount > 0)
   // অগ্রাধিকার: ১ মেয়াদোত্তীর্ণ, ২ কিস্তি ও বেতন, ৩ ভাড়া/বিল/সাপ্লায়ার, ৪ অন্যান্য
@@ -58,7 +61,7 @@ export default function FreeCashCard({ cash, billDues, payables, nonce }) {
           সামনে: বেতন {s.month}/{s.year}, আনুমানিক {fmtMoney(s.amount)}, {fmtDate(s.due_date)} (উপরের হিসাবে ধরা হয়নি)
         </p>
       ))}
-      <p className="text-[11px] text-gray-400">মোট দিতে হবে {fmtMoney(total)}। ব্যক্তিগত দেনা ও শর্ত অজানা সাপ্লায়ারের দেনা এতে ধরা হয়নি।</p>
+      <p className="text-[11px] text-gray-400">মোট দিতে হবে {fmtMoney(total)}। তারিখ ছাড়া ব্যক্তিগত দেনা ও শর্ত অজানা সাপ্লায়ারের দেনা এতে ধরা হয়নি।</p>
     </section>
   )
 }

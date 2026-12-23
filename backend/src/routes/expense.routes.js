@@ -19,7 +19,7 @@ const {
     createCompanyExpense,
     updateCompanyExpense,
     deleteCompanyExpense,
-    payCompanyExpense,
+    payCompanyExpense, setExpenseDueDate,
     listCategories, createCategory, updateCategory, deleteCategory,
     listRecurring, createRecurring, updateRecurring, deleteRecurring, skipRecurringMonth,
     listPrepaid, createPrepaid, deletePrepaid, getBudgets, setBudget
@@ -111,6 +111,7 @@ router.get('/salary-outlook', ...fin, async (req, res) => {
         res.status(500).json({ success: false, message: 'বেতনের হিসাব আনা যায়নি।' });
     }
 });
+router.put('/company/:id/due-date', ...fin, setExpenseDueDate);
 router.put('/company/:id/pay', ...fin, payCompanyExpense);
 router.put('/company/:id',    ...fin, receiptUpload, updateCompanyExpense);
 router.delete('/company/:id', ...fin, deleteCompanyExpense);

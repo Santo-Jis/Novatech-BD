@@ -33,6 +33,7 @@ const loanBalance = async (client, tenantId, personId, excludeEntryId = null) =>
 const listLenders = async (client, tenantId) => {
     const rows = (await q(client)(
         `SELECT p.id, p.name, p.kind, p.phone, p.note, p.is_active,
+                to_char(p.loan_due_date, 'YYYY-MM-DD') AS loan_due_date,
                 ${LOAN_SQL}::numeric AS balance,
                 COALESCE(SUM(e.amount) FILTER (WHERE e.voided_at IS NULL AND e.entry_type IN ('opening_due','borrow')), 0) AS total_borrowed,
                 COALESCE(SUM(e.amount) FILTER (WHERE e.voided_at IS NULL AND e.entry_type = 'payback'), 0) AS total_paid,

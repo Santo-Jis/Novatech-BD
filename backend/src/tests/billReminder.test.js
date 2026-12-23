@@ -10,3 +10,8 @@ test('৩ দিন আগে কিস্তি জানায়, মেয�
 });
 test('মুক্ত ক্যাশ ঋণাত্মক হলে ঘাটতি জানায়', () =>
     expect(buildReminder({ ...base, cash: 0, supplier: { due_soon: 550 } }).body).toContain('ঘাটতি ৳550'));
+test('বাজেটের ৮০% ও তারিখওয়ালা ধার বার্তায় আসে', () => {
+    const r = buildReminder({ ...base, budgets: [{ name: 'যাতায়াত', pct: 85 }], loans: [{ name: 'রহিম', balance: 8000, loan_due_date: '2026-12-26' }] });
+    expect(r.body).toContain('ধার: রহিম');
+    expect(r.body).toContain('যাতায়াত 85%');
+});

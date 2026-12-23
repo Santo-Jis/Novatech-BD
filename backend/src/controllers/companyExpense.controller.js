@@ -157,7 +157,7 @@ const listCompanyExpenses = async (req, res) => {
                      FROM expenses e WHERE ${filters}
                     GROUP BY e.source`, params),
             // বকেয়া সব মাসের — তারিখ ফিল্টারের বাইরে
-            query(`SELECT e.id, e.expense_type, e.amount AS total, e.date, e.paid_to, e.payment_method,
+            query(`SELECT e.id, e.expense_type, e.amount AS total, e.date, e.due_date, e.paid_to, e.payment_method,
                           e.amount - COALESCE((SELECT SUM(p.amount) FROM expense_payments p WHERE p.expense_id = e.id), 0) AS amount
                      FROM expenses e WHERE e.tenant_id = $1 AND NOT e.is_paid ORDER BY e.date`, [req.tenantId]),
         ]);
@@ -359,6 +359,21 @@ const payCompanyExpense = async (req, res) => {
     } catch (error) {
         logger.error('❌ payCompanyExpense Error:', error.message);
         return res.status(500).json({ success: false, message: 'পরিশোধ সংরক্ষণ করা যায়নি।' });
+    }
+};
+
+const setExpenseDueDate = async (req, res) => {
+    try {
+        const due = req.body.due_date || null;
+        if (due && !isDate(due)) return res.status(400).json({ success: false, message: 'তারিখ সঠিক নয়।' });
+        const r = await query(
+            `UPDATE expenses SET due_date = $1 WHERE id = $2 AND tenant_id = $3 AND NOT is_paid RETURNING id`,
+            [due, req.params.id, req.tenantId]);
+        if (!r.rows.length) return res.status(404).json({ success: false, message: 'বকেয়া পাওয়া যায়নি।' });
+        return res.json({ success: true });
+    } catch (error) {
+        logger.error('❌ setExpenseDueDate Error:', error.message);
+        return res.status(500).json({ success: false, message: 'তারিখ সংরক্ষণ করা যায়নি।' });
     }
 };
 
@@ -871,7 +886,7 @@ const setBudget = async (req, res) => {
 module.exports = {
     receiptUpload,
     listPrepaid, createPrepaid, deletePrepaid, getBudgets, setBudget,
-    listCompanyExpenses, createCompanyExpense, updateCompanyExpense, deleteCompanyExpense, payCompanyExpense,
+    listCompanyExpenses, createCompanyExpense, updateCompanyExpense, deleteCompanyExpense, payCompanyExpense, setExpenseDueDate,
     listCategories, createCategory, updateCategory, deleteCategory,
     listRecurring, createRecurring, updateRecurring, deleteRecurring, skipRecurringMonth,
     PAYMENT_METHODS,

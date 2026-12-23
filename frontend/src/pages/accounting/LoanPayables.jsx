@@ -123,6 +123,13 @@ export default function LoanPayables() {
                     {p.phone || '—'} · নিয়েছি {fmtAmt(p.total_borrowed)} · ফেরত দিয়েছি {fmtAmt(p.total_paid)}
                     {p.last_entry_date ? ` · শেষ লেনদেন ${String(p.last_entry_date).slice(0, 10)}` : ''}
                   </div>
+                  <label className="text-xs text-gray-400">ফেরতের তারিখ{' '}
+                    <input type="date" defaultValue={p.loan_due_date || ''} className="bg-transparent border rounded px-1"
+                      onChange={async e => {
+                        try { await api.put(`/accounting/loans/${p.id}/due-date`, { due_date: e.target.value }); toast.success('তারিখ রাখা হয়েছে।') }
+                        catch { toast.error('তারিখ সংরক্ষণ করা যায়নি।') }
+                      }} />
+                  </label>
                 </div>
                 <div className={`font-bold tabular-nums ${p.balance > 0 ? 'text-rose-600' : 'text-gray-400'}`}>{fmtAmt(p.balance)}</div>
                 <div className="flex gap-2">

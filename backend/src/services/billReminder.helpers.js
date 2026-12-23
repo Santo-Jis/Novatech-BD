@@ -19,12 +19,14 @@ const upcoming = (templates, today, days) => templates.flatMap((t) => {
     return [];
 });
 
-const buildReminder = ({ today, cash, bills, templates, supplier, salary, money }) => {
+const buildReminder = ({ today, cash, bills, templates, supplier, salary, money, loans = [], budgets = [] }) => {
     const all = [
         ...bills.map(b => ({ name: b.name, date: b.date, amount: Number(b.amount) })),
         ...upcoming(templates, today, 7),
         ...salary.filter(s => s.due_date <= addDays(today, 7))
             .map(s => ({ name: `বেতন ${s.month}/${s.year}`, date: s.due_date, amount: Number(s.amount) })),
+        ...loans.filter(l => l.loan_due_date && l.loan_due_date <= addDays(today, 7))
+            .map(l => ({ name: `ধার: ${l.name}`, date: l.loan_due_date, amount: Number(l.balance) })),
     ].map(i => ({ ...i, overdue: i.date < today }));
     if (Number(supplier.overdue) > 0) all.push({ name: 'সাপ্লায়ার', date: today, amount: Number(supplier.overdue), overdue: true });
     const items = all.filter(i => i.amount > 0);
@@ -34,12 +36,13 @@ const buildReminder = ({ today, cash, bills, templates, supplier, salary, money 
     const urgentItems = items
         .filter(i => i.overdue || i.date <= addDays(today, 3))
         .sort((a, b) => rankOf(a.name, a.overdue) - rankOf(b.name, b.overdue) || a.date.localeCompare(b.date));
-    if (!urgentItems.length && free >= 0) return null;
+    if (!urgentItems.length && free >= 0 && !budgets.length) return null;
 
     const lines = urgentItems.slice(0, 6).map((i, k) =>
         `${k + 1}. ${i.name}: ${money(i.amount)} (${i.overdue ? 'মেয়াদ পেরিয়েছে' : i.date})`);
     if (urgentItems.length > 6) lines.push(`আরও ${urgentItems.length - 6}টি`);
     if (free < 0) lines.push(`মুক্ত ক্যাশে ঘাটতি ${money(-free)}`);
+    budgets.forEach(b => lines.push(`বাজেট সতর্কতা: ${b.name} ${b.pct}%`));
     return { title: 'দেনা পরিশোধের রিমাইন্ডার', body: lines.join('\n'), urgent: free < 0 || urgentItems.some(i => i.overdue) };
 };
 

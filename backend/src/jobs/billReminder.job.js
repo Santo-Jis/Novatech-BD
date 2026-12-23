@@ -8,6 +8,7 @@ const { getCashBalance } = require('../controllers/admin.controller');
 const { getPayablesHealth } = require('../services/payablesHealth.service');
 const { getSalaryOutlook } = require('../services/salaryOutlook.service');
 const { dhakaParts, formatMoney } = require('../services/unpaidSalaryReminder.helpers');
+const { listLenders } = require('../services/glLoans.service');
 const { buildReminder, addDays } = require('../services/billReminder.helpers');
 
 const cashOf = async (tenantId) => {
@@ -19,8 +20,8 @@ const cashOf = async (tenantId) => {
 };
 
 const remindTenant = async (tenantId, today) => {
-    const [bills, templates, supplier, salary, cash] = await Promise.all([
-        query(`SELECT e.expense_type AS name, to_char(e.date, 'YYYY-MM-DD') AS date,
+    const [bills, templates, supplier, salary, cash, loans, budgets] = await Promise.all([
+        query(`SELECT e.expense_type AS name, to_char(COALESCE(e.due_date, e.date), 'YYYY-MM-DD') AS date,
                       e.amount - COALESCE((SELECT SUM(p.amount) FROM expense_payments p WHERE p.expense_id = e.id), 0) AS amount
                  FROM expenses e WHERE e.tenant_id = $1 AND NOT e.is_paid`, [tenantId]),
         query(`SELECT r.expense_type, r.amount, r.day_of_month, r.is_active, r.skip_months,
@@ -30,11 +31,23 @@ const remindTenant = async (tenantId, today) => {
         getPayablesHealth({ tenantId }),
         getSalaryOutlook(tenantId),
         cashOf(tenantId),
+        listLenders(null, tenantId),
+        // চলতি মাসে যে ক্যাটাগরি বাজেটের ৮০% ছুঁয়েছে (মাসের বাজেট, না থাকলে ডিফল্ট)
+        query(`SELECT c.name, ROUND(x.spent / b.amount * 100) AS pct
+                 FROM expense_categories c
+                 JOIN LATERAL (SELECT amount FROM expense_budgets
+                                WHERE tenant_id = c.tenant_id AND category_id = c.id AND (month IS NULL OR month = date_trunc('month', $2::date))
+                                ORDER BY month NULLS LAST LIMIT 1) b ON b.amount > 0
+                 JOIN LATERAL (SELECT COALESCE(SUM(amount), 0) AS spent FROM expenses
+                                WHERE tenant_id = c.tenant_id AND expense_type = c.name
+                                  AND date_trunc('month', date) = date_trunc('month', $2::date)) x ON true
+                WHERE c.tenant_id = $1 AND c.is_active AND x.spent >= b.amount * 0.8`, [tenantId, today]),
     ]);
 
     const message = buildReminder({
         today, cash, bills: bills.rows, templates: templates.rows,
         supplier: supplier.totals || {}, salary, money: formatMoney,
+        loans: loans.lenders, budgets: budgets.rows,
     });
     if (!message) return false;
 

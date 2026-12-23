@@ -67,6 +67,17 @@ router.post('/reconcile/inventory-adjust',     ...fin, c.reconcileInventoryAdjus
 // ব্যক্তির কাছ থেকে নেওয়া ধার — আমাদের দেনা (Phase 4g)
 router.get('/loans',                           ...fin, c.loansList);
 router.post('/loans',                          ...fin, c.loansCreate);
+router.put('/loans/:id/due-date',              ...fin, async (req, res) => {
+    const due = req.body.due_date || null;
+    if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) return res.status(400).json({ success: false, message: 'তারিখ সঠিক নয়।' });
+    try {
+        const r = await require('../config/db').query(
+            'UPDATE gl_persons SET loan_due_date = $1 WHERE id = $2 AND tenant_id = $3 RETURNING id', [due, req.params.id, req.tenantId]);
+        return res.status(r.rows.length ? 200 : 404).json({ success: r.rows.length > 0 });
+    } catch (e) {
+        return res.status(500).json({ success: false, message: 'তারিখ সংরক্ষণ করা যায়নি।' });
+    }
+});
 router.post('/loans/:id/entries',              ...fin, c.loansAddEntry);
 router.post('/loan-entries/:entryId/void',     ...fin, c.loansVoidEntry);
 
