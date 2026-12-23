@@ -22,7 +22,7 @@ const cashOf = async (tenantId) => {
 const remindTenant = async (tenantId, today) => {
     const [bills, templates, supplier, salary, cash, loans, budgets] = await Promise.all([
         query(`SELECT e.expense_type AS name, to_char(COALESCE(e.due_date, e.date), 'YYYY-MM-DD') AS date,
-                      e.amount - COALESCE((SELECT SUM(p.amount) FROM expense_payments p WHERE p.expense_id = e.id), 0) AS amount
+                      e.amount - COALESCE((SELECT SUM(p.amount) FROM expense_payments p WHERE p.expense_id = e.id AND p.voided_at IS NULL), 0) AS amount
                  FROM expenses e WHERE e.tenant_id = $1 AND NOT e.is_paid`, [tenantId]),
         query(`SELECT r.expense_type, r.amount, r.day_of_month, r.is_active, r.skip_months,
                       to_char(r.start_date, 'YYYY-MM-DD') AS start_date, to_char(r.end_date, 'YYYY-MM-DD') AS end_date,

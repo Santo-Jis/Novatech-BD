@@ -92,7 +92,7 @@ BEGIN
        AND e.source IS DISTINCT FROM 'batch_writeoff'
        AND e.prepaid_expense_id IS NULL
        AND e.is_paid
-       AND NOT EXISTS (SELECT 1 FROM expense_payments x WHERE x.expense_id = e.id)
+       AND NOT EXISTS (SELECT 1 FROM expense_payments x WHERE x.expense_id = e.id AND x.voided_at IS NULL)
     ON CONFLICT (tenant_id, source_table, source_id, revision)
         WHERE reverses_id IS NULL AND source_table IS NOT NULL DO NOTHING;
 

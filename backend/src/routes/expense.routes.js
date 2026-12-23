@@ -19,7 +19,7 @@ const {
     createCompanyExpense,
     updateCompanyExpense,
     deleteCompanyExpense,
-    payCompanyExpense, setExpenseDueDate,
+    payCompanyExpense, setExpenseDueDate, listExpensePayments, voidExpensePayment,
     listCategories, createCategory, updateCategory, deleteCategory,
     listRecurring, createRecurring, updateRecurring, deleteRecurring, skipRecurringMonth,
     listPrepaid, createPrepaid, deletePrepaid, getBudgets, setBudget
@@ -112,6 +112,8 @@ router.get('/salary-outlook', ...fin, async (req, res) => {
     }
 });
 router.put('/company/:id/due-date', ...fin, setExpenseDueDate);
+router.get('/company/payments', ...fin, listExpensePayments);
+router.post('/company/payments/:paymentId/void', ...fin, voidExpensePayment);
 router.put('/company/:id/pay', ...fin, payCompanyExpense);
 router.put('/company/:id',    ...fin, receiptUpload, updateCompanyExpense);
 router.delete('/company/:id', ...fin, deleteCompanyExpense);

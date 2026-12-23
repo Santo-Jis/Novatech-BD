@@ -244,3 +244,19 @@ describe('payCompanyExpense (আংশিক পরিশোধ)', () => {
         expect(postCashByMethod).not.toHaveBeenCalled();
     });
 });
+
+describe('voidExpensePayment', () => {
+    test('বাতিলে লেজার উল্টায় ও বিল আবার বকেয়া হয়', async () => {
+        client.query.mockResolvedValueOnce({ rows: [{ expense_id: 'e1' }] }).mockResolvedValue({ rows: [] });
+        await company.voidExpensePayment(baseReq({ params: { paymentId: 'p1' } }), mkRes());
+        expect(client.query.mock.calls[1][0]).toContain('is_paid = false');
+        expect(reverseCash.mock.calls[0][1]).toMatchObject({ sourceTable: 'expense_payments', sourceId: 'p1' });
+    });
+    test('আগেই বাতিল হলে ৪০৪, লেজারে কিছু নয়', async () => {
+        client.query.mockResolvedValue({ rows: [] });
+        const res = mkRes();
+        await company.voidExpensePayment(baseReq({ params: { paymentId: 'p1' } }), res);
+        expect(res.status).toHaveBeenCalledWith(404);
+        expect(reverseCash).not.toHaveBeenCalled();
+    });
+});

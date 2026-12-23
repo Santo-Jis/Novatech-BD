@@ -11,6 +11,7 @@ import ExpenseCategoriesTab from '../../components/expenses/ExpenseCategoriesTab
 import RecurringExpensesTab from '../../components/expenses/RecurringExpensesTab'
 import PrepaidExpensesTab from '../../components/expenses/PrepaidExpensesTab'
 import DuesPanel from '../../components/expenses/DuesPanel'
+import PaymentHistory from '../../components/expenses/PaymentHistory'
 import BudgetTab from '../../components/expenses/BudgetTab'
 import { PAYMENT_METHODS, paymentLabel, fmtMoney, fmtDate, todayBD } from '../../components/expenses/expenseConstants'
 
@@ -194,6 +195,7 @@ export default function AdminCompanyExpenses() {
 
       {tab === 'expenses' && <>
         <DuesPanel dues={dues} onPaid={() => fetchData(pagination.page)} />
+        <PaymentHistory reloadKey={dues} onChanged={() => fetchData(pagination.page)} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="rounded-2xl border border-gray-100 dark:border-slate-700 bg-white dark:bg-slate-800 p-4">

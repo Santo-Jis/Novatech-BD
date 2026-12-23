@@ -158,7 +158,7 @@ const listCompanyExpenses = async (req, res) => {
                     GROUP BY e.source`, params),
             // বকেয়া সব মাসের — তারিখ ফিল্টারের বাইরে
             query(`SELECT e.id, e.expense_type, e.amount AS total, e.date, e.due_date, e.paid_to, e.payment_method,
-                          e.amount - COALESCE((SELECT SUM(p.amount) FROM expense_payments p WHERE p.expense_id = e.id), 0) AS amount
+                          e.amount - COALESCE((SELECT SUM(p.amount) FROM expense_payments p WHERE p.expense_id = e.id AND p.voided_at IS NULL), 0) AS amount
                      FROM expenses e WHERE e.tenant_id = $1 AND NOT e.is_paid ORDER BY e.date`, [req.tenantId]),
         ]);
 
@@ -262,7 +262,7 @@ const updateCompanyExpense = async (req, res) => {
 
         const old = cur.rows[0];
         const paidRes = await query(
-            `SELECT COALESCE(SUM(amount), 0) AS paid, MAX(paid_date) AS last FROM expense_payments WHERE expense_id = $1 AND tenant_id = $2`,
+            `SELECT COALESCE(SUM(amount), 0) AS paid, MAX(paid_date) AS last FROM expense_payments WHERE expense_id = $1 AND tenant_id = $2 AND voided_at IS NULL`,
             [req.params.id, req.tenantId]);
         const partPaid = parseFloat(paidRes.rows[0]?.paid || 0);
         if (partPaid > 0 && Math.round(v.amount * 100) < Math.round(partPaid * 100)) {
@@ -333,7 +333,7 @@ const payCompanyExpense = async (req, res) => {
             const e = cur.rows[0];
             if (!e) return { status: 404, message: 'বকেয়া পাওয়া যায়নি, হয়তো আগেই পরিশোধ হয়েছে।' };
             const sum = await client.query(
-                `SELECT COALESCE(SUM(amount), 0) AS paid FROM expense_payments WHERE expense_id = $1`, [e.id]);
+                `SELECT COALESCE(SUM(amount), 0) AS paid FROM expense_payments WHERE expense_id = $1 AND voided_at IS NULL`, [e.id]);
             const left = Math.round((parseFloat(e.amount) - parseFloat(sum.rows[0].paid)) * 100);
             const pay  = given === null ? left : Math.round(v.amount * 100);
             if (pay <= 0 || pay > left) return { status: 400, message: `বাকি আছে ${left / 100} টাকা, এর বেশি দেওয়া যাবে না।` };
@@ -374,6 +374,45 @@ const setExpenseDueDate = async (req, res) => {
     } catch (error) {
         logger.error('❌ setExpenseDueDate Error:', error.message);
         return res.status(500).json({ success: false, message: 'তারিখ সংরক্ষণ করা যায়নি।' });
+    }
+};
+
+const listExpensePayments = async (req, res) => {
+    try {
+        const r = await query(
+            `SELECT p.id, p.amount, to_char(p.paid_date, 'YYYY-MM-DD') AS paid_date, p.payment_method, p.voided_at, e.expense_type
+               FROM expense_payments p JOIN expenses e ON e.id = p.expense_id
+              WHERE p.tenant_id = $1 ORDER BY p.created_at DESC LIMIT 50`, [req.tenantId]);
+        return res.json({ success: true, data: r.rows });
+    } catch (error) {
+        logger.error('❌ listExpensePayments Error:', error.message);
+        return res.status(500).json({ success: false, message: 'ইতিহাস আনা যায়নি।' });
+    }
+};
+
+const voidExpensePayment = async (req, res) => {
+    try {
+        const done = await withTransaction(async (client) => {
+            // voided_at IS NULL শর্ত: দুবার চাপলেও একবারই ফেরে
+            const upd = await client.query(
+                `UPDATE expense_payments SET voided_at = now(), voided_by = $1
+                  WHERE id = $2 AND tenant_id = $3 AND voided_at IS NULL RETURNING expense_id`,
+                [req.user.id, req.params.paymentId, req.tenantId]);
+            if (!upd.rows.length) return false;
+            await client.query(
+                `UPDATE expenses SET is_paid = false, paid_date = NULL WHERE id = $1 AND tenant_id = $2`,
+                [upd.rows[0].expense_id, req.tenantId]);
+            await reverseCash(client, {
+                tenantId: req.tenantId, sourceTable: 'expense_payments', sourceId: req.params.paymentId,
+                reason: 'ভুল পরিশোধ বাতিল', createdBy: req.user.id,
+            });
+            return true;
+        });
+        if (!done) return res.status(404).json({ success: false, message: 'পরিশোধ পাওয়া যায়নি বা আগেই বাতিল।' });
+        return res.json({ success: true, message: 'বাতিল হয়েছে।' });
+    } catch (error) {
+        logger.error('❌ voidExpensePayment Error:', error.message);
+        return res.status(500).json({ success: false, message: 'বাতিল করা যায়নি।' });
     }
 };
 
@@ -886,7 +925,7 @@ const setBudget = async (req, res) => {
 module.exports = {
     receiptUpload,
     listPrepaid, createPrepaid, deletePrepaid, getBudgets, setBudget,
-    listCompanyExpenses, createCompanyExpense, updateCompanyExpense, deleteCompanyExpense, payCompanyExpense, setExpenseDueDate,
+    listCompanyExpenses, createCompanyExpense, updateCompanyExpense, deleteCompanyExpense, payCompanyExpense, setExpenseDueDate, listExpensePayments, voidExpensePayment,
     listCategories, createCategory, updateCategory, deleteCategory,
     listRecurring, createRecurring, updateRecurring, deleteRecurring, skipRecurringMonth,
     PAYMENT_METHODS,
