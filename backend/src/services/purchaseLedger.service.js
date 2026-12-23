@@ -30,9 +30,11 @@ const quotePurchase = (plan, seatCounts, cycle) => {
   const payNow = c.installments ? Math.round(total * ADVANCE_PCT / 100) : total;
   const installments = [];
   if (c.installments) {
-    const each = Math.floor((total - payNow) / c.months);
-    for (let i = 1; i <= c.months; i++) {
-      installments.push(i === c.months ? total - payNow - each * (c.months - 1) : each);
+    // অগ্রিমই প্রথম মাস — বাকি টাকা ২য় মাস থেকে, প্রতি মাসের শুরুতে
+    const count = c.months - 1;
+    const each = Math.floor((total - payNow) / count);
+    for (let i = 1; i <= count; i++) {
+      installments.push(i === count ? total - payNow - each * (count - 1) : each);
     }
   }
   return { total, payNow, installments, days: c.days };

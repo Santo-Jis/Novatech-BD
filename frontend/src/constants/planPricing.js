@@ -107,8 +107,10 @@ export function quotePurchase(monthly, cycle) {
   const months = years ? years * 12 : 1
   const total = Math.round(monthly * months * (1 - discountPct / 100))
   const payNow = installment ? Math.round(total * ADVANCE_PCT / 100) : total
-  const each = installment ? Math.floor((total - payNow) / months) : 0
-  return { total, payNow, each, months: installment ? months : 0, discountPct }
+  // অগ্রিমই প্রথম মাস, তাই কিস্তি বাকি মাসগুলোতে
+  const count = installment ? months - 1 : 0
+  const each = count ? Math.floor((total - payNow) / count) : 0
+  return { total, payNow, each, months: count, discountPct }
 }
 
 export function formatTaka(amount) {
@@ -136,7 +138,7 @@ export const PRICING_FAQ = [
   },
   {
     q: 'বার্ষিক প্ল্যানের টাকা কি কিস্তিতে দেওয়া যায়?',
-    a: 'হ্যাঁ। পুরো টাকা একবারে দিলে পূর্ণ ছাড় (১ বছরে ১৫%, ২ বছরে ২৫%)। ৪০% অগ্রিম দিয়ে বাকিটা মাসিক কিস্তিতে দিলে ছাড় অর্ধেক (৭.৫% ও ১২.৫%)।',
+    a: 'হ্যাঁ। পুরো টাকা একবারে দিলে পূর্ণ ছাড় (১ বছরে ১৫%, ২ বছরে ২৫%)। ৪০% অগ্রিম (প্রথম মাস এর মধ্যেই) দিয়ে বাকিটা ২য় মাস থেকে মাসিক কিস্তিতে দিলে ছাড় অর্ধেক (৭.৫% ও ১২.৫%)।',
   },
   {
     q: 'বার্ষিক ছাড় ও রেট-লক কীভাবে কাজ করে?',
