@@ -23,15 +23,15 @@ const STALE_FALLBACK_MSG = 'নেটওয়ার্ক ধীর — আজ�
 // ফেরত না দেওয়ায় ৫০+ কাস্টমারের route নিঃশব্দে truncate হতো। ১০০-তে বাড়ানো হলো
 // (একজন SR-এর একদিনের route বাস্তবে এর কাছাকাছি), আর নিচে has_more সত্যি হলে
 // অন্তত console warning দেখানো হচ্ছে — সম্পূর্ণ pagination/virtualization Phase 3-এ।
-const FETCH_LIMIT = 100;
+export const FETCH_LIMIT = 100;
 
-function cacheKeyFor(routeId) {
+export function cacheKeyFor(routeId) {
     return `customers_route_${routeId || 'all'}`;
 }
 
 // getCurrentPosition callback API-কে Promise বানানো — কখনো reject করে না,
 // GPS না পাওয়া গেলেও কাস্টমার লিস্ট লোড হওয়া উচিত (আগের কোডের আচরণই এটা)।
-function getPositionOnce() {
+export function getPositionOnce() {
     return new Promise(resolve => {
         if (!navigator.geolocation) return resolve(null);
         navigator.geolocation.getCurrentPosition(
@@ -43,7 +43,7 @@ function getPositionOnce() {
 }
 
 // Admin verify করার আগে SR-এর optimistic credit-reduction আপডেট টিকিয়ে রাখে।
-function applyPendingCreditReductions(customers) {
+export function applyPendingCreditReductions(customers) {
     try {
         const pending = JSON.parse(localStorage.getItem('pending_credit_reductions') || '{}');
         if (Object.keys(pending).length === 0) return customers;

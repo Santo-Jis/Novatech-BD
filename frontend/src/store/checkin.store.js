@@ -18,7 +18,7 @@ import api from '../api/axios'
 // Attendance.jsx থেকে কখনো call করা হতো না — এটা সেই bug-ও ফিক্স করে।)
 // ============================================================
 
-const getTodayDate = () => new Date().toISOString().slice(0, 10)
+const getTodayDate = () => new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10)  // ঢাকার তারিখ
 
 // আজকের চেক-ইন ফোনে জমা রাখা — অফলাইনে রিলোড হলেও মনে থাকবে
 const KEY = 'zovorix_checkin'

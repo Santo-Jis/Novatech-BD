@@ -4,6 +4,7 @@ import api from '../../api/axios'
 import { useAuthStore } from '../../store/auth.store'
 import { useAppStore }  from '../../store/app.store'
 import { useCheckinStore } from '../../store/checkin.store'
+import { saveCache, getCache } from '../../api/offlineQueue'
 import { ProgressBar }  from '../../components/charts/Charts'
 import { usePullToRefresh } from '../../hooks/usePullToRefresh'
 import PullToRefreshIndicator from '../../components/PullToRefreshIndicator'
@@ -35,10 +36,16 @@ export default function WorkerDashboard() {
     try {
       const res = await api.get('/sales/dashboard-summary')
       setSummary(res.data.data)
+      saveCache('dashboard_summary', res.data.data)
       useCheckinStore.getState().setStatus(res.data.data?.checked_in ?? false)
       setTodaySummary(res.data.data)
     } catch (err) {
       console.error(err)
+      // অফলাইনে/নেটওয়ার্ক সমস্যায় আজকের শেষ জানা সারাংশ দেখাও
+      try {
+        const c = await getCache('dashboard_summary')
+        if (c?.isToday) setSummary(c.data)
+      } catch { /* ignore */ }
     } finally {
       setLoading(false)
       setRefreshing(false)

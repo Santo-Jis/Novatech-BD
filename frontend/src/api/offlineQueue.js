@@ -13,7 +13,8 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1000
 
 // আজকের তারিখ YYYY-MM-DD ফরম্যাটে
 function todayStr() {
-  return new Date().toISOString().slice(0, 10)
+  // ঢাকার তারিখ (UTC+6) — UTC ধরলে ঢাকার রাত ১২টা-ভোর ৬টায় ভুল দিন ধরা হত
+  return new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10)
 }
 
 let db = null

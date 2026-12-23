@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import ErrorBoundary from '../components/ErrorBoundary'
 import NotificationBell from '../components/NotificationBell'
 import ChatBell from '../components/ChatBell'
@@ -20,6 +20,7 @@ import api from '../api/axios'
 import { useLiveTracking } from '../hooks/useLiveTracking'
 import { prefetchProducts } from '../api/prefetchProducts'
 import { prefetchCustomers } from '../api/prefetchCustomers'
+import { syncDailyData } from '../api/dailySync'
 
 // ─── Bottom Navigation (সবসময় দেখা যাবে) ───────────────────
 // "বিক্রয় করুন" সবচেয়ে বেশি ব্যবহৃত — সরাসরি BottomNav-এ রাখা হয়েছে
@@ -154,6 +155,21 @@ export default function WorkerLayout() {
   const checkedIn         = useCheckinStore(s => s.checkedIn)
   const fetchCheckinStatus = useCheckinStore(s => s.fetchStatus)
   const [showCheckinPopup, setShowCheckinPopup]  = useState(false)
+
+  // ✅ আজকের সব ডেটা (রুট, কাস্টমার, পণ্য, স্টক, অফার, ড্যাশবোর্ড) ফোনে নামিয়ে রাখো —
+  // অ্যাপ খুললে, চেক-ইন করলে, নেট ফিরলে, আর প্রতি ১০ মিনিটে (৩ ঘণ্টার পুরনো হলে)
+  const prevCheckedIn = useRef(checkedIn)
+  useEffect(() => {
+    const justCheckedIn = prevCheckedIn.current === false && checkedIn === true
+    prevCheckedIn.current = checkedIn
+    syncDailyData({ maxAgeMs: justCheckedIn ? 0 : 3 * 3600 * 1000 })
+  }, [checkedIn])
+  useEffect(() => {
+    const onOnline = () => syncDailyData({ maxAgeMs: 3600 * 1000 })
+    window.addEventListener('online', onOnline)
+    const t = setInterval(() => syncDailyData(), 10 * 60 * 1000)
+    return () => { window.removeEventListener('online', onOnline); clearInterval(t) }
+  }, [])
 
   // চেক-ইন-সুরক্ষিত route — ✅ F1: শুধু Order লাইভ-অনলি (checkin ছাড়া পুরো পেজ ব্লক)।
   // Customers ও Settlement আগে এখানে ছিল — এখন দুটোই view-allowed, action-blocked
