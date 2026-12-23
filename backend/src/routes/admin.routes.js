@@ -50,6 +50,7 @@ const {
     completePortalReturnRequest,
     bulkReviewPortalReturnRequests,
 } = require('../controllers/customerPortalReturn.controller');
+const { requirePlan } = require('../middlewares/planFeature');
 
 // ── System Settings (Admin only) ─────────────────────────────
 router.get('/settings',        auth, isAdmin, getSettings);
@@ -69,7 +70,7 @@ router.get('/billing/invoices/:id/pdf', auth, isAdmin, downloadInvoicePdf);
 router.get('/tenant-status', auth, isAdmin, getTenantStatus);
 
 // ── Audit & Stats (Admin only) ───────────────────────────────
-router.get('/audit-logs',      auth, isAdmin, getAuditLogs);
+router.get('/audit-logs',      auth, requirePlan('max'), isAdmin, getAuditLogs);
 router.get('/stats',           auth, isAdmin, getSystemStats);
 router.get('/cash-balance',    auth, isAdmin, getCashBalance);  // কোম্পানির নগদ ব্যালেন্স (ড্যাশবোর্ড কার্ড)
 
@@ -100,9 +101,9 @@ router.get('/sms-logs',        auth, isAdmin, getSmsLogs);      // SMS ইতি
 //   Revoke all     → admin ✓  manager ✓  (route check; also_revoke_link admin only)
 //   Restore device → admin ✓  manager ✗  (controller-এ 403)
 
-router.get('/portal-devices',                                   auth, isAdminOrManager, getPortalOverview);
-router.get('/portal-devices/stats',                             auth, isAdminOrManager, getPortalStats);
-router.get('/portal-devices/:customerId',                       auth, isAdminOrManager, getCustomerDevices);
+router.get('/portal-devices',                                   auth, requirePlan('pro'), isAdminOrManager, getPortalOverview);
+router.get('/portal-devices/stats',                             auth, requirePlan('pro'), isAdminOrManager, getPortalStats);
+router.get('/portal-devices/:customerId',                       auth, requirePlan('pro'), isAdminOrManager, getCustomerDevices);
 router.delete('/portal-devices/:customerId',                    auth, isAdminOrManager, revokeAllDevices);
 router.delete('/portal-devices/:customerId/:deviceId',          auth, isAdminOrManager, revokeDevice);
 router.patch('/portal-devices/:customerId/:deviceId/restore',   auth, isAdminOrManager, restoreDevice);
@@ -119,7 +120,7 @@ const CAN_VIEW_RETURNS   = allowRoles('admin', 'manager', 'supervisor', 'asm', '
 const CAN_REVIEW_RETURNS = allowRoles('admin', 'manager', 'supervisor');
 
 // ⚠️ bulk-review আগে — না হলে ':id' এটাকে match করে নেবে
-router.post('/portal-returns/bulk-review',       auth, CAN_REVIEW_RETURNS, bulkReviewPortalReturnRequests);
+router.post('/portal-returns/bulk-review',       auth, requirePlan('max'), CAN_REVIEW_RETURNS, bulkReviewPortalReturnRequests);
 router.get('/portal-returns',                    auth, CAN_VIEW_RETURNS,   getPortalReturnRequests);
 router.get('/portal-returns/:id',                auth, CAN_VIEW_RETURNS,   getPortalReturnRequestDetail);
 router.patch('/portal-returns/:id/review',       auth, CAN_REVIEW_RETURNS, reviewPortalReturnRequest);

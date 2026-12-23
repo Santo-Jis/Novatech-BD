@@ -11,6 +11,7 @@ const {
     getOwnAIKeyStatus,
     updateOwnAIKey
 } = require('../controllers/ai.controller');
+const { requirePlan } = require('../middlewares/planFeature');
 
 // ============================================================
 // AI ROUTES
@@ -25,10 +26,10 @@ const {
 // ============================================================
 
 // AI Insights দেখুন
-router.get('/insights',        auth, allowRoles('admin', 'manager', 'supervisor', 'asm', 'rsm'), getInsights);
+router.get('/insights',        auth, requirePlan('max'), allowRoles('admin', 'manager', 'supervisor', 'asm', 'rsm'), getInsights);
 
 // Insight পড়া হিসেবে মার্ক করুন
-router.put('/insights/:id/read', auth, allowRoles('admin', 'manager', 'supervisor', 'asm', 'rsm'), markInsightRead);
+router.put('/insights/:id/read', auth, requirePlan('max'), allowRoles('admin', 'manager', 'supervisor', 'asm', 'rsm'), markInsightRead);
 
 // Available Models — নিজের key যোগ করার সময় model বাছাইয়ের জন্য দরকার, তাই tenant admin-এর জন্য খোলা
 router.get('/models',          auth, isAdmin, getModels);

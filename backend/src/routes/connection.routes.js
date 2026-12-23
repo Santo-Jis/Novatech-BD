@@ -20,8 +20,9 @@ const {
     blockConnection,
     unblockConnection,
 } = require('../controllers/connection.controller');
+const { requirePlan } = require('../middlewares/planFeature');
 
-router.get('/search-persons',        auth, searchPersons);
+router.get('/search-persons',        auth, requirePlan('pro'), searchPersons);
 router.post('/request',              auth, sendConnectionRequest);
 router.post('/qr-scan',              auth, connectViaQrScan);
 router.get('/persons/:personId/reliability-score', auth, getPersonReliabilityScore); // ✅ NEW (Phase 5)

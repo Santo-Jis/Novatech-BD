@@ -466,6 +466,7 @@ router.get('/credit-limit-request',        portalAuth, getMyLimitRequests);
 router.post('/complaint',                  portalAuth, complaintLimiter, submitComplaint);
 router.get('/complaint',                   portalAuth, getMyComplaints);
 
+// কাস্টমার অ্যাপের সবকিছু সব প্ল্যানে ফ্রি — এখানে কোনো প্ল্যান-লক বসাবেন না
 router.post('/ai-chat',        portalAuth, aiTokenBucket, customerAiChat);
 router.post('/ai-chat/stream', portalAuth, aiTokenBucket, customerAiChatStream); // ✅ AI চ্যাট রি-ডিজাইন (স্ট্রিমিং) — নতুন, additive, /ai-chat অপরিবর্তিত
 router.get('/ai-chat/history', portalAuth, getCustomerChatHistory);

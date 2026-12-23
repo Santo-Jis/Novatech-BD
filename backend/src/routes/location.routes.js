@@ -4,6 +4,7 @@ const { auth } = require('../middlewares/auth');
 const { allowRoles } = require('../middlewares/roleCheck');
 const requireCheckin = require('../middlewares/requireCheckin');
 const { updateLocation, updateLocationBatch, updatePresence, getTeamLocations, getMapsKey, getGpsTrail } = require('../controllers/location.controller');
+const { requirePlan } = require('../middlewares/planFeature');
 
 // ============================================================
 // LOCATION ROUTES
@@ -27,12 +28,12 @@ const presenceCheckin = (req, res, next) => {
 router.post('/presence', auth, allowRoles('worker'), presenceCheckin, updatePresence);
 
 // Manager টিমের সব লোকেশন দেখবে
-router.get('/team',      auth, allowRoles('manager', 'supervisor', 'asm', 'rsm', 'admin'), getTeamLocations);
+router.get('/team',      auth, requirePlan('pro'), allowRoles('manager', 'supervisor', 'asm', 'rsm', 'admin'), getTeamLocations);
 
 // Frontend-এ Google Maps Key সরবরাহ (secure — login ছাড়া পাবে না)
 router.get('/maps-key',  auth, getMapsKey);
 
 // SR-এর GPS Trail History (date ও workerId দিয়ে)
-router.get('/trail/:workerId', auth, allowRoles('manager', 'supervisor', 'asm', 'rsm', 'admin'), getGpsTrail);
+router.get('/trail/:workerId', auth, requirePlan('max'), allowRoles('manager', 'supervisor', 'asm', 'rsm', 'admin'), getGpsTrail);
 
 module.exports = router;

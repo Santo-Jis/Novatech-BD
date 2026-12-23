@@ -20,6 +20,7 @@ const {
     getMyRouteRequests,
     getWorkerRoutes,
 } = require('../controllers/route.controller');
+const { requirePlan } = require('../middlewares/planFeature');
 
 // ── Worker/SR routes ─────────────────────────────────────────
 router.get('/worker-list',   auth, isWorker,     getWorkerRoutes);
@@ -27,7 +28,7 @@ router.get('/my-requests',   auth, isWorker,     getMyRouteRequests);
 router.post('/request',      auth, isWorker,     requestRoute);
 
 // ── Management routes ─────────────────────────────────────────
-router.get('/live-status',   auth, isManagement, checkTeamAccess, getLiveRouteStatus);
+router.get('/live-status',   auth, requirePlan('max'), isManagement, checkTeamAccess, getLiveRouteStatus);
 router.get('/pending/list',  auth, isManagement, checkTeamAccess, getPendingRoutes);
 
 // ✅ SR-এর রুট আবেদন — অনুমোদন (রুট তৈরি + SR অ্যাসাইন) / বাতিল

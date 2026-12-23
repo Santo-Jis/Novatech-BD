@@ -266,10 +266,10 @@ export default function ManagerCreditApprovals() {
 
     const loadLeaderboard = useCallback(async () => {
         try {
-            const res = await api.get('/credit-approvals/due-leaderboard')
+            const res = await api.get('/credit-approvals/due-leaderboard', { silentPlanLock: true })
             setLeaderboard(res.data)
-        } catch {
-            toast.error('Leaderboard লোড করা যায়নি।')
+        } catch (e) {
+            if (e.response?.data?.code !== 'PLAN_FEATURE_LOCKED') toast.error('Leaderboard লোড করা যায়নি।')
         }
     }, [])
 

@@ -116,7 +116,7 @@ export default function ManagerDashboard() {
       const [kpiRes, salesRes, insightRes, teamRes, commRes] = await Promise.all([
         api.get('/reports/kpi'),
         api.get('/reports/sales?group_by=day'),
-        api.get('/ai/insights?limit=3'),
+        api.get('/ai/insights?limit=3', { silentPlanLock: true }).catch(() => ({ data: { data: {} } })), // Max-এর নিচে লক
         api.get('/teams/manager/my'),
         api.get(`/reports/commission?year=${year}&month=${month}`)
       ])

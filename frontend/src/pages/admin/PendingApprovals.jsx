@@ -35,7 +35,7 @@ export default function PendingApprovals() {
           api.get('/orders/pending'),
           api.get('/settlements/pending'),
           api.get('/credit-approvals/pending'),
-          api.get('/credit-approvals/due-leaderboard'),
+          api.get('/credit-approvals/due-leaderboard', { silentPlanLock: true }).catch(() => ({ data: { data: [] } })), // Standard প্ল্যানে লক
         ])
       setEmployees(empRes.data.data || [])
       setEdits(editRes.data.data || [])

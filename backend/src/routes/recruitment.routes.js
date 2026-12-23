@@ -17,6 +17,7 @@ const {
     saveFormConfig,
     resetFormConfig,
 } = require('../controllers/recruitment.controller');
+const { requirePlan } = require('../middlewares/planFeature');
 
 // Photo upload — memory storage (Cloudinary তে পাঠাবো)
 const upload = multer({
@@ -37,14 +38,14 @@ router.post('/apply', upload, submitApplication);
 router.get('/tenant/:slug', getPublicTenantInfo);
 
 // ── Admin only ────────────────────────────────────────────────
-router.get('/export',     auth, isAdmin, exportCSV);
-router.get('/apply-link', auth, isAdmin, getApplyLink);
+router.get('/export',     auth, requirePlan('erp'), isAdmin, exportCSV);
+router.get('/apply-link', auth, requirePlan('erp'), isAdmin, getApplyLink);
 // ⚠️ '/:id' এর আগে থাকতে হবে, নইলে "form-config" id ধরা পড়বে
-router.get('/form-config',    auth, isAdmin, getFormConfig);
-router.put('/form-config',    auth, isAdmin, saveFormConfig);
-router.delete('/form-config', auth, isAdmin, resetFormConfig);
-router.get('/',           auth, isAdmin, getApplications);
-router.get('/:id',        auth, isAdmin, getApplication);
-router.put('/:id/status', auth, isAdmin, updateStatus);
+router.get('/form-config',    auth, requirePlan('erp'), isAdmin, getFormConfig);
+router.put('/form-config',    auth, requirePlan('erp'), isAdmin, saveFormConfig);
+router.delete('/form-config', auth, requirePlan('erp'), isAdmin, resetFormConfig);
+router.get('/',           auth, requirePlan('erp'), isAdmin, getApplications);
+router.get('/:id',        auth, requirePlan('erp'), isAdmin, getApplication);
+router.put('/:id/status', auth, requirePlan('erp'), isAdmin, updateStatus);
 
 module.exports = router;

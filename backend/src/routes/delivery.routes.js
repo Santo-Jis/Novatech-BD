@@ -7,9 +7,10 @@ const {
     startDelivery, arriveDelivery, completeDelivery,
     failDelivery, getCustomerDeliveries,
 } = require('../controllers/delivery.controller');
+const { requirePlan } = require('../middlewares/planFeature');
 
 router.get('/',                      auth, allowRoles('manager','admin'), getAllDeliveries);
-router.post('/assign',               auth, allowRoles('manager','admin'), assignDelivery);
+router.post('/assign',               auth, requirePlan('pro'), allowRoles('manager','admin'), assignDelivery);
 router.get('/my-tasks',              auth, allowRoles('worker'),          getMyTasks);
 router.put('/:id/start',             auth, allowRoles('worker'),          startDelivery);
 router.put('/:id/arrive',            auth, allowRoles('worker'),          arriveDelivery);

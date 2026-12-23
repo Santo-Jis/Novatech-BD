@@ -111,6 +111,11 @@ api.interceptors.response.use(
     // বাকি সব 401 (INVALID_TOKEN, WRONG_TOKEN_TYPE, code নেই) = logout।
     const code = error.response?.data?.code
 
+    // প্ল্যান-লক হওয়া পেজ খালি না দেখিয়ে কারণটা জানাও (একই id, তাই একবারই দেখাবে)
+    if (code === 'PLAN_FEATURE_LOCKED' && originalRequest?.method === 'get' && !originalRequest.silentPlanLock) {
+      toast.error(error.response.data.message, { id: 'plan-lock' })
+    }
+
     if (
       error.response?.status === 401 &&
       code !== 'TOKEN_EXPIRED' &&

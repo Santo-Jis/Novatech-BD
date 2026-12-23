@@ -10,6 +10,7 @@ const {
     getActivePromotions, getOfflineSnapshot, calculatePromotions, getPromotionReport,
     getPromotionsDashboardSummary,
 } = require('../controllers/promotion.controller');
+const { requirePlan } = require('../middlewares/planFeature');
 
 // employee.routes.js-এর profile-photo আপলোডের একই প্যাটার্ন
 const bannerUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }).single('banner');
@@ -22,12 +23,12 @@ router.post('/calculate',    auth, allowRoles('worker'),                   calcu
 // Admin/Manager
 router.get('/dashboard-summary', auth, allowRoles('admin','manager'),      getPromotionsDashboardSummary); // ← Phase ৪
 router.get('/',              auth, allowRoles('admin','manager'),          getAllPromotions);
-router.post('/',             auth, allowRoles('admin'),                    createPromotion);
+router.post('/',             auth, requirePlan('pro'), allowRoles('admin'),                    createPromotion);
 router.put('/:id',           auth, allowRoles('admin'),                    updatePromotion);
 router.delete('/:id',        auth, allowRoles('admin'),                    deletePromotion);
-router.post('/:id/approve',  auth, allowRoles('admin'),                    approvePromotion); // ← Phase ৩
+router.post('/:id/approve',  auth, requirePlan('pro'), allowRoles('admin'),                    approvePromotion); // ← Phase ৩
 router.post('/:id/reject',   auth, allowRoles('admin'),                    rejectPromotion);  // ← Phase ৩
-router.post('/:id/banner',   auth, allowRoles('admin'), bannerUpload,      uploadPromotionBanner); // ← Phase ৫
-router.get('/:id/report',    auth, allowRoles('admin','manager'),          getPromotionReport);
+router.post('/:id/banner',   auth, requirePlan('pro'), allowRoles('admin'), bannerUpload,      uploadPromotionBanner); // ← Phase ৫
+router.get('/:id/report',    auth, requirePlan('pro'), allowRoles('admin','manager'),          getPromotionReport);
 
 module.exports = router;

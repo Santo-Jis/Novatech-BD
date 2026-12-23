@@ -14,6 +14,7 @@ const {
     getDueLeaderboard,
     getApprovalHistory
 } = require('../controllers/creditApproval.controller');
+const { requirePlan } = require('../middlewares/planFeature');
 
 // ============================================================
 // CREDIT APPROVAL ROUTES
@@ -68,7 +69,7 @@ router.put('/:id/reject',
 
 // ── Manager/Admin: due leaderboard ────────────────────────
 router.get('/due-leaderboard',
-    auth,
+    auth, requirePlan('pro'),
     allowRoles('admin', 'manager', 'supervisor'),
     getDueLeaderboard
 );
