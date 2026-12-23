@@ -7,7 +7,7 @@ const KEY         = 'zovorix_gps_queue'
 const MAX_POINTS  = 3000        // সর্বোচ্চ জমা (পুরনোগুলো আগে বাদ যায়)
 const CHUNK       = 200         // একবারে সার্ভারে পাঠানোর পয়েন্ট
 const MIN_GAP_MS  = 25000       // দুই পয়েন্টের ন্যূনতম ব্যবধান (~৩০ সেকেন্ড)
-const HEARTBEAT_MS = 60000      // স্থির থাকলেও প্রতি ১ মিনিটে লাইভ অবস্থান নবায়ন
+const HEARTBEAT_MS = 120000     // স্থির থাকলেও প্রতি ২ মিনিটে লাইভ অবস্থান নবায়ন (gpsThrottle-এর সাথে মিল)
 
 let lastTs   = 0
 let lastFix  = null

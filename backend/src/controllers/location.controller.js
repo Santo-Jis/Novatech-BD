@@ -360,14 +360,22 @@ const updateLocationBatch = async (req, res) => {
             role:          req.user.role,
         };
 
-        await addGpsTrailBatch(req.user.id, base, points);
+        // ✅ COST: অফলাইনে জমা বিন্দুও live-পথের মতোই ছাঁকা — স্থির থাকলে (< ১৫ মি) বাদ, ৫ মিনিটে ১টা হৃৎস্পন্দন রাখা
+        points.sort((a, b) => a.ts - b.ts);
+        const kept = [];
+        for (const p of points) {
+            const last = kept[kept.length - 1];
+            if (!last || (p.ts - last.ts) >= TRAIL_HEARTBEAT_MS || haversineMeters(last, p) >= TRAIL_MIN_MOVE_METERS) kept.push(p);
+        }
 
-        const newest = points.reduce((a, b) => (b.ts > a.ts ? b : a));
+        await addGpsTrailBatch(req.user.id, base, kept);
+
+        const newest = points[points.length - 1];
         if (now - newest.ts < 2 * 60 * 1000) {
             await setLiveLocation(req.user.id, { ...base, latitude: newest.latitude, longitude: newest.longitude, accuracy: newest.accuracy });
         }
 
-        res.json({ success: true, saved: points.length });
+        res.json({ success: true, saved: kept.length, received: points.length });
     } catch (error) {
         logger.error('Location batch error:', error);
         res.status(500).json({ success: false, message: 'লোকেশন ব্যাচ সংরক্ষণে সমস্যা হয়েছে।' });
