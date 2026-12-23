@@ -25,14 +25,17 @@ export default function FreeCashCard({ cash, billDues, payables, nonce }) {
 
   const today = todayBD()
   const items = [
-    ...billDues.map(d => ({ name: d.expense_type, when: `${fmtDate(d.date)} থেকে বকেয়া`, amount: Number(d.amount), to: '/admin/company-expenses' })),
+    ...billDues.map(d => ({ name: d.expense_type, when: `${fmtDate(d.date)} থেকে বকেয়া`, overdue: String(d.date).slice(0, 10) < today, amount: Number(d.amount), to: '/admin/company-expenses' })),
     ...upcomingBills(templates, today).map(d => ({ name: d.expense_type, when: fmtDate(d.date), amount: d.amount, to: '/admin/company-expenses' })),
-    { name: 'সাপ্লায়ার', when: 'মেয়াদ পেরিয়েছে', amount: Number(t.overdue || 0), to: '/accounting/payables' },
+    { name: 'সাপ্লায়ার', when: 'মেয়াদ পেরিয়েছে', overdue: true, amount: Number(t.overdue || 0), to: '/accounting/payables' },
     { name: 'সাপ্লায়ার', when: '৭ দিনের মধ্যে', amount: Number(t.due_soon || 0), to: '/accounting/payables' },
     ...salary.filter(s => s.due_date <= addDays(today, 7)).map(s => ({
-      name: `বেতন ${s.month}/${s.year}`, when: s.due_date < today ? 'মেয়াদ পেরিয়েছে' : fmtDate(s.due_date), amount: s.amount, to: '/admin/salary-pay',
+      name: `বেতন ${s.month}/${s.year}`, overdue: s.due_date < today, when: s.due_date < today ? 'মেয়াদ পেরিয়েছে' : fmtDate(s.due_date), amount: s.amount, to: '/admin/salary-pay',
     })),
   ].filter(i => i.amount > 0)
+  // অগ্রাধিকার: ১ মেয়াদোত্তীর্ণ, ২ কিস্তি ও বেতন, ৩ ভাড়া/বিল/সাপ্লায়ার, ৪ অন্যান্য
+  const rank = i => i.overdue ? 1 : /কিস্তি|বেতন/.test(i.name) ? 2 : /ভাড়া|বিল|সাপ্লায়ার/.test(i.name) ? 3 : 4
+  items.sort((a, b) => rank(a) - rank(b))
   const later = salary.filter(s => s.due_date > addDays(today, 7) && s.amount > 0)
 
   const total = items.reduce((s, i) => s + i.amount, 0)
@@ -47,7 +50,7 @@ export default function FreeCashCard({ cash, billDues, payables, nonce }) {
       {free < 0 && <p className="text-xs text-red-600">রোজ প্রায় {fmtMoney(Math.ceil(-free / workDays))} জোগাড় করতে হবে</p>}
       {items.map((i, k) => (
         <Link key={k} to={i.to} className="flex justify-between gap-2 text-sm text-gray-700 dark:text-gray-200">
-          <span>{i.name} · {i.when}</span><span className="font-semibold">{fmtMoney(i.amount)}</span>
+          <span>{k + 1}. {i.name} · {i.when}</span><span className="font-semibold">{fmtMoney(i.amount)}</span>
         </Link>
       ))}
       {later.map(s => (

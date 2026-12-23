@@ -418,6 +418,7 @@ const { startRecurringExpenseJob } = require('./jobs/recurringExpense.job');   /
 const { startPendingOrderReminderJob } = require('./jobs/pendingOrderReminder.job');   // ← নতুন (ই-কমার্স pending অর্ডার রিমাইন্ডার)
 const { startAbsentDeductionJob }     = require('./jobs/absentDeduction.job');
 const { startUnpaidSalaryReminderJob } = require('./jobs/unpaidSalaryReminder.job');
+const { startBillReminderJob } = require('./jobs/billReminder.job');
 
 
 // ============================================================
@@ -479,6 +480,7 @@ seedPlatformStaffFromEnv();
         startPendingOrderReminderJob();   // ← নতুন (প্রতি ৪ ঘণ্টা, শুধু দিনে)
         startAbsentDeductionJob();   // আবেদন ছাড়া অনুপস্থিতির বেতন কর্তন
         startUnpaidSalaryReminderJob();   // গত মাসের বেতন বাকি থাকলে Admin/Manager-কে রিমাইন্ডার
+        startBillReminderJob();   // দেনার ৩ দিন আগে ও মুক্ত ক্যাশ ঘাটতিতে Admin-কে রিমাইন্ডার
 
         logger.info('✅ Background jobs চালু হয়েছে');
 
