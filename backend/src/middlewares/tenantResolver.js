@@ -66,7 +66,10 @@ const getTenantById = async (tenantId) => {
   }
 
   const result = await query(
-    `SELECT id, slug, company_name, status, plan, trial_ends_at, subscription_ends_at FROM tenants WHERE id = $1`,
+    `SELECT id, slug, company_name, status, plan, trial_ends_at, subscription_ends_at,
+            (SELECT MIN(i.period_start) FROM tenant_invoices i WHERE i.tenant_id = tenants.id
+              AND i.status IN ('pending','overdue') AND i.seat_breakdown->0->>'kind' = 'installment') AS unpaid_since
+     FROM tenants WHERE id = $1`,
     [tenantId]
   );
 

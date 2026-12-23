@@ -72,6 +72,25 @@ router.post  ('/tenants',                  ctrl.createTenant);
 router.get   ('/tenants/:tenantId',        ctrl.getTenantDetails);
 router.patch ('/tenants/:tenantId/status', ctrl.updateTenantStatus);
 router.patch ('/tenants/:tenantId/plan',   ctrl.updateTenantPlan);
+router.get('/installments', async (req, res) => {
+  try {
+    res.json({ success: true, data: await require('../services/billing.service').listDueInstallments() });
+  } catch (err) {
+    console.error('[installments.list]', err);
+    res.status(500).json({ success: false, message: 'সার্ভারে সমস্যা হয়েছে।' });
+  }
+});
+router.post('/installments/:id/paid', async (req, res) => {
+  try {
+    const row = await require('../services/billing.service').markInstallmentPaid(req.params.id);
+    if (!row) return res.status(404).json({ success: false, message: 'বকেয়া কিস্তি পাওয়া যায়নি।' });
+    require('../middlewares/tenantResolver').clearTenantCache();
+    res.json({ success: true });
+  } catch (err) {
+    console.error('[installments.paid]', err);
+    res.status(500).json({ success: false, message: 'সার্ভারে সমস্যা হয়েছে।' });
+  }
+});
 router.post  ('/tenants/:tenantId/reset-admin-password', ctrl.resetTenantAdminPassword); // ✅ Phase 3 TICKET-06
 router.delete('/tenants/:tenantId',        ctrl.deleteTenant);
 

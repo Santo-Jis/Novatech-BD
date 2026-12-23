@@ -413,7 +413,6 @@ const { startSessionCleanupJob }    = require('./jobs/sessionCleanup.job');
 const { startAccountDeletionJob }   = require('./jobs/accountDeletion.job');   // ← নতুন
 const { startPostCleanupJob }        = require('./jobs/postCleanup.job');       // ✅ NEW (Redesign Phase ১.৯ — প্রাইভেসি)
 const { startNotificationScheduleJob } = require('./jobs/notificationSchedule.job');   // ← নতুন
-const { startTenantInvoiceJob }      = require('./jobs/tenantInvoice.job');   // ← নতুন (বিলিং)
 const { startCommissionReconciliationJob } = require('./jobs/commissionReconciliation.job');   // ← নতুন (Phase ১, commission ledger)
 const { startRecurringExpenseJob } = require('./jobs/recurringExpense.job');   // নির্দিষ্ট মাসিক খরচ
 const { startPendingOrderReminderJob } = require('./jobs/pendingOrderReminder.job');   // ← নতুন (ই-কমার্স pending অর্ডার রিমাইন্ডার)
@@ -474,7 +473,7 @@ seedPlatformStaffFromEnv();
         startAccountDeletionJob();   // ← নতুন
         startPostCleanupJob();       // ✅ NEW (Redesign Phase ১.৯)
         startNotificationScheduleJob();   // ← নতুন
-        startTenantInvoiceJob();   // ← নতুন (বিলিং)
+        // মাস-শেষের ইনভয়েস বন্ধ: বিল এখন অগ্রিম (services/purchaseLedger.service.js)
         startCommissionReconciliationJob();   // ← নতুন (Phase ১, commission ledger)
         startRecurringExpenseJob();   // প্রতিদিন ভোর ৪টা
         startPendingOrderReminderJob();   // ← নতুন (প্রতি ৪ ঘণ্টা, শুধু দিনে)

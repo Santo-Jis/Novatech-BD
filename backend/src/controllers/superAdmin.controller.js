@@ -283,9 +283,12 @@ const updateTenantPlan = async (req, res) => {
          max_employees = $2,
          max_customers = $3,
          ai_tokens_monthly = $4,
-         subscription_ends_at = (CASE WHEN status = 'active' AND plan::text = $6::text
-                                 THEN GREATEST(COALESCE(subscription_ends_at, NOW()), NOW())
-                                 ELSE NOW() END) + INTERVAL '30 days',
+         subscription_ends_at = CASE
+                                 WHEN status = 'active' AND plan::text = $6::text
+                                   THEN GREATEST(COALESCE(subscription_ends_at, NOW()), NOW()) + INTERVAL '30 days'
+                                 WHEN status = 'active'
+                                   THEN GREATEST(COALESCE(subscription_ends_at, NOW()), NOW() + INTERVAL '30 days')
+                                 ELSE NOW() + INTERVAL '30 days' END,
          status = CASE WHEN status IN ('trial', 'trial_expired') THEN 'active' ELSE status END,
          first_activated_at = COALESCE(first_activated_at, NOW()),
          updated_at = NOW()

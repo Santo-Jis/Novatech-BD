@@ -95,6 +95,22 @@ export const COMMITMENT_DISCOUNTS = [
   { years: 2, discountPct: 25, label: '২ বছরের লাইসেন্সে ২৫% ছাড়' },
 ]
 
+// ৪০% অগ্রিম + মাসিক কিস্তিতে ছাড় অর্ধেক
+export const ADVANCE_PCT = 40
+
+// ⚠️ backend/src/services/purchaseLedger.service.js-এর সূত্রের সাথে এক রাখতে হবে
+export function quotePurchase(monthly, cycle) {
+  const installment = cycle.endsWith('_inst')
+  const years = cycle === 'monthly' ? 0 : Number(cycle[0])
+  const full = COMMITMENT_DISCOUNTS.find(d => d.years === years)?.discountPct || 0
+  const discountPct = installment ? full / 2 : full
+  const months = years ? years * 12 : 1
+  const total = Math.round(monthly * months * (1 - discountPct / 100))
+  const payNow = installment ? Math.round(total * ADVANCE_PCT / 100) : total
+  const each = installment ? Math.floor((total - payNow) / months) : 0
+  return { total, payNow, each, months: installment ? months : 0, discountPct }
+}
+
 export function formatTaka(amount) {
   if (amount === 0) return 'ফ্রি'
   return `৳${Number(amount).toLocaleString('bn-BD')}`
@@ -116,7 +132,11 @@ export const PRICING_FAQ = [
   },
   {
     q: 'প্ল্যান পরে আপগ্রেড/ডাউনগ্রেড করা যাবে?',
-    a: 'হ্যাঁ, যেকোনো সময় প্ল্যান পরিবর্তন করা যায়। আপগ্রেড করলে পরের বিলিং সাইকেল থেকে নতুন রেট কার্যকর হয়; কোনো ডেটা হারানোর ঝুঁকি নেই।',
+    a: 'হ্যাঁ, যেকোনো সময় প্ল্যান পরিবর্তন করা যায়, সাথে সাথেই কার্যকর হয়। আগের প্ল্যানের অব্যবহৃত টাকা নতুন প্ল্যানে বাড়তি দিন হিসেবে যোগ হয়; কোনো ডেটা হারায় না।',
+  },
+  {
+    q: 'বার্ষিক প্ল্যানের টাকা কি কিস্তিতে দেওয়া যায়?',
+    a: 'হ্যাঁ। পুরো টাকা একবারে দিলে পূর্ণ ছাড় (১ বছরে ১৫%, ২ বছরে ২৫%)। ৪০% অগ্রিম দিয়ে বাকিটা মাসিক কিস্তিতে দিলে ছাড় অর্ধেক (৭.৫% ও ১২.৫%)।',
   },
   {
     q: 'বার্ষিক ছাড় ও রেট-লক কীভাবে কাজ করে?',

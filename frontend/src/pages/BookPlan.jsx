@@ -10,7 +10,7 @@ import {
 import api from '../api/axios'
 import { useAuthStore } from '../store/auth.store'
 import SEO from '../components/SEO'
-import { PLANS, PLAN_ORDER, COMMITMENT_DISCOUNTS, formatTaka } from '../constants/planPricing'
+import { PLANS, PLAN_ORDER, COMMITMENT_DISCOUNTS, ADVANCE_PCT, quotePurchase, formatTaka } from '../constants/planPricing'
 import './AuthPages.css'
 
 // ============================================================
@@ -112,6 +112,7 @@ export default function BookPlan() {
     BILLING_CYCLES.some((c) => c.key === searchParams.get('cycle')) ? searchParams.get('cycle') : 'monthly'
   )
   const [seats, setSeats] = useState({ sr: 2, manager: 1 })
+  const [inst, setInst] = useState(false) // ৪০% অগ্রিম + কিস্তি
   const [slugStatus, setSlugStatus] = useState(null)
   const [division, setDivision] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -171,9 +172,8 @@ export default function BookPlan() {
       const qty = Number(seats[pricingKey] || 0)
       if (roleData && qty > 0) monthly += roleData.price * qty
     })
-    const discountPct = BILLING_CYCLES.find((c) => c.key === cycle)?.discountPct || 0
-    return { monthly, discounted: Math.round(monthly * (1 - discountPct / 100)), discountPct }
-  }, [planData, seats, cycle])
+    return { monthly, ...quotePurchase(monthly, inst && cycle !== 'monthly' ? `${cycle}_inst` : cycle) }
+  }, [planData, seats, cycle, inst])
 
   const goNext = () => {
     if (currentStepKey === 'company') {
@@ -211,8 +211,7 @@ export default function BookPlan() {
       const payload = {
         requested_plan: plan,
         seat_counts: seatCounts,
-        billing_cycle: cycle,
-        estimated_total_paisa: pricing.discounted * 100,
+        billing_cycle: inst && cycle !== 'monthly' ? `${cycle}_inst` : cycle,
         contact_name: formData.contact_name,
         contact_phone: formData.contact_phone,
         contact_email: formData.contact_email || null,
@@ -396,12 +395,21 @@ export default function BookPlan() {
                         </button>
                       ))}
                     </div>
+                    {cycle !== 'monthly' && (
+                      <div className="zx-cycle-row" style={{ marginTop: 10 }}>
+                        <button type="button" onClick={() => setInst(false)} className={`zx-cycle-btn${!inst ? ' zx-selected' : ''}`}>পুরো টাকা একবারে</button>
+                        <button type="button" onClick={() => setInst(true)} className={`zx-cycle-btn${inst ? ' zx-selected' : ''}`}>{ADVANCE_PCT}% অগ্রিম + কিস্তি</button>
+                      </div>
+                    )}
                     <div className="zx-price-box" style={{ marginTop: 16 }}>
-                      <span className="zx-price-box-label">আনুমানিক মাসিক বিল</span>
-                      <span className="zx-price-box-value">{formatTaka(pricing.discounted)}</span>
+                      <span className="zx-price-box-label">{cycle === 'monthly' ? 'প্রতি মাসে অগ্রিম' : 'মোট বিল'}</span>
+                      <span className="zx-price-box-value">{formatTaka(pricing.total)}</span>
                     </div>
                     {pricing.discountPct > 0 && (
-                      <p className="zx-price-savings">{formatTaka(pricing.monthly)} থেকে {pricing.discountPct}% ছাড়</p>
+                      <p className="zx-price-savings">{pricing.discountPct}% ছাড় ধরা হয়েছে</p>
+                    )}
+                    {pricing.months > 0 && (
+                      <p className="zx-price-savings">এখন {formatTaka(pricing.payNow)}, তারপর প্রতি মাসে {formatTaka(pricing.each)} করে {pricing.months.toLocaleString('bn-BD')} কিস্তি</p>
                     )}
                   </div>
                 </div>
@@ -553,6 +561,7 @@ export default function BookPlan() {
                   <div className="zx-section-card">
                     <p className="zx-section-title"><FiCreditCard /> পেমেন্ট</p>
                     <div className="zx-payment-block">
+                      এখন পাঠাতে হবে <strong>{formatTaka(pricing.payNow)}</strong>।{' '}
                       bKash/Nagad Merchant: <strong>01309540282</strong> নম্বরে
                       &quot;Send Money&quot; করে TrxID নিচে লিখুন। TrxID যাচাই করেই আমরা activate করবো।
                     </div>

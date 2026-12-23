@@ -151,11 +151,23 @@ export default function Billing() {
   const [downloadingId, setDownloadingId]     = useState(null)
 
   useEffect(() => {
-    api.get('/admin/billing/invoices', { params: { limit: 12 } })
+    api.get('/admin/billing/invoices', { params: { limit: 50 } })
       .then((res) => setInvoices(res.data.data.invoices))
       .catch(() => {})
       .finally(() => setInvoicesLoading(false))
   }, [])
+
+  // কিস্তির TrxID জমা
+  const payInstallment = async (inv) => {
+    const trx = window.prompt(`bKash/Nagad 01309540282 নম্বরে ${formatTaka(inv.total_amount)} Send Money করে TrxID লিখুন`)
+    if (!trx) return
+    try {
+      await api.post(`/admin/billing/invoices/${inv.id}/pay`, { trx_id: trx })
+      setInvoices((list) => list.map((i) => (i.id === inv.id ? { ...i, trx_id: trx } : i)))
+    } catch (err) {
+      window.alert(err.response?.data?.message || 'জমা দেওয়া যায়নি।')
+    }
+  }
 
   // ⚠️ auth token in-memory-তে থাকে (api/axios.js), plain <a href> বা
   // window.open()-এ Authorization হেডার যাবে না — তাই axios দিয়ে blob
@@ -431,7 +443,7 @@ export default function Billing() {
         ) : invoices.length === 0 ? (
           <p className="text-sm text-pf-text-secondary flex items-start gap-1.5">
             <FiFileText size={14} className="mt-0.5 shrink-0" />
-            এখনো কোনো ইনভয়েস তৈরি হয়নি — প্রতি মাসের ১ তারিখে নতুন ইনভয়েস তৈরি হয়।
+            এখনো কোনো ইনভয়েস নেই — প্ল্যান কেনা অনুমোদন হলে এখানে দেখাবে।
           </p>
         ) : (
           <div className="space-y-2">
@@ -442,6 +454,11 @@ export default function Billing() {
                   <div>
                     <p className="text-pf-text-primary font-medium">{fmtDate(inv.period_start)}</p>
                     <p className={`text-xs ${st.color}`}>{st.label} · {inv.invoice_number}</p>
+                    {inv.kind === 'installment' && inv.status !== 'paid' && (
+                      inv.trx_id
+                        ? <p className="text-xs text-pf-text-muted">TrxID {inv.trx_id} — যাচাই চলছে</p>
+                        : <button onClick={() => payInstallment(inv)} className="text-xs font-medium text-pf-primary-700 hover:underline">টাকা পাঠিয়ে TrxID দিন</button>
+                    )}
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="font-pf-mono text-pf-text-primary">{formatTaka(inv.total_amount)}</span>

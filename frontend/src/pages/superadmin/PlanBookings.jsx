@@ -21,6 +21,33 @@ function formatTaka(paisa) {
   return `৳${(paisa / 100).toLocaleString('bn-BD')}`
 }
 
+const CYCLE_LABELS = { monthly: 'মাসিক', '1yr': '১ বছর (একবারে)', '2yr': '২ বছর (একবারে)', '1yr_inst': '১ বছর (কিস্তি)', '2yr_inst': '২ বছর (কিস্তি)' }
+
+function DueInstallments() {
+  const [rows, setRows] = useState([])
+  const load = () => superAdminApi.get('/installments').then((r) => setRows(r.data.data || [])).catch(() => {})
+  useEffect(() => { load() }, [])
+  if (!rows.length) return null
+  const markPaid = async (row) => {
+    if (!window.confirm(`${row.company_name}: টাকা পেয়েছেন?`)) return
+    try { await superAdminApi.post(`/installments/${row.id}/paid`); load() } catch { /* interceptor toast */ }
+  }
+  return (
+    <div className="bg-pf-bg-surface border border-pf-border rounded-xl p-4 space-y-2">
+      <p className="font-semibold text-pf-text-primary text-sm">বাকি কিস্তি</p>
+      {rows.map((r) => (
+        <div key={r.id} className="flex items-center justify-between gap-3 text-xs">
+          <span className="text-pf-text-primary">
+            {r.company_name} · {r.label} · {formatTaka(r.total_amount)} · {new Date(r.period_start).toLocaleDateString('bn-BD')}
+            {r.trx_id && <span className="font-pf-mono"> · TrxID {r.trx_id}</span>}
+          </span>
+          <button onClick={() => markPaid(r)} className="px-2.5 py-1 rounded-lg bg-pf-primary-700 text-white font-semibold">পেয়েছি</button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export default function PlanBookings() {
   const [status, setStatus] = useState('pending')
   const [bookings, setBookings] = useState([])
@@ -108,6 +135,8 @@ export default function PlanBookings() {
         </div>
       )}
 
+      <DueInstallments />
+
       <div className="flex gap-2">
         {STATUS_TABS.map((t) => (
           <button
@@ -157,8 +186,8 @@ export default function PlanBookings() {
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="font-pf-mono text-sm font-semibold text-pf-primary-700">{formatTaka(b.estimated_total_paisa)}/মাস (আনুমানিক)</p>
-                    <p className="text-xs text-pf-text-muted">{b.billing_cycle === 'monthly' ? 'মাসিক' : b.billing_cycle}</p>
+                    <p className="font-pf-mono text-sm font-semibold text-pf-primary-700">{formatTaka((b.estimated_total_paisa || 0) / 100)} পাওয়ার কথা</p>
+                    <p className="text-xs text-pf-text-muted">{CYCLE_LABELS[b.billing_cycle] || b.billing_cycle}</p>
                   </div>
                 </div>
 

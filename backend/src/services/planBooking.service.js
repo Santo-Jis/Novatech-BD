@@ -1,6 +1,7 @@
 const bcrypt  = require('bcryptjs');
-const { PLAN_TIER_DEFAULTS, getFallbackRate } = require('../constants/planRates');
+const { PLAN_TIER_DEFAULTS } = require('../constants/planRates');
 const { syncSeats, BOOKABLE_ROLES } = require('./seatRates.service');
+const { CYCLES, quotePurchase, recordPurchase } = require('./purchaseLedger.service');
 const { seedTenantSettings } = require('./tenantSettingsSeed');
 const crypto  = require('crypto');
 const { query, withTransaction } = require('../config/db');
@@ -90,19 +91,6 @@ const isValidSlug = (slug) => /^[a-z0-9-]{3,30}$/.test(slug);
 // planPricing.js-এর PLANS-এর সাথে duplicate না করে backend-এ শুধু rate-lock
 // এর জন্য ন্যূনতম দরকারি সংখ্যাটাই রাখা হলো (৳/সিট/মাস, role অনুযায়ী,
 // প্ল্যান-টায়ার অনুযায়ী) — approve করার সময় tenant_seats.rate_locked-এ বসবে।
-// রেটের একমাত্র উৎস constants/planRates.js
-const CYCLE_DISCOUNT = { monthly: 0, '1yr': 15, '2yr': 25 };
-
-// মাসিক আনুমানিক বিল (ছাড়সহ) — ক্লায়েন্টের পাঠানো অঙ্কের উপর ভরসা না করে সার্ভারেই হিসাব
-const estimateMonthlyPaisa = (plan, seatCounts, cycle) => {
-  let total = getFallbackRate(plan, 'admin') || 0;
-  for (const role of BOOKABLE_ROLES) {
-    total += (getFallbackRate(plan, role) || 0) * (Number(seatCounts?.[role]) || 0);
-  }
-  return Math.round(total * (1 - CYCLE_DISCOUNT[cycle] / 100)) * 100;
-};
-
-const BILLING_CYCLE_DAYS = { monthly: 30, '1yr': 365, '2yr': 730 };
 
 const logAudit = async (action, targetId, details, ip) => {
   try {
@@ -136,7 +124,7 @@ const createBooking = async (payload) => {
   if (!requested_plan || !['standard', 'pro', 'max', 'erp'].includes(requested_plan)) {
     throw Object.assign(new Error('সঠিক প্ল্যান বেছে নিন (standard/pro/max/erp)।'), { status: 400 });
   }
-  if (!(billing_cycle in CYCLE_DISCOUNT)) {
+  if (!(Object.prototype.hasOwnProperty.call(CYCLES, billing_cycle))) {
     throw Object.assign(new Error('সঠিক বিলিং সাইকেল বেছে নিন।'), { status: 400 });
   }
   if (!contact_name || !contact_phone || !trx_id) {
@@ -163,7 +151,7 @@ const createBooking = async (payload) => {
         payment_method, trx_id)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
      RETURNING *`,
-    [tenant_id, requested_plan, JSON.stringify(seat_counts), billing_cycle, estimateMonthlyPaisa(requested_plan, seat_counts, billing_cycle),
+    [tenant_id, requested_plan, JSON.stringify(seat_counts), billing_cycle, quotePurchase(requested_plan, seat_counts, billing_cycle).payNow * 100,
      company_name, company_name_bn, slug, contact_name, contact_phone, contact_email,
      company_address, company_phone, company_email, billing_name, billing_email,
      industry, company_size, country, division, city, timezone, website, referral_source,
@@ -213,7 +201,6 @@ const approveBooking = async (id, { reviewerLabel = 'super-admin-key', adminNote
     throw Object.assign(new Error(`এই রিকোয়েস্ট আগেই "${booking.status}" হয়ে গেছে।`), { status: 409 });
   }
 
-  const subscriptionDays = BILLING_CYCLE_DAYS[booking.billing_cycle] || 30;
   const seatCounts = booking.seat_counts || {};
   const limits = PLAN_TIER_DEFAULTS[booking.requested_plan];
 
@@ -229,6 +216,9 @@ const approveBooking = async (id, { reviewerLabel = 'super-admin-key', adminNote
         throw Object.assign(new Error('এই বুকিং-এর tenant আর খুঁজে পাওয়া যায়নি।'), { status: 404 });
       }
       const before = tenantRes.rows[0];
+
+      // খাতায় তোলা + আগের প্ল্যানের অব্যবহৃত টাকা থাকলে বাড়তি দিন
+      const purchase = await recordPurchase(client, { tenantId: before.id, booking, before });
 
       const updated = await client.query(
         `UPDATE tenants SET
@@ -246,7 +236,7 @@ const approveBooking = async (id, { reviewerLabel = 'super-admin-key', adminNote
            updated_at = NOW()
          WHERE id = $8
          RETURNING *`,
-        [booking.requested_plan, String(subscriptionDays), booking.company_address, booking.company_phone,
+        [booking.requested_plan, String(purchase.days), booking.company_address, booking.company_phone,
          booking.company_email, booking.billing_name, booking.billing_email, booking.tenant_id,
          limits.max_employees, limits.max_customers, limits.ai_tokens_monthly, booking.requested_plan]
       );
@@ -286,7 +276,7 @@ const approveBooking = async (id, { reviewerLabel = 'super-admin-key', adminNote
                  $6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
          RETURNING *`,
         [booking.slug, booking.company_name, booking.company_name_bn, booking.requested_plan,
-         String(subscriptionDays), booking.company_address, booking.company_phone, booking.company_email,
+         String((CYCLES[booking.billing_cycle] || CYCLES.monthly).days), booking.company_address, booking.company_phone, booking.company_email,
          booking.billing_name, booking.billing_email, booking.industry, booking.company_size,
          booking.country, booking.division, booking.city, booking.timezone, booking.website,
          booking.referral_source,
@@ -294,6 +284,7 @@ const approveBooking = async (id, { reviewerLabel = 'super-admin-key', adminNote
       );
       tenant = tenantRes.rows[0];
       isNewTenant = true;
+      await recordPurchase(client, { tenantId: tenant.id, booking });
 
       await client.query(
         `INSERT INTO users (tenant_id, role, name_bn, name_en, email, phone, password_hash, status, join_date)

@@ -169,11 +169,38 @@ export default function AdminLayout() {
   // ট্রায়াল শেষ — পুরো প্যানেলের বদলে শুধু আপগ্রেড স্ক্রিন (sidebar/nav-সহ
   // কিছুই দেখানো হয় না, "ভিতরে ঢুকতে হলে পেইডে যেতে হবে")
   const subExpired = billing.subscription_state === 'expired'
-  const graceEnds = billing.subscription_ends_at
-    ? new Date(new Date(billing.subscription_ends_at).getTime() + (billing.grace_days || 0) * 86400000)
+  const due = billing.due_installment
+  const payDue = async () => {
+    const trx = window.prompt(`bKash/Nagad 01309540282 নম্বরে ৳${due.total_amount.toLocaleString('bn-BD')} Send Money করে TrxID লিখুন`)
+    if (!trx) return
+    try {
+      await api.post(`/admin/billing/invoices/${due.id}/pay`, { trx_id: trx })
+      setBilling((b) => ({ ...b, due_installment: { ...due, trx_id: trx } }))
+    } catch (err) {
+      window.alert(err.response?.data?.message || 'জমা দেওয়া যায়নি।')
+    }
+  }
+  const dueText = due && (due.trx_id
+    ? `কিস্তির TrxID ${due.trx_id} যাচাই চলছে।`
+    : `কিস্তি ৳${due.total_amount.toLocaleString('bn-BD')} বাকি। টাকা দিতে এখানে চাপুন।`)
+  const lockFrom = due ? due.period_start : billing.subscription_ends_at
+  const graceEnds = lockFrom
+    ? new Date(new Date(lockFrom).getTime() + (billing.grace_days || 0) * 86400000)
     : null
 
   // রিনিউ পেজ (/book-plan) এই layout-এর বাইরে, তাই ওটা খোলা থাকে
+  if (subExpired && due) {
+    return (
+      <div className="min-h-screen w-full bg-gray-50 dark:bg-slate-900 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white dark:bg-slate-800 rounded-2xl shadow-lg p-8 text-center">
+          <h1 className="text-lg font-bold text-gray-800 dark:text-white mb-4">কিস্তি বাকি থাকায় অ্যাপ বন্ধ</h1>
+          <button onClick={due.trx_id ? undefined : payDue} className="w-full bg-primary text-white font-medium py-3 rounded-xl mb-3">{dueText}</button>
+          <button onClick={logout} className="text-sm text-gray-500 dark:text-gray-400 hover:underline">লগ-আউট করুন</button>
+        </div>
+      </div>
+    )
+  }
+
   if (trialExpired || subExpired) {
     return (
       <div className="min-h-screen w-full bg-gray-50 dark:bg-slate-900 flex items-center justify-center p-4">
@@ -287,8 +314,8 @@ export default function AdminLayout() {
       {/* Main Content */}
       <main className="p-4">
         {billing.subscription_state === 'grace' && graceEnds && (
-          <button onClick={() => navigate('/book-plan')} className="w-full mb-3 rounded-xl bg-amber-100 text-amber-800 text-sm p-3 text-left">
-            ⚠️ সাবস্ক্রিপশনের মেয়াদ শেষ। {graceEnds.toLocaleDateString('bn-BD')} এর পর অ্যাপ বন্ধ হয়ে যাবে। রিনিউ করতে এখানে চাপুন।
+          <button onClick={due ? (due.trx_id ? undefined : payDue) : () => navigate('/book-plan')} className="w-full mb-3 rounded-xl bg-amber-100 text-amber-800 text-sm p-3 text-left">
+            ⚠️ {due ? dueText : 'সাবস্ক্রিপশনের মেয়াদ শেষ।'} {graceEnds.toLocaleDateString('bn-BD')} এর পর অ্যাপ বন্ধ হয়ে যাবে।{!due && ' রিনিউ করতে এখানে চাপুন।'}
           </button>
         )}
         {billing.ai_quota_exhausted && (

@@ -65,6 +65,19 @@ router.get('/billing/summary', auth, isAdmin, getBillingSummary);
 // ── Invoice History (Admin only, READ-ONLY) — jobs/tenantInvoice.job.js এর রেকর্ড ──
 router.get('/billing/invoices',        auth, isAdmin, getInvoices);
 router.get('/billing/invoices/:id/pdf', auth, isAdmin, downloadInvoicePdf);
+router.post('/billing/invoices/:id/pay', auth, isAdmin, async (req, res) => {
+    const trx = String(req.body?.trx_id || '').trim();
+    if (trx.length < 4 || trx.length > 60) return res.status(400).json({ success: false, message: 'সঠিক TrxID দিন।' });
+    try {
+        const ok = await require('../services/billing.service').submitInstallmentTrx(req.tenantId, req.params.id, trx);
+        return ok
+            ? res.json({ success: true, message: 'TrxID জমা হয়েছে, যাচাই করে পরিশোধিত দেখানো হবে।' })
+            : res.status(404).json({ success: false, message: 'বকেয়া ইনভয়েস পাওয়া যায়নি।' });
+    } catch (err) {
+        console.error('[billing.pay]', err);
+        return res.status(500).json({ success: false, message: 'সার্ভারে সমস্যা হয়েছে।' });
+    }
+});
 
 // ── Tenant Status (lightweight, trial-expiry গেটের জন্য) ──
 router.get('/tenant-status', auth, isAdmin, getTenantStatus);

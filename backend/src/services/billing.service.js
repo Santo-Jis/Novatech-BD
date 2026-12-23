@@ -111,7 +111,8 @@ const listInvoices = async (tenantId, { page = 1, limit = PAGE_SIZE_DEFAULT } = 
 
   const [rowsResult, countResult] = await Promise.all([
     query(
-      `SELECT id, invoice_number, period_start, period_end, plan, total_amount, status, paid_at, created_at
+      `SELECT id, invoice_number, period_start, period_end, plan, total_amount, status, paid_at, created_at,
+              seat_breakdown->0->>'kind' AS kind, seat_breakdown->0->>'trx_id' AS trx_id
        FROM tenant_invoices
        WHERE tenant_id = $1
        ORDER BY period_start DESC
@@ -232,19 +233,65 @@ const generateInvoicePdfBuffer = (invoice) => {
 // ============================================================
 const getTenantStatus = async (tenantId) => {
   const result = await query(
-    `SELECT status, trial_ends_at, subscription_ends_at FROM tenants WHERE id = $1`,
+    `SELECT status, trial_ends_at, subscription_ends_at,
+            (SELECT MIN(i.period_start) FROM tenant_invoices i WHERE i.tenant_id = tenants.id
+              AND i.status IN ('pending','overdue') AND i.seat_breakdown->0->>'kind' = 'installment') AS unpaid_since
+     FROM tenants WHERE id = $1`,
     [tenantId]
   );
   const tenant = result.rows[0];
   if (!tenant) return null;
   const quota = await getAIQuota(tenantId);
+  // বকেয়া কিস্তি থাকলে সবচেয়ে পুরনোটা — লক স্ক্রিন/ব্যানার থেকে সরাসরি TrxID দেওয়ার জন্য
+  let dueInstallment = null;
+  if (tenant.unpaid_since && new Date(tenant.unpaid_since) <= new Date()) {
+    const due = await query(
+      `SELECT id, total_amount, period_start, seat_breakdown->0->>'trx_id' AS trx_id FROM tenant_invoices
+       WHERE tenant_id = $1 AND status IN ('pending','overdue') AND seat_breakdown->0->>'kind' = 'installment'
+       ORDER BY period_start LIMIT 1`,
+      [tenantId]
+    );
+    dueInstallment = due.rows[0] || null;
+  }
   return {
     ...tenant,
+    due_installment: dueInstallment,
     subscription_state: getSubscriptionState(tenant),
     grace_days: GRACE_DAYS,
     ai_quota_exhausted: quota.limit > 0 && quota.exhausted,
   };
 };
 
-module.exports = { getBillingSummary, listInvoices, getInvoiceById, generateInvoicePdfBuffer, getTenantStatus };
+// কিস্তির টাকা পাঠিয়ে TrxID জমা — Super Admin যাচাই করে 'paid' করবে
+const submitInstallmentTrx = async (tenantId, invoiceId, trxId) => {
+  const result = await query(
+    `UPDATE tenant_invoices SET seat_breakdown = jsonb_set(seat_breakdown, '{0,trx_id}', to_jsonb($3::text))
+     WHERE id = $1 AND tenant_id = $2 AND status IN ('pending','overdue') RETURNING id`,
+    [invoiceId, tenantId, trxId]
+  );
+  return result.rows.length > 0;
+};
+
+const listDueInstallments = async () => {
+  const result = await query(
+    `SELECT i.id, i.period_start, i.total_amount, i.plan, t.company_name,
+            i.seat_breakdown->0->>'role' AS label, i.seat_breakdown->0->>'trx_id' AS trx_id
+     FROM tenant_invoices i JOIN tenants t ON t.id = i.tenant_id
+     WHERE i.status IN ('pending','overdue') AND i.seat_breakdown->0->>'kind' = 'installment'
+       AND (i.period_start <= CURRENT_DATE + 7 OR i.seat_breakdown->0->>'trx_id' IS NOT NULL)
+     ORDER BY (i.seat_breakdown->0->>'trx_id') IS NULL, i.period_start LIMIT 200`
+  );
+  return result.rows;
+};
+
+const markInstallmentPaid = async (invoiceId) => {
+  const result = await query(
+    `UPDATE tenant_invoices SET status = 'paid', paid_at = NOW()
+     WHERE id = $1 AND status IN ('pending','overdue') RETURNING id, tenant_id`,
+    [invoiceId]
+  );
+  return result.rows[0] || null;
+};
+
+module.exports = { submitInstallmentTrx, listDueInstallments, markInstallmentPaid, getBillingSummary, listInvoices, getInvoiceById, generateInvoicePdfBuffer, getTenantStatus };
 
