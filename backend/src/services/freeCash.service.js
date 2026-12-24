@@ -1,6 +1,6 @@
 // মুক্ত ক্যাশের একমাত্র হিসাব — ড্যাশবোর্ড কার্ড ও সকালের রিমাইন্ডার দুটোই এখান থেকে নেয়।
 // মুক্ত ক্যাশ = ক্যাশ − (বকেয়া খরচ + ৭ দিনের নিয়মিত খরচ + বেতন + তারিখওয়ালা ধার + সাপ্লায়ার)
-const { query } = require('../config/db');
+const { query, withTransaction } = require('../config/db');
 const { getCashBalance } = require('../controllers/admin.controller');
 const { getPayablesHealth } = require('./payablesHealth.service');
 const { getSalaryOutlook } = require('./salaryOutlook.service');
@@ -29,7 +29,7 @@ const getFreeCash = async (tenantId, today = todayBD()) => {
                  FROM recurring_expenses r WHERE r.tenant_id = $1`, [tenantId]),
         getPayablesHealth({ tenantId }),
         getSalaryOutlook(tenantId),
-        listLenders(null, tenantId),
+        withTransaction((client) => listLenders(client, tenantId)),
         cashOf(tenantId),
     ]);
     return buildFreeCash({
