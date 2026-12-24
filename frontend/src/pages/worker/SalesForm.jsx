@@ -2,6 +2,8 @@ import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import api from '../../api/axios'
 import { useAppStore } from '../../store/app.store'
+import { useAuthStore } from '../../store/auth.store'
+import { saveOfflineReceipt, tempRef } from '../../utils/offlineReceipt'
 import toast from 'react-hot-toast'
 import { FiMinus, FiPlus, FiCheck, FiPackage, FiChevronDown, FiChevronUp, FiWifiOff } from 'react-icons/fi'
 import { enqueue, saveCache, getCache } from '../../api/offlineQueue'
@@ -263,6 +265,7 @@ function StockAlert({ lines, onFixAll, onShowProducts, boxRef }) {
 // ─── MAIN COMPONENT ────────────────────────────────────────
 export default function SalesForm() {
   const { id: customerId }    = useParams()
+  const authUser = useAuthStore(st => st.user)
   const [searchParams]         = useSearchParams()
   const visitId                = searchParams.get('visit_id')
   const navigate               = useNavigate()
@@ -717,6 +720,7 @@ export default function SalesForm() {
           })
         }
 
+        const saleKey = crypto.randomUUID()
         await enqueue({
           type: 'SALE',
           payload: {
@@ -734,7 +738,7 @@ export default function SalesForm() {
             _receipt_photo_base64: receiptPhotoBase64 || undefined,
             // Idempotency key — retry-তে duplicate invoice প্রতিরোধ
             // crypto.randomUUID() — browser built-in, cryptographically secure UUID v4
-            idempotency_key: crypto.randomUUID(),
+            idempotency_key: saleKey,
             // offline summary (UI তে দেখানোর জন্য)
             _customer_name: customer?.shop_name,
             _total:         netAmount,
@@ -744,11 +748,29 @@ export default function SalesForm() {
         // পরের অফলাইন বিক্রয়ে যেন এই পরিমাণ বাদ দিয়ে স্টক দেখায় (ledger sync না হওয়া পর্যন্ত)
         commitStockCache(items)
 
+        // 🧾 ফোনেই দেখানো/প্রিন্ট/শেয়ারের জন্য অস্থায়ী রসিদ (ব্যর্থ হলেও বিক্রয় আটকাবে না)
+        let receiptId = null
+        try {
+          const createdAt = Date.now()
+          receiptId = saveOfflineReceipt({
+            key: saleKey, kind: 'sale', ref: tempRef(createdAt, saleKey), created_at: createdAt,
+            customer_name: customer?.shop_name, customer_phone: customer?.phone,
+            sr_name: authUser?.name_bn || authUser?.name_en,
+            items: products.filter(p => selected[p.id]).map(p => ({ name: p.name, qty: selected[p.id], price: calcFinalPrice(p) })),
+            free_items: (promoPreview?.free_items || []).map(f => ({ name: f.name, qty: f.qty })),
+            subtotal: totalAmount, promo_discount: promotionDiscount, credit_discount: creditDiscount,
+            vat: vatAmount, total: netAmount,
+            payment_method: paymentMethod,
+            cash_received: paymentMethod === 'partial' ? cashNowNum : (paymentMethod === 'cash' ? netAmount : 0),
+            due: dueAmount,
+          })
+        } catch { /* ignore */ }
+
         toast.success('✅ বিক্রয় offline এ সংরক্ষিত হয়েছে! নেটওয়ার্ক ফিরলে sync হবে।', {
           duration: 5000,
           icon: '📶',
         })
-        navigate('/worker/customers')
+        navigate(receiptId ? `/worker/receipts/${receiptId}` : '/worker/customers')
       } catch {
         toast.error('Offline save ব্যর্থ হয়েছে।')
       } finally {

@@ -20,6 +20,8 @@ import toast from 'react-hot-toast'
 import Camera from '../../components/Camera'
 import { enqueue, saveCache, getCache } from '../../api/offlineQueue'
 import { useAppStore } from '../../store/app.store'
+import { useAuthStore } from '../../store/auth.store'
+import { saveOfflineReceipt, tempRef } from '../../utils/offlineReceipt'
 
 // ─── GPS helper ───────────────────────────────────────────────
 function getGPS() {
@@ -165,6 +167,7 @@ function CollectionHoldButton({ onDone, disabled }) {
 
 // ─── Collection Bottom Sheet Modal ────────────────────────────
 function CollectionModal({ customer, location, onClose, onSuccess }) {
+  const authUser = useAuthStore(st => st.user)
   const due = parseFloat(customer?.current_credit || 0)
 
   // form state
@@ -273,9 +276,11 @@ function CollectionModal({ customer, location, onClose, onSuccess }) {
           })
         }
 
+        const collKey = crypto.randomUUID()
         await enqueue({
           type: 'COLLECTION',
           payload: {
+            idempotency_key: collKey,
             customer_id:    customer.id,
             amount:         parsedAmount,
             payment_mode:   payMode,
@@ -295,7 +300,18 @@ function CollectionModal({ customer, location, onClose, onSuccess }) {
         toast.success('✅ বাকি আদায় offline-এ সংরক্ষিত! নেটওয়ার্ক ফিরলে sync হবে।', {
           duration: 5000, icon: '📶',
         })
-        onSuccess?.({ offline: true, amount: parsedAmount })
+        let receiptId = null
+        try {
+          const createdAt = Date.now()
+          receiptId = saveOfflineReceipt({
+            key: collKey, kind: 'collection', ref: tempRef(createdAt, collKey), created_at: createdAt,
+            customer_name: customer?.shop_name, customer_phone: customer?.phone,
+            sr_name: authUser?.name_bn || authUser?.name_en,
+            amount: parsedAmount, payment_mode: payMode,
+            cheque_bank: chequeName || undefined, cheque_no: chequeNo || undefined, cheque_date: chequeDate || undefined,
+          })
+        } catch { /* ignore */ }
+        onSuccess?.({ offline: true, amount: parsedAmount, receiptId })
       } catch {
         toast.error('Offline save ব্যর্থ হয়েছে।')
         setSubmitting(false)
@@ -826,7 +842,7 @@ export default function VisitPage() {
   }
 
   // ✅ Collection সফল হলে locally due কমাও (refresh ছাড়া)
-  const handleCollectionSuccess = async ({ amount }) => {
+  const handleCollectionSuccess = async ({ amount, receiptId }) => {
     const prevDue  = localDue ?? parseFloat(customer?.current_credit || 0)
     const newCredit = Math.max(0, prevDue - amount)
 
@@ -852,6 +868,14 @@ export default function VisitPage() {
         String(c.id) === String(id) ? { ...c, current_credit: newCredit } : c
       )
       saveCache(listCacheKey, updatedList)
+    }
+
+    // 🧾 অফলাইন আদায়ের রসিদ — চাইলে দেখা/প্রিন্ট/শেয়ার
+    if (receiptId) {
+      toast((t) => (
+        <span>🧾 <button onClick={() => { toast.dismiss(t.id); navigate(`/worker/receipts/${receiptId}`) }}
+          style={{ textDecoration: 'underline', fontWeight: 600 }}>রসিদ দেখুন</button></span>
+      ), { duration: 12000 })
     }
   }
 

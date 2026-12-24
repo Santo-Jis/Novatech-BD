@@ -6,6 +6,7 @@ import api from './axios'
 import { saveCache, getPendingCount } from './offlineQueue'
 import { prefetchProducts } from './prefetchProducts'
 import { cacheCustomerDetails } from './prefetchCustomers'
+import { prefetchPromoSnapshots } from '../utils/offlinePromotions'
 import { cacheKeyFor, getPositionOnce, applyPendingCreditReductions, FETCH_LIMIT } from '../hooks/useCustomers'
 
 const LAST_KEY   = 'zovorix_last_daily_sync'
@@ -35,6 +36,7 @@ export async function syncDailyData({ maxAgeMs = 3 * 3600 * 1000 } = {}) {
     // না-পাঠানো অফলাইন কাজ থাকলে কাস্টমার তালিকা overwrite নয় — স্থানীয়ভাবে কমানো বাকি/ক্রেডিট মুছে যেত।
     // sync শেষ হলে পরের চেষ্টায় (১০ মিনিটে) হবে।
     const pending = await getPendingCount().catch(() => 1)
+    const allIds = []
     if (pending === 0) {
       const position = await getPositionOnce()
       for (const r of routes.slice(0, MAX_ROUTES)) {
@@ -45,8 +47,12 @@ export async function syncDailyData({ maxAgeMs = 3 * 3600 * 1000 } = {}) {
         const merged = applyPendingCreditReductions(cres.data.data || [])
         await saveCache(cacheKeyFor(r.id), merged)
         await cacheCustomerDetails(merged)
+        merged.forEach(c => c?.id && allIds.push(c.id))
       }
     }
+
+    // ২.৫) কাস্টমার-নির্দিষ্ট অফারের তথ্য (ব্যর্থ হলে sync আটকায় না)
+    if (allIds.length) await prefetchPromoSnapshots(allIds).catch(() => {})
 
     // ৩) পণ্য, হাতের স্টক, অফার (নিজেই না-পাঠানো কাজ থাকলে স্টক ছোঁয় না)
     await prefetchProducts()

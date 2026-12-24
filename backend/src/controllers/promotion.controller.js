@@ -459,6 +459,72 @@ const getOfflineSnapshot = async (req, res) => {
 };
 
 // ============================================================
+// GET /api/promotions/offline-snapshot-bulk?customer_ids=a,b,c   (সর্বোচ্চ ১০০)
+// দৈনিক অফলাইন প্রস্তুতির জন্য: একবারে অনেক কাস্টমারের প্রসঙ্গ। promotions একবারই
+// পাঠানো হয়; কাস্টমারভেদে শুধু { route_id, uses, targets }।
+// আসল promo_code কখনো যায় না (শুধু হ্যাশ) — getOfflineSnapshot-এর মতোই।
+// ============================================================
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const getOfflineSnapshotBulk = async (req, res) => {
+    try {
+        const ids = [...new Set(String(req.query.customer_ids || '').split(',').map(x => x.trim()).filter(x => UUID_RE.test(x)))].slice(0, 100);
+        const today = new Date().toISOString().slice(0, 10);
+
+        const promoRes = await query(
+            `SELECT * FROM promotions
+             WHERE is_active = true AND start_date <= $1 AND end_date >= $1
+               AND tenant_id = $2`,
+            [today, req.tenantId]
+        );
+        const promotions = promoRes.rows.map(p => {
+            const { promo_code, ...rest } = p;
+            return {
+                ...rest,
+                has_code: !!promo_code,
+                promo_code_hash: promo_code
+                    ? crypto.createHash('sha256').update(String(promo_code).trim().toUpperCase()).digest('hex')
+                    : null,
+            };
+        });
+
+        const customers = {};
+        if (ids.length) {
+            const custRes = await query(
+                `SELECT id, route_id FROM customers WHERE id = ANY($1::uuid[]) AND tenant_id = $2`,
+                [ids, req.tenantId]
+            );
+            const valid = custRes.rows.map(r => r.id);
+            valid.forEach(id => { customers[id] = { route_id: null, uses: {}, targets: {} }; });
+            custRes.rows.forEach(r => { customers[r.id].route_id = r.route_id || null; });
+
+            const limited = promoRes.rows.filter(p => p.max_per_customer).map(p => p.id);
+            if (limited.length && valid.length) {
+                const usesRes = await query(
+                    `SELECT customer_id, promotion_id, COUNT(*)::INTEGER AS cnt FROM promotion_uses
+                     WHERE customer_id = ANY($1::uuid[]) AND promotion_id = ANY($2::uuid[])
+                     GROUP BY customer_id, promotion_id`,
+                    [valid, limited]
+                );
+                usesRes.rows.forEach(r => { if (customers[r.customer_id]) customers[r.customer_id].uses[r.promotion_id] = r.cnt; });
+            }
+
+            const targetPromos = promoRes.rows.filter(p => p.type === 'target_gift');
+            for (const customerId of valid) {
+                for (const promo of targetPromos) {
+                    const period = await getTargetPeriodData({ queryFn: query, promo, tenantId: req.tenantId, customerId });
+                    if (period) customers[customerId].targets[promo.id] = period;
+                }
+            }
+        }
+
+        return res.json({ success: true, data: { promotions, customers, generated_at: new Date().toISOString() } });
+    } catch (err) {
+        logger.error('[Promotion] getOfflineSnapshotBulk error:', err.message);
+        return res.status(500).json({ success: false, message: 'সার্ভারে সমস্যা হয়েছে।' });
+    }
+};
+
+// ============================================================
 // POST /api/promotions/calculate
 // Cart দিলে applicable promotions ও discount calculate করবে
 // ============================================================
@@ -1022,6 +1088,7 @@ module.exports = {
     uploadPromotionBanner, // ← Phase ৫
     getActivePromotions,
     getOfflineSnapshot,
+    getOfflineSnapshotBulk,
     getPortalActivePromotions, // ← Phase ৫
     calculatePromotions,
     calculatePortalPromotions, // ✅ NEW (ফেজ ০/৩ — পোর্টাল multi-vendor checkout প্রিভিউ)

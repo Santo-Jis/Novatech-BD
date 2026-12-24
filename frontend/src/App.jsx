@@ -204,6 +204,7 @@ const Commission       = IS_CUSTOMER_APP ? null : lazy(() => import('./pages/wor
 const SalaryHistory    = IS_CUSTOMER_APP ? null : lazy(() => import('./pages/worker/SalaryHistory'))
 const Profile          = IS_CUSTOMER_APP ? null : lazy(() => import('./pages/worker/Profile'))
 const SalesHistory     = IS_CUSTOMER_APP ? null : lazy(() => import('./pages/worker/SalesHistory'))
+const OfflineReceipt   = IS_CUSTOMER_APP ? null : lazy(() => import('./pages/worker/OfflineReceipt'))
 const StockStatus      = IS_CUSTOMER_APP ? null : lazy(() => import('./pages/worker/StockStatus'))
 const LedgerHistory    = IS_CUSTOMER_APP ? null : lazy(() => import('./pages/worker/LedgerHistory'))
 const MonthlyLedger    = IS_CUSTOMER_APP ? null : lazy(() => import('./pages/worker/MonthlyLedger'))
@@ -707,6 +708,8 @@ function AppWithPermissions() {
                 <Route path="salary-history"     element={<SalaryHistory />} />
                 <Route path="profile"            element={<Profile />} />
                 <Route path="sales-history"      element={<SalesHistory />} />
+                <Route path="receipts"           element={<OfflineReceipt />} />
+                <Route path="receipts/:id"       element={<OfflineReceipt />} />
                 <Route path="stock-status"       element={<StockStatus />} />
                 <Route path="ledger-history"     element={<LedgerHistory />} />
                 <Route path="monthly-ledger"     element={<MonthlyLedger />} />

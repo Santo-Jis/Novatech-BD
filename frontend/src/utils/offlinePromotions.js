@@ -22,6 +22,31 @@ export async function fetchAndCachePromoSnapshot(customerId) {
   } catch { return null }
 }
 
+// ── অনেক কাস্টমারের snapshot একসাথে (দৈনিক sync-এ) — প্রতি ১০০ জনে ১টি অনুরোধ ──
+// কাস্টমারের নিজস্ব তথ্য (ব্যবহারসংখ্যা, টার্গেট-গিফটের অগ্রগতি) আগেভাগে ক্যাশ হয়,
+// তাই SR সেই দোকান কখনো অনলাইনে না খুললেও অফলাইনে সঠিক অফার হিসাব হয়।
+export async function prefetchPromoSnapshots(customerIds) {
+  const ids = [...new Set((customerIds || []).filter(Boolean).map(String))]
+  let saved = 0
+  for (let i = 0; i < ids.length; i += 100) {
+    if (!navigator.onLine) break
+    const chunk = ids.slice(i, i + 100)
+    try {
+      const res  = await api.get('/promotions/offline-snapshot-bulk', { params: { customer_ids: chunk.join(',') } })
+      const data = res.data?.data
+      if (!data?.promotions) continue
+      if (i === 0) await saveCache(snapKey(null), { promotions: data.promotions, customer: { route_id: null, uses: {}, targets: {} }, generated_at: data.generated_at })
+      for (const id of chunk) {
+        const ctx = data.customers?.[id]
+        if (!ctx) continue
+        await saveCache(snapKey(id), { promotions: data.promotions, customer: ctx, generated_at: data.generated_at })
+        saved++
+      }
+    } catch (e) { /* নীরবে — পরের sync-এ আবার */ }
+  }
+  return saved
+}
+
 // ── অফলাইনে ক্যাশ থেকে snapshot পড়া (কাস্টমার-ভিত্তিক না থাকলে সাধারণটা) ──
 export async function loadPromoSnapshot(customerId) {
   const specific = customerId ? await getCache(snapKey(customerId)) : null

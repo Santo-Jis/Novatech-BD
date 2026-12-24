@@ -7,7 +7,7 @@ const {
     getAllPromotions, createPromotion, updatePromotion,
     deletePromotion, approvePromotion, rejectPromotion,
     uploadPromotionBanner, // ← Phase ৫
-    getActivePromotions, getOfflineSnapshot, calculatePromotions, getPromotionReport,
+    getActivePromotions, getOfflineSnapshot, getOfflineSnapshotBulk, calculatePromotions, getPromotionReport,
     getPromotionsDashboardSummary,
 } = require('../controllers/promotion.controller');
 const { requirePlan } = require('../middlewares/planFeature');
@@ -18,6 +18,7 @@ const bannerUpload = multer({ storage: multer.memoryStorage(), limits: { fileSiz
 // Worker
 router.get('/active',        auth, allowRoles('worker','manager','admin'), getActivePromotions);
 router.get('/offline-snapshot', auth, allowRoles('worker'),                getOfflineSnapshot);
+router.get('/offline-snapshot-bulk', auth, allowRoles('worker'),           getOfflineSnapshotBulk);
 router.post('/calculate',    auth, allowRoles('worker'),                   calculatePromotions);
 
 // Admin/Manager

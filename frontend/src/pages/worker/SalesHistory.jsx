@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { Link } from 'react-router-dom'
 import api from '../../api/axios'
 import {
   FiTrendingUp, FiMapPin, FiTarget, FiCalendar,
@@ -511,6 +512,7 @@ export default function SalesHistory() {
         <h2 style={{ fontWeight: 700, fontSize: 18, color: '#1e293b' }}>
           বিক্রয় ইতিহাস
         </h2>
+        <Link to="/worker/receipts" style={{ marginLeft: 'auto', marginRight: 8, fontSize: 12, color: '#2563eb', textDecoration: 'underline' }}>🧾 অফলাইন রসিদ</Link>
         <button onClick={fetchData} style={{
           width: 34, height: 34, borderRadius: 10, border: '1px solid #e2e8f0',
           background: '#fff', cursor: 'pointer', display: 'flex',
