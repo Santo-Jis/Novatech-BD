@@ -37,7 +37,7 @@ const rejects = async (p, re, name) => {
   try {
     await c.query(`CREATE TABLE tenants (id UUID PRIMARY KEY); CREATE TABLE users (id UUID PRIMARY KEY, name_bn TEXT, name_en TEXT);
                    INSERT INTO tenants VALUES ('${T}'),('${T2}'); INSERT INTO users VALUES ('${U}','হিসাবরক্ষক',NULL);`);
-    const sql = fs.readFileSync(path.join(__dirname, '../../migration_gl_core.sql'), 'utf8');
+    const sql = fs.readFileSync(path.join(__dirname, '../../database/history/migration_gl_core.sql'), 'utf8');
     await c.query(sql); ok('migration প্রথমবার চলে');
     await c.query(sql); ok('migration দ্বিতীয়বার চলে (idempotent)');
 

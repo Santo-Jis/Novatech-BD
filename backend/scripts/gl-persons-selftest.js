@@ -53,13 +53,13 @@ const rejects = async (p, re, name) => {
     try {
         await c.query(`CREATE TABLE tenants (id UUID PRIMARY KEY); CREATE TABLE users (id UUID PRIMARY KEY, name_bn TEXT, name_en TEXT);
             INSERT INTO tenants VALUES ('${T}'); INSERT INTO users VALUES ('${U}','হিসাবরক্ষক',NULL);`);
-        for (const f of ['migration_cash_ledger.sql', 'migration_cash_day_close.sql', 'migration_sr_holding.sql', 'migration_gl_core.sql', 'migration_gl_autopost.sql']) {
+        for (const f of ['database/history/migration_cash_ledger.sql', 'database/history/migration_cash_day_close.sql', 'database/history/migration_sr_holding.sql', 'database/history/migration_gl_core.sql', 'database/history/migration_gl_autopost.sql']) {
             await c.query(fs.readFileSync(path.join(root, f), 'utf8'));
         }
         // CoA আগে থেকে তৈরি, কিন্তু 1440 ছাড়া — পুরনো tenant নকল
         await tx(async (cl) => { await accounting.ensureChartOfAccounts(cl, T); });
         await c.query(`DELETE FROM gl_accounts WHERE tenant_id=$1 AND code='1440'`, [T]);
-        const sql3 = fs.readFileSync(path.join(root, 'migration_gl_persons.sql'), 'utf8');
+        const sql3 = fs.readFileSync(path.join(root, 'database/history/migration_gl_persons.sql'), 'utf8');
         await c.query(sql3); ok('Phase 3 migration প্রথমবার চলে');
         await c.query(sql3); ok('Phase 3 migration দ্বিতীয়বার চলে (idempotent)');
         const a1440 = (await c.query(`SELECT type, normal_side, parent_id FROM gl_accounts WHERE tenant_id=$1 AND code='1440'`, [T])).rows;

@@ -8,7 +8,7 @@ const path = require('path');
 const URL = process.env.LOCAL_PG_URL;
 const maybe = URL ? describe : describe.skip;
 
-const MIGRATION = fs.readFileSync(path.join(__dirname, '../../../migration_drop_duplicate_indexes.sql'), 'utf8');
+const MIGRATION = fs.readFileSync(path.join(__dirname, '../../../database/history/migration_drop_duplicate_indexes.sql'), 'utf8');
 
 // প্রোডাকশন ক্যাটালগের হুবহু প্রতিলিপি (নাম/কলাম/ক্রম/UNIQUE) — information_schema থেকে মেলানো
 const SCHEMA = `

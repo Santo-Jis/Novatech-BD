@@ -36,7 +36,7 @@ describe('Phase 3 — সংযোগ ও সুরক্ষা', () => {
         expect(a).toBeDefined(); expect(a.group).toBeFalsy(); expect(a.type).toBe('asset');
     });
     test('migration: নতুন টেবিল, RLS, দুই ক্যাটাগরি, পুরনো tenant-এর জন্য 1440', () => {
-        const sql = fs.readFileSync(path.join(root, 'migration_gl_persons.sql'), 'utf8');
+        const sql = fs.readFileSync(path.join(root, 'database/history/migration_gl_persons.sql'), 'utf8');
         expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS gl_persons/);
         expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS gl_person_entries/);
         expect(sql).toMatch(/ALTER TABLE gl_persons\s+ENABLE ROW LEVEL SECURITY/);

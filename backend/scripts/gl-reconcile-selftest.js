@@ -38,8 +38,8 @@ const ok = (n) => { passed++; console.log('  ✓', n); };
             CREATE TABLE purchase_returns (id SERIAL PRIMARY KEY, purchase_order_id INT, total_amount NUMERIC);
             CREATE TABLE supplier_payments (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id UUID, supplier_id UUID, amount NUMERIC, voided_at TIMESTAMPTZ);
             CREATE TABLE supplier_payment_allocations (id SERIAL PRIMARY KEY, payment_id UUID, purchase_order_id INT, amount NUMERIC);`);
-        await c.query(fs.readFileSync(path.join(root, 'migration_gl_core.sql'), 'utf8'));
-        await c.query(fs.readFileSync(path.join(root, 'migration_gl_persons.sql'), 'utf8').replace(/ALTER TABLE[^;]*ENABLE ROW LEVEL SECURITY;/g, ''));
+        await c.query(fs.readFileSync(path.join(root, 'database/history/migration_gl_core.sql'), 'utf8'));
+        await c.query(fs.readFileSync(path.join(root, 'database/history/migration_gl_persons.sql'), 'utf8').replace(/ALTER TABLE[^;]*ENABLE ROW LEVEL SECURITY;/g, ''));
         await accounting.ensureChartOfAccounts(c, T);
         (await c.query('SELECT id, code FROM gl_accounts WHERE tenant_id = $1', [T])).rows.forEach(r => { ids[r.code] = r.id; });
         const post = async (lines) => {

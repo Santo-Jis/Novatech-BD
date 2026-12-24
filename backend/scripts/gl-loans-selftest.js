@@ -54,13 +54,13 @@ const rejects = async (p, re, name) => {
     try {
         await c.query(`CREATE TABLE tenants (id UUID PRIMARY KEY); CREATE TABLE users (id UUID PRIMARY KEY, name_bn TEXT, name_en TEXT);
             INSERT INTO tenants VALUES ('${T}'); INSERT INTO users VALUES ('${U}','হিসাবরক্ষক',NULL);`);
-        for (const f of ['migration_cash_ledger.sql', 'migration_cash_day_close.sql', 'migration_sr_holding.sql', 'migration_gl_core.sql', 'migration_gl_autopost.sql']) {
+        for (const f of ['database/history/migration_cash_ledger.sql', 'database/history/migration_cash_day_close.sql', 'database/history/migration_sr_holding.sql', 'database/history/migration_gl_core.sql', 'database/history/migration_gl_autopost.sql']) {
             await c.query(fs.readFileSync(path.join(root, f), 'utf8'));
         }
         await tx(async (cl) => { await accounting.ensureChartOfAccounts(cl, T); });
         await c.query(`DELETE FROM gl_accounts WHERE tenant_id=$1 AND code IN ('1440','2510')`, [T]);
-        for (const f of ['migration_gl_persons.sql']) await c.query(fs.readFileSync(path.join(root, f), 'utf8'));
-        const sql = fs.readFileSync(path.join(root, 'migration_gl_loans.sql'), 'utf8');
+        for (const f of ['database/history/migration_gl_persons.sql']) await c.query(fs.readFileSync(path.join(root, f), 'utf8'));
+        const sql = fs.readFileSync(path.join(root, 'database/history/migration_gl_loans.sql'), 'utf8');
         await c.query(sql); ok('Phase 4g migration প্রথমবার চলে');
         await c.query(sql); ok('দ্বিতীয়বার চলে (idempotent)');
         const a = (await c.query(`SELECT type, normal_side, parent_id FROM gl_accounts WHERE tenant_id=$1 AND code='2510'`, [T])).rows;

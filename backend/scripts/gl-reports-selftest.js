@@ -34,7 +34,7 @@ const ok = (n) => { passed++; console.log('  ✓', n); };
     try {
         await c.query(`CREATE TABLE tenants (id UUID PRIMARY KEY); CREATE TABLE users (id UUID PRIMARY KEY, name_bn TEXT, name_en TEXT);
             INSERT INTO tenants VALUES ('${T}'); INSERT INTO users VALUES ('${U}','হিসাবরক্ষক',NULL);`);
-        await c.query(fs.readFileSync(path.join(root, 'migration_gl_core.sql'), 'utf8'));
+        await c.query(fs.readFileSync(path.join(root, 'database/history/migration_gl_core.sql'), 'utf8'));
         await accounting.ensureChartOfAccounts(c, T);
         (await c.query('SELECT id, code FROM gl_accounts WHERE tenant_id = $1', [T])).rows.forEach(r => { ids[r.code] = r.id; });
 

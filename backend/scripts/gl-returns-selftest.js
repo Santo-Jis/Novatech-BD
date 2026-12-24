@@ -56,13 +56,13 @@ const rejects = async (p, re, name) => {
             CREATE TABLE return_requests (id UUID PRIMARY KEY, tenant_id UUID, sr_id UUID, customer_id UUID, sale_id UUID, type VARCHAR(20), items JSONB,
                 reason VARCHAR(100), note TEXT, total_value NUMERIC(12,2), status VARCHAR(20), completed_at TIMESTAMPTZ, created_at TIMESTAMPTZ DEFAULT NOW());
             INSERT INTO customers VALUES ('${C}','${T}','রাকিব টেলিকম',300,0); INSERT INTO products VALUES ('${P}','${T}',50);`);
-        for (const f of ['migration_cash_ledger.sql', 'migration_cash_day_close.sql', 'migration_sr_holding.sql', 'migration_gl_core.sql', 'migration_gl_autopost.sql', 'migration_gl_persons.sql']) {
+        for (const f of ['database/history/migration_cash_ledger.sql', 'database/history/migration_cash_day_close.sql', 'database/history/migration_sr_holding.sql', 'database/history/migration_gl_core.sql', 'database/history/migration_gl_autopost.sql', 'database/history/migration_gl_persons.sql']) {
             await c.query(fs.readFileSync(path.join(root, f), 'utf8'));
         }
-        const mig = fs.readFileSync(path.join(root, 'migration_sales_return_settlement.sql'), 'utf8');
+        const mig = fs.readFileSync(path.join(root, 'database/history/migration_sales_return_settlement.sql'), 'utf8');
         await c.query(mig); ok('Phase 3b migration প্রথমবার চলে');
         await c.query(mig); ok('Phase 3b migration দ্বিতীয়বার চলে (idempotent)');
-        const mig2 = fs.readFileSync(path.join(root, 'migration_return_split.sql'), 'utf8');
+        const mig2 = fs.readFileSync(path.join(root, 'database/history/migration_return_split.sql'), 'utf8');
         await c.query(mig2); await c.query(mig2); ok('প্রস্তাবিত-ভাগ migration দুইবার চলে (idempotent)');
         await tx(async (cl) => { await accounting.ensureChartOfAccounts(cl, T); await auto.updateSettings(cl, T, { auto_post_enabled: true, go_live_date: '2026-12-01' }, U); });
 

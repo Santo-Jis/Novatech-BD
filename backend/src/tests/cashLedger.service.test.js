@@ -183,8 +183,8 @@ describe('একাধিক অ্যাকাউন্ট', () => {
 });
 
 describe('মাইগ্রেশন ফাইলের সুরক্ষা', () => {
-    const sql = fs.readFileSync(path.join(__dirname, '../../../migration_cash_ledger.sql'), 'utf8');
-    const srSql = fs.readFileSync(path.join(__dirname, '../../../migration_sr_holding.sql'), 'utf8');
+    const sql = fs.readFileSync(path.join(__dirname, '../../../database/history/migration_cash_ledger.sql'), 'utf8');
+    const srSql = fs.readFileSync(path.join(__dirname, '../../../database/history/migration_sr_holding.sql'), 'utf8');
 
     test('বারবার চালানো নিরাপদ (IF NOT EXISTS / OR REPLACE)', () => {
         expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS cash_ledger/);
@@ -198,12 +198,12 @@ describe('মাইগ্রেশন ফাইলের সুরক্ষা',
     });
 
     test('সার্ভিসের সব account ধাপ ২-এর CHECK-এ আছে', () => {
-        const s2 = fs.readFileSync(path.join(__dirname, '../../../migration_cash_ledger_backfill.sql'), 'utf8');
+        const s2 = fs.readFileSync(path.join(__dirname, '../../../database/history/migration_cash_ledger_backfill.sql'), 'utf8');
         ACCOUNTS.forEach(a => expect(s2 + srSql).toContain(`'${a}'`));
     });
 
     test('সার্ভিসের সব category মাইগ্রেশনের CHECK-এও আছে', () => {
-        CATEGORIES.forEach(c => expect(sql + srSql + fs.readFileSync(path.join(__dirname, '../../../migration_gl_persons.sql'), 'utf8') + fs.readFileSync(path.join(__dirname, '../../../migration_sales_return_settlement.sql'), 'utf8') + fs.readFileSync(path.join(__dirname, '../../../migration_gl_loans.sql'), 'utf8')).toContain(`'${c}'`));
+        CATEGORIES.forEach(c => expect(sql + srSql + fs.readFileSync(path.join(__dirname, '../../../database/history/migration_gl_persons.sql'), 'utf8') + fs.readFileSync(path.join(__dirname, '../../../database/history/migration_sales_return_settlement.sql'), 'utf8') + fs.readFileSync(path.join(__dirname, '../../../database/history/migration_gl_loans.sql'), 'utf8')).toContain(`'${c}'`));
     });
 });
 
@@ -215,7 +215,7 @@ describe('accountOf — পদ্ধতি → অ্যাকাউন্ট (S
     ])('%s → %s', (m, a) => expect(accountOf(m)).toBe(a));
     test.each([['card'], ['paypal'], [''], [null], [undefined]])('%s → null (আটকাতে হবে)', (m) => expect(accountOf(m)).toBeNull());
     test('SQL ফাংশনে যে পদ্ধতিগুলো আছে সবই এখানেও আছে', () => {
-        const sql = require('fs').readFileSync(require('path').join(__dirname, '../../../migration_cash_ledger_backfill.sql'), 'utf8');
+        const sql = require('fs').readFileSync(require('path').join(__dirname, '../../../database/history/migration_cash_ledger_backfill.sql'), 'utf8');
         ['cash', 'bkash', 'nagad', 'rocket', 'bank', 'bank_transfer'].forEach(m => {
             expect(sql).toContain(`WHEN '${m}'`);
             expect(accountOf(m)).not.toBeNull();

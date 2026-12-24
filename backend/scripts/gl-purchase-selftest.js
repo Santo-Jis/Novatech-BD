@@ -40,7 +40,7 @@ const ok = (n) => { passed++; console.log('  ✓', n); };
             CREATE TABLE purchase_orders (id UUID PRIMARY KEY, tenant_id UUID, po_number TEXT);
             CREATE TABLE purchase_returns (id UUID PRIMARY KEY, tenant_id UUID, return_number TEXT, total_amount NUMERIC(14,2), created_at TIMESTAMPTZ DEFAULT NOW());
             INSERT INTO purchase_orders VALUES ('${PO}','${T}','PO-001');`);
-        for (const f of ['migration_gl_core.sql', 'migration_gl_autopost.sql']) await c.query(fs.readFileSync(path.join(root, f), 'utf8'));
+        for (const f of ['database/history/migration_gl_core.sql', 'database/history/migration_gl_autopost.sql']) await c.query(fs.readFileSync(path.join(root, f), 'utf8'));
         await accounting.ensureChartOfAccounts(c, T);
         const po = { id: PO, tenant_id: T, po_number: 'PO-001' };
 

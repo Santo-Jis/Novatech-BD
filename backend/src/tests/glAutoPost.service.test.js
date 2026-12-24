@@ -128,7 +128,7 @@ describe('হুক বসানো (patch-এর পর)', () => {
 });
 
 describe('migration', () => {
-    const sql = fs.readFileSync(path.join(__dirname, '../../../migration_gl_autopost.sql'), 'utf8');
+    const sql = fs.readFileSync(path.join(__dirname, '../../../database/history/migration_gl_autopost.sql'), 'utf8');
     test('সুইচ ডিফল্টে বন্ধ, চালু করতে তারিখ বাধ্যতামূলক, RLS চালু', () => {
         expect(sql).toMatch(/auto_post_enabled\s+BOOLEAN NOT NULL DEFAULT FALSE/);
         expect(sql).toMatch(/NOT auto_post_enabled OR go_live_date IS NOT NULL/);

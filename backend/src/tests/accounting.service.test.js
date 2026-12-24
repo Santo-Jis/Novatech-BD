@@ -188,7 +188,7 @@ describe('getLedger / getAccountBalances — তারিখ যাচাই', (
 });
 
 describe('migration_gl_core.sql — গার্ড মজুত আছে (বিষয়বস্তু-পরীক্ষা)', () => {
-    const sql = fs.readFileSync(path.join(__dirname, '../../../migration_gl_core.sql'), 'utf8');
+    const sql = fs.readFileSync(path.join(__dirname, '../../../database/history/migration_gl_core.sql'), 'utf8');
     test.each([
         'CREATE TABLE IF NOT EXISTS gl_accounts', 'CREATE TABLE IF NOT EXISTS gl_journals',
         'CREATE TABLE IF NOT EXISTS gl_journal_lines', 'CREATE TABLE IF NOT EXISTS gl_periods',

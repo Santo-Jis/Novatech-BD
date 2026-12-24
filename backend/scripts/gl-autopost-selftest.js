@@ -59,10 +59,10 @@ const uuid = () => `10000000-0000-0000-0000-${String(++seq).padStart(12, '0')}`;
             CREATE TABLE expense_categories (id UUID PRIMARY KEY, tenant_id UUID, name TEXT);
             CREATE TABLE expenses (id UUID PRIMARY KEY, tenant_id UUID, expense_type TEXT, category_id UUID);
             CREATE TABLE products (id UUID PRIMARY KEY, tenant_id UUID, cost_price NUMERIC);`);
-        for (const f of ['migration_cash_ledger.sql', 'migration_cash_day_close.sql', 'migration_sr_holding.sql', 'migration_gl_core.sql']) {
+        for (const f of ['database/history/migration_cash_ledger.sql', 'database/history/migration_cash_day_close.sql', 'database/history/migration_sr_holding.sql', 'database/history/migration_gl_core.sql']) {
             await c.query(fs.readFileSync(path.join(root, f), 'utf8'));
         }
-        const sql2 = fs.readFileSync(path.join(root, 'migration_gl_autopost.sql'), 'utf8');
+        const sql2 = fs.readFileSync(path.join(root, 'database/history/migration_gl_autopost.sql'), 'utf8');
         await c.query(sql2); ok('Phase 2 migration প্রথমবার চলে');
         await c.query(sql2); ok('Phase 2 migration দ্বিতীয়বার চলে (idempotent)');
 
