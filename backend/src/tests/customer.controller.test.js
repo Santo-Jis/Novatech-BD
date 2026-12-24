@@ -35,6 +35,8 @@ jest.mock('../services/cashLedger.service', () => ({
     dhakaYmd: (v) => (v ? String(v).slice(0, 10) : null),
 }));
 
+// আসল কানেকশন DB_SSL_CA ছাড়া চালুই হয় না; unit test-এ দরকার নেই
+jest.mock('../config/tenantScopedDb', () => ({ withTenantScope: jest.fn() }));
 jest.mock('../config/db', () => ({
     query:           jest.fn(),
     withTransaction: jest.fn(),

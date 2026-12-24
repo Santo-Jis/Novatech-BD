@@ -439,7 +439,7 @@ export default function AdminDashboard() {
 
       {/* ক্যাশ ব্যালেন্স — কোম্পানির হাতে থাকা নগদ */}
       <CashBalanceCard state={cashBal} onRetry={refresh} />
-      <FreeCashCard cash={cashBalance} billDues={billDues} payables={pay.data} lenders={loans.data?.lenders} nonce={nonce} />
+      <FreeCashCard nonce={nonce} />
 
       {/* ১ · আজকের অবস্থা */}
       <Section step="১" title={meta.title} state={stats} onRetry={refresh}

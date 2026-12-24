@@ -114,6 +114,14 @@ router.get('/salary-outlook', ...fin, async (req, res) => {
 router.put('/company/:id/due-date', ...fin, setExpenseDueDate);
 router.get('/company/payments', ...fin, listExpensePayments);
 router.post('/company/payments/:paymentId/void', ...fin, voidExpensePayment);
+router.get('/free-cash', ...fin, async (req, res) => {
+    try {
+        res.json({ success: true, data: await require('../services/freeCash.service').getFreeCash(req.tenantId) });
+    } catch (error) {
+        logger.error('❌ freeCash Error:', error.message);
+        res.status(500).json({ success: false, message: 'মুক্ত ক্যাশের হিসাব আনা যায়নি।' });
+    }
+});
 router.put('/company/:id/pay', ...fin, payCompanyExpense);
 router.put('/company/:id',    ...fin, receiptUpload, updateCompanyExpense);
 router.delete('/company/:id', ...fin, deleteCompanyExpense);
